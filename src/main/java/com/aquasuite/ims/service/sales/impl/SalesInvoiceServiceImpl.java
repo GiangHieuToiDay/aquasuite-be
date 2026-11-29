@@ -32,6 +32,7 @@ import com.aquasuite.ims.repository.sales.OrderModificationRequestRepository;
 import com.aquasuite.ims.repository.sales.OrderRepository;
 import com.aquasuite.ims.repository.sales.SalesInvoiceItemRepository;
 import com.aquasuite.ims.repository.sales.SalesInvoiceRepository;
+import com.aquasuite.ims.service.sales.OrderReservationService;
 import com.aquasuite.ims.service.sales.SalesInvoiceService;
 import com.aquasuite.ims.service.sales.helper.SalesInvoiceDraftInitializer;
 import com.aquasuite.ims.exception.AppException;
@@ -83,7 +84,7 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
     private final CustomerService crmApi;
     private final IamQueryService iamApi;
     private final ApplicationEventPublisher eventPublisher;
-    private final OrderStockReservationService orderStockReservationService;
+    private final OrderReservationService orderReservationService;
 
     @org.springframework.beans.factory.annotation.Autowired
     public SalesInvoiceServiceImpl(
@@ -99,7 +100,7 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
             CustomerService crmApi,
             IamQueryService iamApi,
             ApplicationEventPublisher eventPublisher,
-            @org.springframework.beans.factory.annotation.Autowired(required = false) OrderStockReservationService orderStockReservationService) {
+            @org.springframework.beans.factory.annotation.Autowired(required = false) OrderReservationService orderReservationService) {
         this.salesInvoiceRepository = salesInvoiceRepository;
         this.salesInvoiceItemRepository = salesInvoiceItemRepository;
         this.orderRepository = orderRepository;
@@ -112,7 +113,7 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
         this.crmApi = crmApi;
         this.iamApi = iamApi;
         this.eventPublisher = eventPublisher;
-        this.orderStockReservationService = orderStockReservationService;
+        this.orderReservationService = orderReservationService;
     }
 
     public SalesInvoiceServiceImpl(
@@ -991,12 +992,12 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
 
     private boolean isUc29Managed(Order order) {
         return order.isReserveStockAfterDeposit()
-                || (orderStockReservationService != null && orderStockReservationService.hasSelection(order.getOrderId()));
+                || (orderReservationService != null && orderReservationService.hasSelection(order.getOrderId()));
     }
 
     private void syncUc29ReservationIfPresent(Order order, UUID actorId) {
-        if (orderStockReservationService != null) {
-            orderStockReservationService.synchronizeAmendedOrder(order, actorId);
+        if (orderReservationService != null) {
+            orderReservationService.synchronizeAmendedOrder(order, actorId);
         }
     }
 

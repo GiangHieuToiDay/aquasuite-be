@@ -27,9 +27,13 @@ import com.aquasuite.ims.service.finance.CreditControlService;
 import com.aquasuite.ims.service.finance.PaymentService;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.service.inventory.InventoryService;
+import com.aquasuite.ims.repository.sales.OrderModificationRequestItemRepository;
+import com.aquasuite.ims.repository.sales.store.ReservationReleaseStore;
 import com.aquasuite.ims.service.inventory.StockReservationService;
 import com.aquasuite.ims.service.inventory.impl.StockReservationServiceImpl;
-import com.aquasuite.ims.service.sales.impl.OrderStockReservationService;
+import com.aquasuite.ims.service.sales.OrderReservationService;
+import com.aquasuite.ims.service.sales.helper.ReservationActorNames;
+import com.aquasuite.ims.service.sales.impl.OrderReservationServiceImpl;
 import com.aquasuite.ims.service.sales.impl.SalesInvoiceServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -62,7 +66,7 @@ class OrderStockReservationAmendmentTest {
     private final IamQueryService iam = mock(IamQueryService.class);
     private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
 
-    private OrderStockReservationService service;
+    private OrderReservationServiceImpl service;
 
     private UUID orderId;
     private UUID item1Id;
@@ -74,7 +78,12 @@ class OrderStockReservationAmendmentTest {
 
     @BeforeEach
     void setUp() {
-        service = new OrderStockReservationService(orders, items, reservationStore, finance, inventoryReservation, iam, json);
+        service = new OrderReservationServiceImpl(
+                orders, items, reservationStore, finance, inventoryReservation, iam, json,
+                mock(OrderModificationRequestRepository.class),
+                mock(OrderModificationRequestItemRepository.class),
+                mock(ReservationReleaseStore.class),
+                new ReservationActorNames(iam));
         orderId = UUID.randomUUID();
         item1Id = UUID.randomUUID();
         item2Id = UUID.randomUUID();
@@ -245,7 +254,7 @@ class OrderStockReservationAmendmentTest {
         CreditControlService credit = mock(CreditControlService.class);
         CustomerService crm = mock(CustomerService.class);
         ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
-        OrderStockReservationService uc29 = mock(OrderStockReservationService.class);
+        OrderReservationService uc29 = mock(OrderReservationService.class);
 
         SalesInvoiceServiceImpl invoiceService = new SalesInvoiceServiceImpl(
                 invRepo, invItemRepo, orders, items, modRepo, catalog, legacyInventory, finance,
