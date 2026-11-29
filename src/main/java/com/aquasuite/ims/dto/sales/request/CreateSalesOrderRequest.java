@@ -26,11 +26,13 @@ public class CreateSalesOrderRequest {
     private UUID customerId;
 
     /** Reuse/create a CRM customer by phone; no account is created. Blank keeps anonymous walk-in. */
-    @jakarta.validation.constraints.Pattern(regexp = "^\\s*(?:0[35789][0-9]{8})?\\s*$")
+    @jakarta.validation.constraints.Pattern(
+            regexp = "^\\s*(?:0[35789][0-9]{8})?\\s*$",
+            message = "Số điện thoại khách hàng không hợp lệ (phải gồm 10 chữ số, bắt đầu bằng 03, 05, 07, 08 hoặc 09)")
     private String customerPhone;
 
     /** Tên khách hàng (tùy chọn lưu kèm nếu là khách vãng lai) */
-    @jakarta.validation.constraints.Size(max = 150)
+    @jakarta.validation.constraints.Size(max = 150, message = "Tên khách hàng không được vượt quá 150 ký tự")
     private String customerName;
 
     /** Phân loại đơn hàng: RETAIL (mặc định) hoặc PROJECT */

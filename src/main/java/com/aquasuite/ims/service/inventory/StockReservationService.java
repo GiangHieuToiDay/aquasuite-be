@@ -20,6 +20,9 @@ public interface StockReservationService {
      */
     Reservation reserveDeferredDeposit(Reserve command);
     Reservation release(Release command);
+    /** Updates an existing order line reservation target after draft invoice edits, releasing excess holds if needed. */
+    void syncOrderLineTarget(UUID requestId, UUID orderId, UUID orderItemId, UUID variantId,
+                             BigDecimal targetActiveQty, String reason, UUID actorId);
     List<Reservation> findByOrder(UUID orderId);
     List<Activity> history(UUID reservationId);
     /** Quantity buckets for the SKU in each warehouse; held units are excluded from availability. */

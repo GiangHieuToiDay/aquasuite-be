@@ -22,6 +22,8 @@ import com.aquasuite.ims.entity.sales.SalesInvoice;
 import com.aquasuite.ims.enums.sales.FulfillmentMethod;
 import com.aquasuite.ims.enums.sales.OrderChannel;
 import com.aquasuite.ims.enums.sales.OrderStatus;
+import com.aquasuite.ims.enums.sales.OrderModificationRequestStatus;
+import com.aquasuite.ims.enums.sales.OrderModificationRequestType;
 import com.aquasuite.ims.enums.sales.OrderType;
 import com.aquasuite.ims.enums.sales.PaymentMethod;
 import com.aquasuite.ims.enums.sales.PaymentStatus;
@@ -35,10 +37,13 @@ import com.aquasuite.ims.dto.sales.request.CreateComboItemRequest;
 import com.aquasuite.ims.dto.sales.request.CreateOrderItemRequest;
 import com.aquasuite.ims.dto.sales.request.CreateSalesOrderRequest;
 import com.aquasuite.ims.dto.sales.request.RejectOnlineOrderRequest;
+import com.aquasuite.ims.dto.sales.request.ApproveOrderModificationRequest;
 import com.aquasuite.ims.dto.sales.request.SalesOrderFilterRequest;
 import com.aquasuite.ims.dto.sales.request.UpdateOrderFulfillmentRequest;
 import com.aquasuite.ims.dto.sales.response.SalesOrderDetailResponse;
 import com.aquasuite.ims.dto.sales.response.SalesOrderSummaryResponse;
+import com.aquasuite.ims.dto.sales.response.OrderModificationRequestResponse;
+import com.aquasuite.ims.dto.sales.response.CustomerOrderModificationRequestResponse;
 import com.aquasuite.ims.repository.sales.OnlinePayosPaymentRepository;
 import com.aquasuite.ims.repository.sales.OrderItemRepository;
 import com.aquasuite.ims.repository.sales.OrderPaymentMilestoneRepository;
@@ -50,6 +55,7 @@ import com.aquasuite.ims.repository.sales.SalesInvoiceItemRepository;
 import com.aquasuite.ims.repository.sales.SalesInvoiceRepository;
 import com.aquasuite.ims.service.sales.helper.OrderCodeGenerator;
 import com.aquasuite.ims.service.sales.impl.SalesOrderServiceImpl;
+import com.aquasuite.ims.service.sales.impl.OrderModificationRequestServiceImpl;
 import com.aquasuite.ims.exception.AppException;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -91,6 +97,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -109,6 +116,7 @@ class SalesOrderServiceTest {
     @Mock private OrderReservationServiceImpl orderStockReservationService;
     @Mock private com.aquasuite.ims.service.finance.PaymentService orderReceivableApi;
     @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
+    @Mock private OrderModificationRequestServiceImpl modificationService;
 
     @Mock
     private CatalogLookupService catalogApi;
@@ -146,6 +154,7 @@ class SalesOrderServiceTest {
     @Mock
     private PayosClient payosClient;
 
+    @Spy
     @InjectMocks
     private SalesOrderServiceImpl salesOrderService;
 
@@ -1041,10 +1050,19 @@ class SalesOrderServiceTest {
                 .discountAmount(BigDecimal.ZERO)
                 .lineTotal(new BigDecimal("10000000"))
                 .build();
+        OrderItem removedItem = OrderItem.builder()
+                .orderItemId(UUID.randomUUID())
+                .orderId(orderId)
+                .variantId(UUID.randomUUID())
+                .quantity(BigDecimal.ZERO)
+                .unitPrice(new BigDecimal("1000000"))
+                .discountAmount(BigDecimal.ZERO)
+                .lineTotal(BigDecimal.ZERO)
+                .build();
 
         when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(onlineOrder));
         when(orderRepository.findById(orderId)).thenReturn(Optional.of(onlineOrder));
-        when(orderItemRepository.findByOrderId(orderId)).thenReturn(List.of(orderItem));
+        when(orderItemRepository.findByOrderId(orderId)).thenReturn(List.of(orderItem, removedItem));
         when(catalogApi.getSkuSummary(variantId)).thenReturn(Optional.of(skuDto));
         when(inventoryApi.checkAvailability(variantId, new BigDecimal("2"))).thenReturn(true);
         when(salesInvoiceRepository.findByOrderIdAndInvoiceType(orderId, "STORE")).thenReturn(Optional.empty());
@@ -1066,6 +1084,73 @@ class SalesOrderServiceTest {
         verify(salesInvoiceRepository).saveAndFlush(invoiceCaptor.capture());
         assertThat(invoiceCaptor.getValue().getInvoiceType()).isEqualTo("STORE");
         assertThat(invoiceCaptor.getValue().getStatus()).isEqualTo("DRAFT");
+    }
+
+    @Test
+    void confirmOnlineOrder_IsBlockedWhileModificationRequestIsActive() {
+        UUID orderId = UUID.randomUUID();
+        Order onlineOrder = Order.builder().orderId(orderId).orderCode("SO-PENDING-REQUEST")
+                .orderStatus(OrderStatus.PENDING_CONFIRMATION.name())
+                .paymentStatus(PaymentStatus.UNPAID.name())
+                .paymentMethod(PaymentMethod.CASH.name()).build();
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(onlineOrder));
+        when(modificationService.hasActiveRequest(orderId)).thenReturn(true);
+
+        assertThatThrownBy(() -> salesOrderService.confirmOnlineOrder(orderId, new ConfirmOnlineOrderRequest()))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(SalesErrorCode.ORDER_BLOCKED_BY_PENDING_MODIFICATION_REQUEST));
+
+        verify(inventoryApi, never()).reserveStock(any(), any());
+        verify(modificationService).hasActiveRequest(orderId);
+    }
+
+    @Test
+    void rejectOnlineOrder_IsBlockedWhileModificationRequestIsActive() {
+        UUID orderId = UUID.randomUUID();
+        Order onlineOrder = Order.builder().orderId(orderId).orderCode("SO-PENDING-REQUEST")
+                .orderStatus(OrderStatus.PENDING_CONFIRMATION.name())
+                .paymentStatus(PaymentStatus.UNPAID.name())
+                .paymentMethod(PaymentMethod.CASH.name()).build();
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(onlineOrder));
+        when(modificationService.hasActiveRequest(orderId)).thenReturn(true);
+
+        assertThatThrownBy(() -> salesOrderService.rejectOnlineOrder(orderId,
+                RejectOnlineOrderRequest.builder().reason("Reject order").build()))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(SalesErrorCode.ORDER_BLOCKED_BY_PENDING_MODIFICATION_REQUEST));
+
+        verify(orderReceivableApi, never()).createPendingCustomerRefund(any());
+        verify(modificationService).hasActiveRequest(orderId);
+    }
+
+    @Test
+    void approvingPendingConfirmationCancellationRunsUc22RejectionFlow() {
+        UUID requestId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        Order order = Order.builder().orderId(orderId)
+                .orderStatus(OrderStatus.PENDING_CONFIRMATION.name()).build();
+        OrderModificationRequestResponse approved = OrderModificationRequestResponse.builder()
+                .id(requestId).orderId(orderId)
+                .requestType(OrderModificationRequestType.FULL_CANCELLATION)
+                .requestStatus(OrderModificationRequestStatus.APPROVED)
+                .decisionNote("Customer requested cancellation").build();
+        ApproveOrderModificationRequest review = new ApproveOrderModificationRequest();
+        review.setDecisionNote("Approved");
+        SalesOrderDetailResponse cancellationResult = new SalesOrderDetailResponse();
+
+        when(modificationService.approve(requestId, review, staffId, true)).thenReturn(approved);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        doReturn(cancellationResult).when(salesOrderService)
+                .rejectOnlineOrder(eq(orderId), any(RejectOnlineOrderRequest.class));
+
+        OrderModificationRequestResponse response = salesOrderService.approve(requestId, review, staffId, true);
+
+        assertThat(response).isSameAs(approved);
+        ArgumentCaptor<RejectOnlineOrderRequest> rejection = ArgumentCaptor.forClass(RejectOnlineOrderRequest.class);
+        verify(salesOrderService).rejectOnlineOrder(eq(orderId), rejection.capture());
+        assertThat(rejection.getValue().getReason()).contains(requestId.toString(), "Customer requested cancellation");
     }
 
     @Test
@@ -1151,6 +1236,141 @@ class SalesOrderServiceTest {
     }
 
     @Test
+    @DisplayName("UC-22 rejects repeated confirmation before reserving stock again")
+    void confirmOnlineOrder_AlreadyProcessing_DoesNotReserveAgain() {
+        Order order = confirmationFixture();
+        order.setOrderStatus(OrderStatus.PROCESSING.name());
+
+        assertThatThrownBy(() -> salesOrderService.confirmOnlineOrder(order.getOrderId(), null))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(SalesErrorCode.ORDER_NOT_PENDING_CONFIRMATION));
+
+        verify(inventoryApi, never()).reserveStock(any(), any());
+        verify(orderRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("UC-22 rejects an empty order before reserving stock or creating an invoice")
+    void confirmOnlineOrder_NoItems_DoesNotCreateInvoice() {
+        Order order = confirmationFixture();
+        when(orderItemRepository.findByOrderId(order.getOrderId())).thenReturn(List.of());
+
+        assertThatThrownBy(() -> salesOrderService.confirmOnlineOrder(order.getOrderId(), null))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(SalesErrorCode.ORDER_ITEMS_EMPTY));
+
+        verify(inventoryApi, never()).reserveStock(any(), any());
+        verify(salesInvoiceRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("UC-22 rejects an inactive SKU without reserving stock")
+    void confirmOnlineOrder_InactiveSku_DoesNotReserveStock() {
+        Order order = confirmationFixture();
+        CatalogSkuSummaryDto inactive = CatalogSkuSummaryDto.builder()
+                .variantId(variantId).sku("LAM-INACTIVE").status("INACTIVE").build();
+        when(catalogApi.getSkuSummary(variantId)).thenReturn(Optional.of(inactive));
+
+        assertThatThrownBy(() -> salesOrderService.confirmOnlineOrder(order.getOrderId(), null))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(SalesErrorCode.SKU_NOT_ACTIVE));
+
+        verify(inventoryApi, never()).reserveStock(any(), any());
+    }
+
+    @Test
+    @DisplayName("UC-22 checks availability before any stock reservation")
+    void confirmOnlineOrder_InsufficientStock_DoesNotReserveStock() {
+        Order order = confirmationFixture();
+        when(inventoryApi.checkAvailability(variantId, BigDecimal.ONE)).thenReturn(false);
+
+        assertThatThrownBy(() -> salesOrderService.confirmOnlineOrder(order.getOrderId(), null))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(SalesErrorCode.INSUFFICIENT_STOCK));
+
+        verify(inventoryApi, never()).reserveStock(any(), any());
+        assertThat(order.getOrderStatus()).isEqualTo("PENDING_CONFIRMATION");
+    }
+
+    @Test
+    @DisplayName("UC-22 retains the existing store invoice and saved delivery data")
+    void confirmOnlineOrder_ExistingInvoiceAndNullRequest_AreRetained() {
+        Order order = confirmationFixture();
+        SalesInvoice existing = SalesInvoice.builder()
+                .invoiceId(UUID.randomUUID()).orderId(order.getOrderId())
+                .invoiceType("STORE").status("DRAFT").build();
+        when(salesInvoiceRepository.findByOrderIdAndInvoiceType(order.getOrderId(), "STORE"))
+                .thenReturn(Optional.of(existing));
+
+        SalesOrderDetailResponse response = salesOrderService.confirmOnlineOrder(order.getOrderId(), null);
+
+        assertThat(response.getOrderStatus()).isEqualTo("PROCESSING");
+        assertThat(response.getStoreInvoiceId()).isEqualTo(existing.getInvoiceId());
+        assertThat(order.getDeliveryAddress()).isEqualTo("Saved address");
+        assertThat(order.getDeliverySchedule()).isEqualTo("Saved schedule");
+        assertThat(order.getNote()).isEqualTo("Saved note");
+        verify(salesInvoiceRepository, never()).saveAndFlush(any());
+        verify(inventoryApi).reserveStock(variantId, BigDecimal.ONE);
+    }
+
+    @Test
+    @DisplayName("UC-22 preserves the assigned staff member when another staff confirms")
+    void confirmOnlineOrder_AlreadyAssigned_DoesNotReplaceStaff() {
+        Order order = confirmationFixture();
+        UUID assignedStaff = UUID.randomUUID();
+        order.setSalesStaffId(assignedStaff);
+
+        salesOrderService.confirmOnlineOrder(order.getOrderId(), null);
+
+        assertThat(order.getSalesStaffId()).isEqualTo(assignedStaff);
+        verify(inventoryApi).reserveStock(variantId, BigDecimal.ONE);
+    }
+
+    @Test
+    @DisplayName("UC-22 a PayOS gateway failure cannot permit unpaid confirmation")
+    void confirmOnlineOrder_GatewayFailure_StillRejectsUnpaidOrder() {
+        Order order = confirmationFixture();
+        order.setPaymentMethod(PaymentMethod.BANK_TRANSFER.name());
+        OnlinePayosPayment payment = OnlinePayosPayment.builder()
+                .orderId(order.getOrderId()).payosOrderCode(123456L).status("PENDING").build();
+        when(onlinePayosPaymentRepository.findByOrderId(order.getOrderId())).thenReturn(Optional.of(payment));
+        when(payosClient.getPaymentLinkInfo(123456L)).thenThrow(new IllegalStateException("Gateway unavailable"));
+
+        assertThatThrownBy(() -> salesOrderService.confirmOnlineOrder(order.getOrderId(), null))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(SalesErrorCode.ONLINE_ORDER_PAYOS_UNPAID));
+
+        verify(inventoryApi, never()).reserveStock(any(), any());
+        assertThat(order.getPaymentStatus()).isEqualTo("UNPAID");
+    }
+
+    private Order confirmationFixture() {
+        UUID id = UUID.randomUUID();
+        Order order = Order.builder().orderId(id).orderCode("SO-LAM-CONFIRM")
+                .customerId(customerId).orderType("RETAIL").orderChannel("ONLINE")
+                .orderStatus("PENDING_CONFIRMATION").paymentStatus("UNPAID").paymentMethod("CASH")
+                .subtotal(new BigDecimal("5000000")).discountAmount(BigDecimal.ZERO)
+                .totalAmount(new BigDecimal("5000000"))
+                .deliveryAddress("Saved address").deliverySchedule("Saved schedule").note("Saved note")
+                .build();
+        OrderItem item = OrderItem.builder().orderItemId(UUID.randomUUID()).orderId(id)
+                .variantId(variantId).sku(skuDto.sku()).productName(skuDto.productName())
+                .quantity(BigDecimal.ONE).unitPrice(skuDto.sellingPrice())
+                .discountAmount(BigDecimal.ZERO).lineTotal(skuDto.sellingPrice()).build();
+        when(orderRepository.findByIdForUpdate(id)).thenReturn(Optional.of(order));
+        org.mockito.Mockito.lenient().when(orderRepository.findById(id)).thenReturn(Optional.of(order));
+        org.mockito.Mockito.lenient().when(orderItemRepository.findByOrderId(id)).thenReturn(List.of(item));
+        org.mockito.Mockito.lenient().when(catalogApi.getSkuSummary(variantId)).thenReturn(Optional.of(skuDto));
+        org.mockito.Mockito.lenient().when(inventoryApi.checkAvailability(variantId, BigDecimal.ONE)).thenReturn(true);
+        return order;
+    }
+
+    @Test
     @DisplayName("Khách hàng xem được toàn bộ đơn mọi kênh của mình và bị chặn khi truy cập đơn khách khác")
     void getMyCustomerOrders_ReturnsOwnOrdersAcrossChannelsAndBlocksForeignOrder() {
         UUID userId = UUID.randomUUID();
@@ -1199,5 +1419,28 @@ class SalesOrderServiceTest {
         assertThatThrownBy(() -> salesOrderService.getMyCustomerOrderDetail(foreignOrderId))
                 .isInstanceOf(AppException.class)
                 .satisfies(ex -> assertThat(((AppException) ex).getErrorCode()).isEqualTo(SalesErrorCode.ORDER_NOT_FOUND));
+    }
+
+    @Test
+    @DisplayName("Khách chỉ nhận trạng thái yêu cầu gắn với CRM profile của tài khoản hiện tại")
+    void getMyActiveOrderModificationRequests_UsesCurrentCustomersProfile() {
+        UUID userId = UUID.randomUUID();
+        CustomerOrderModificationRequestResponse activeRequest =
+                new CustomerOrderModificationRequestResponse(
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        OrderModificationRequestType.ADDRESS_CHANGE,
+                        OrderModificationRequestStatus.PENDING_REVIEW,
+                        "Update delivery address",
+                        OffsetDateTime.now());
+        when(iamApi.getCurrentUserId()).thenReturn(userId);
+        when(crmApi.getCustomerByUserId(userId)).thenReturn(Optional.of(customerDto));
+        when(modificationService.listActiveForCustomer(customerId)).thenReturn(List.of(activeRequest));
+
+        List<CustomerOrderModificationRequestResponse> result =
+                salesOrderService.getMyActiveOrderModificationRequests();
+
+        assertThat(result).containsExactly(activeRequest);
+        verify(modificationService).listActiveForCustomer(customerId);
     }
 }
