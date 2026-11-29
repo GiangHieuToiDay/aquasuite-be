@@ -130,6 +130,19 @@ class CustomerDebtServiceImplTest {
     }
 
     @Test
+    void overviewReturnsSameStatsAsStatsAndOnlyOverdueCustomers() {
+        when(crmApi.findAllDebtProfiles()).thenReturn(List.of(customer));
+        when(transactionRepository.findByCustomerIdInAndStatusIgnoreCase(any(), eq("VERIFIED")))
+                .thenReturn(List.of());
+
+        var overview = service.overview(5);
+
+        assertEquals(service.stats(), overview.stats());
+        assertMoney("200.00", overview.stats().totalOutstanding());
+        assertTrue(overview.topOverdueCustomers().isEmpty());
+    }
+
+    @Test
     void detailLeavesOrderOnlyReceiptUnallocatedFromItsInvoice() {
         Transaction orderOnlyReceipt = receipt(null, ORDER_ID, new BigDecimal("50.00"));
         when(crmApi.getDebtProfile(CUSTOMER_ID)).thenReturn(Optional.of(customer));

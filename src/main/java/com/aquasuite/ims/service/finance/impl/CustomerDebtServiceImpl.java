@@ -88,7 +88,22 @@ public class CustomerDebtServiceImpl implements CustomerDebtService {
     @Override
     @Transactional(readOnly = true)
     public DebtDashboardStatsResponse stats() {
+        return statsOf(calculateAll());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public DebtOverviewResponse overview(int topOverdueLimit) {
         List<CustomerDebtSummaryResponse> summaries = calculateAll();
+        List<CustomerDebtSummaryResponse> topOverdue = summaries.stream()
+                .filter(value -> value.overdueBalance().compareTo(ZERO) > 0)
+                .sorted(Comparator.comparing(CustomerDebtSummaryResponse::overdueBalance).reversed())
+                .limit(Math.max(topOverdueLimit, 0))
+                .toList();
+        return new DebtOverviewResponse(statsOf(summaries), topOverdue);
+    }
+
+    private DebtDashboardStatsResponse statsOf(List<CustomerDebtSummaryResponse> summaries) {
         return DebtDashboardStatsResponse.builder()
                 .totalOutstanding(summaries.stream().map(CustomerDebtSummaryResponse::outstandingBalance).reduce(ZERO, BigDecimal::add))
                 .overdueCustomerCount(summaries.stream().filter(value -> value.overdueBalance().compareTo(ZERO) > 0).count())

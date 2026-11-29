@@ -61,6 +61,7 @@ class CreditControlApiPostgresLockIT {
 
                 @Override public com.aquasuite.ims.dto.finance.response.CustomerDebtPageResponse list(String keyword, String customerType, String debtStatus, String sortBy, String direction, int page, int size) { throw new UnsupportedOperationException(); }
                 @Override public com.aquasuite.ims.dto.finance.response.DebtDashboardStatsResponse stats() { throw new UnsupportedOperationException(); }
+                @Override public com.aquasuite.ims.dto.finance.response.DebtOverviewResponse overview(int topOverdueLimit) { throw new UnsupportedOperationException(); }
                 @Override public com.aquasuite.ims.dto.finance.response.CustomerDebtDetailResponse detail(UUID customerId) { throw new UnsupportedOperationException(); }
                 @Override public com.aquasuite.ims.dto.finance.response.CustomerDebtSelfServiceResponse myDebtDetail(UUID userId) { throw new UnsupportedOperationException(); }
                 @Override public com.aquasuite.ims.dto.finance.response.CustomerCreditSummaryResponse creditSummary(UUID customerId) { throw new UnsupportedOperationException(); }

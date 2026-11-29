@@ -28,6 +28,13 @@ public interface CustomerDebtService {
     /** Tính thống kê tổng quan công nợ. */
     DebtDashboardStatsResponse stats();
 
+    /**
+     * Tính thống kê công nợ và danh sách khách nợ quá hạn lớn nhất trong một lần đọc dữ liệu.
+     *
+     * @param topOverdueLimit số khách quá hạn tối đa cần trả về, sắp theo số dư quá hạn giảm dần
+     */
+    DebtOverviewResponse overview(int topOverdueLimit);
+
     /** Xem đơn, hóa đơn và khoản thu trong chi tiết công nợ của một khách. */
     CustomerDebtDetailResponse detail(UUID customerId);
 
