@@ -39,6 +39,11 @@ public class OrderReservationServiceImpl implements OrderReservationService {
     }
 
     @Override
+    public OrderStockReservationView reconcile(UUID orderId) {
+        return stockReservationService.reconcile(orderId);
+    }
+
+    @Override
     public ReservationManagementView history(UUID orderId) {
         return reservationManagementService.history(orderId);
     }

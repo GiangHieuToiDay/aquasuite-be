@@ -12,6 +12,7 @@ import com.aquasuite.ims.repository.catalog.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -20,6 +21,7 @@ import java.util.Map;
 
 @Slf4j
 @Component
+@Order(5)
 @RequiredArgsConstructor
 public class CatalogDataInitializer implements CommandLineRunner {
 

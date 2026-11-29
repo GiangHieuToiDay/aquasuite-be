@@ -12,6 +12,7 @@ import com.aquasuite.ims.dto.inventory.response.GoodsReceiptSummaryDto;
 import com.aquasuite.ims.dto.inventory.response.StockSummaryDto;
 import com.aquasuite.ims.entity.inventory.Supplier;
 import com.aquasuite.ims.entity.inventory.SupplierProduct;
+import com.aquasuite.ims.entity.inventory.SupplierProductId;
 import com.aquasuite.ims.enums.inventory.SupplierStatus;
 import com.aquasuite.ims.repository.inventory.SupplierProductRepository;
 import com.aquasuite.ims.repository.inventory.SupplierRepository;
@@ -51,6 +52,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.*;
@@ -417,8 +419,43 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         po.setConfirmedAt(OffsetDateTime.now());
 
         PurchaseOrder confirmedPo = purchaseOrderRepository.save(po);
+        syncSupplierProductsFromConfirmedPo(po.getSupplierId(), po.getItems(), skuMap);
         log.info("PO confirmed successfully: {}", confirmedPo.getPoCode());
         return mapToDetailResponse(confirmedPo, supplier);
+    }
+
+    private void syncSupplierProductsFromConfirmedPo(
+            UUID supplierId,
+            List<PurchaseOrderItem> items,
+            Map<UUID, CatalogSkuSummaryDto> skuMap) {
+        if (supplierId == null || items == null || items.isEmpty() || skuMap == null) {
+            return;
+        }
+        Set<UUID> processedProductIds = new HashSet<>();
+        for (PurchaseOrderItem item : items) {
+            CatalogSkuSummaryDto skuDto = skuMap.get(item.getVariantId());
+            if (skuDto == null || skuDto.productId() == null || !processedProductIds.add(skuDto.productId())) {
+                continue;
+            }
+            SupplierProductId id = SupplierProductId.builder()
+                    .supplierId(supplierId)
+                    .productId(skuDto.productId())
+                    .build();
+            SupplierProduct supplierProduct = supplierProductRepository
+                    .findByIdSupplierIdAndIdProductId(supplierId, skuDto.productId())
+                    .orElseGet(() -> SupplierProduct.builder()
+                            .id(id)
+                            .supplierSku(item.getSku())
+                            .createdAt(Instant.now())
+                            .build());
+            if (item.getUnitCost() != null) {
+                supplierProduct.setLastSupplyPrice(item.getUnitCost());
+            }
+            if (supplierProduct.getSupplierSku() == null && item.getSku() != null) {
+                supplierProduct.setSupplierSku(item.getSku());
+            }
+            supplierProductRepository.save(supplierProduct);
+        }
     }
 
     @Override
@@ -512,7 +549,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                 .toList();
 
         List<CatalogSkuSummaryDto> skus = catalogApi.getSkusByProductIds(productIds);
-        if (skus.isEmpty()) {
+        if (skus == null || skus.isEmpty()) {
             return Collections.emptyList();
         }
 
@@ -529,23 +566,19 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
             BigDecimal minimumQty = stock.minimumQty() != null ? stock.minimumQty() : BigDecimal.ZERO;
             BigDecimal maximumQty = stock.maximumQty();
 
-            // Low stock condition: minimumQty > 0 and availableQty <= minimumQty
+            // Low stock condition: minimumQty > 0 and availableQty <= minimumQty (BR-07 parity with UC-31)
             if (minimumQty.compareTo(BigDecimal.ZERO) > 0 && availableQty.compareTo(minimumQty) <= 0) {
                 BigDecimal incoming = incomingMap.getOrDefault(sku.variantId(), BigDecimal.ZERO);
-                BigDecimal proposedQty = null;
-
-                if (maximumQty != null && maximumQty.compareTo(BigDecimal.ZERO) > 0) {
-                    proposedQty = maximumQty.subtract(availableQty).subtract(incoming);
-                    if (proposedQty.compareTo(BigDecimal.ZERO) <= 0) {
-                        continue; // Exclude when proposedQty <= 0
-                    }
+                BigDecimal proposedQty = computeSuggestedOrderQty(availableQty, minimumQty, maximumQty, incoming);
+                if (proposedQty == null) {
+                    continue;
                 }
 
                 results.add(LowStockSuggestionResponse.builder()
                         .variantId(sku.variantId())
                         .sku(sku.sku())
                         .productName(sku.productName() != null ? sku.productName() : sku.variantName())
-                        .unit(sku.unit())
+                        .unit(sku.unit() != null ? sku.unit() : "cái")
                         .onHandQty(stock.onHandQty())
                         .availableQty(availableQty)
                         .minimumQty(minimumQty)
@@ -558,6 +591,23 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         }
 
         return results;
+    }
+
+    private BigDecimal computeSuggestedOrderQty(
+            BigDecimal availableQty,
+            BigDecimal minimumQty,
+            BigDecimal maximumQty,
+            BigDecimal incoming) {
+        if (maximumQty != null && maximumQty.compareTo(BigDecimal.ZERO) > 0) {
+            BigDecimal proposedQty = maximumQty.subtract(availableQty).subtract(incoming);
+            return proposedQty.compareTo(BigDecimal.ZERO) > 0 ? proposedQty : null;
+        }
+        // When maximumQty is not configured, target bringing projected stock above minimumQty
+        if (availableQty.add(incoming).compareTo(minimumQty) > 0) {
+            return null;
+        }
+        BigDecimal deficit = minimumQty.subtract(availableQty).subtract(incoming);
+        return deficit.compareTo(BigDecimal.ZERO) > 0 ? deficit : BigDecimal.ONE;
     }
 
     @Override

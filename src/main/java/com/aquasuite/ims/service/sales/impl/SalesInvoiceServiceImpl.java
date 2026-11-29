@@ -83,6 +83,7 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
     private final CustomerService crmApi;
     private final IamQueryService iamApi;
     private final ApplicationEventPublisher eventPublisher;
+    private final OrderStockReservationService orderStockReservationService;
 
     @org.springframework.beans.factory.annotation.Autowired
     public SalesInvoiceServiceImpl(
@@ -97,7 +98,8 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
             CreditControlService creditControlApi,
             CustomerService crmApi,
             IamQueryService iamApi,
-            ApplicationEventPublisher eventPublisher) {
+            ApplicationEventPublisher eventPublisher,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) OrderStockReservationService orderStockReservationService) {
         this.salesInvoiceRepository = salesInvoiceRepository;
         this.salesInvoiceItemRepository = salesInvoiceItemRepository;
         this.orderRepository = orderRepository;
@@ -110,13 +112,32 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
         this.crmApi = crmApi;
         this.iamApi = iamApi;
         this.eventPublisher = eventPublisher;
+        this.orderStockReservationService = orderStockReservationService;
+    }
+
+    public SalesInvoiceServiceImpl(
+            SalesInvoiceRepository salesInvoiceRepository,
+            SalesInvoiceItemRepository salesInvoiceItemRepository,
+            OrderRepository orderRepository,
+            OrderItemRepository orderItemRepository,
+            OrderModificationRequestRepository orderModificationRequestRepository,
+            CatalogLookupService catalogApi,
+            InventoryService inventoryApi,
+            PaymentService orderReceivableApi,
+            CreditControlService creditControlApi,
+            CustomerService crmApi,
+            IamQueryService iamApi,
+            ApplicationEventPublisher eventPublisher) {
+        this(salesInvoiceRepository, salesInvoiceItemRepository, orderRepository, orderItemRepository,
+                orderModificationRequestRepository, catalogApi, inventoryApi, orderReceivableApi,
+                creditControlApi, crmApi, iamApi, eventPublisher, null);
     }
 
     public SalesInvoiceServiceImpl(SalesInvoiceRepository salesInvoiceRepository,
             SalesInvoiceItemRepository salesInvoiceItemRepository,
             OrderRepository orderRepository) {
         this(salesInvoiceRepository, salesInvoiceItemRepository, orderRepository, null, null, null, null, null, null,
-                null, null, null);
+                null, null, null, null);
     }
 
     @Override
@@ -204,10 +225,11 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
 
         List<SalesInvoiceItem> newInvoiceItems = new ArrayList<>();
         BigDecimal batchSubtotal = BigDecimal.ZERO;
+        boolean uc29Managed = isUc29Managed(order);
 
         for (MergedLine line : mergedLines.values()) {
             CatalogSkuSummaryDto sku = requireActiveSku(line.variantId());
-            if (!order.isReserveStockAfterDeposit()) {
+            if (!uc29Managed) {
                 if (!inventoryApi.checkAvailability(line.variantId(), line.quantity())) {
                     throw new AppException(SalesErrorCode.INSUFFICIENT_STOCK, sku.sku());
                 }
@@ -298,6 +320,7 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
         salesInvoiceItemRepository.saveAllAndFlush(newInvoiceItems);
 
         recalculateOrderTotalsAndPaymentFloor(order);
+        syncUc29ReservationIfPresent(order, actorId);
         return getInvoiceDetail(created.getInvoiceId());
     }
 
@@ -354,6 +377,7 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
         Set<UUID> allTouchedVariants = new java.util.LinkedHashSet<>();
         allTouchedVariants.addAll(oldQtyByVariant.keySet());
         allTouchedVariants.addAll(newLines.keySet());
+        boolean uc29Managed = isUc29Managed(order);
 
         Map<UUID, CatalogSkuSummaryDto> skuCache = new HashMap<>();
         for (UUID variantId : allTouchedVariants) {
@@ -364,14 +388,16 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
             if (delta.compareTo(BigDecimal.ZERO) > 0) {
                 CatalogSkuSummaryDto sku = requireActiveSku(variantId);
                 skuCache.put(variantId, sku);
-                if (!order.isReserveStockAfterDeposit()) {
+                if (!uc29Managed) {
                     if (!inventoryApi.checkAvailability(variantId, delta)) {
                         throw new AppException(SalesErrorCode.INSUFFICIENT_STOCK, sku.sku());
                     }
                     inventoryApi.reserveStock(variantId, delta);
                 }
             } else if (delta.compareTo(BigDecimal.ZERO) < 0) {
-                releaseReservedSafely(order, variantId, delta.abs());
+                if (!uc29Managed) {
+                    releaseReservedSafely(order, variantId, delta.abs());
+                }
             }
         }
 
@@ -528,6 +554,7 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
         salesInvoiceRepository.saveAndFlush(invoice);
 
         recalculateOrderTotalsAndPaymentFloor(order);
+        syncUc29ReservationIfPresent(order, resolveCurrentActorId(order.getSalesStaffId()));
         log.info("Updated DRAFT invoice {} (order {}): subtotal={}, total={}",
                 invoice.getInvoiceCode(), order.getOrderCode(), newInvoiceSubtotal, invTotal);
 
@@ -654,10 +681,13 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
                 .findByInvoiceIdOrderByInvoiceItemIdAsc(invoiceId);
         Map<UUID, BigDecimal> batchQtyByVariant = new LinkedHashMap<>();
         Map<UUID, BigDecimal> batchDiscountByVariant = new LinkedHashMap<>();
+        boolean uc29Managed = isUc29Managed(order);
         for (SalesInvoiceItem item : batchItems) {
             batchQtyByVariant.merge(item.getVariantId(), safeAmount(item.getQuantity()), BigDecimal::add);
             batchDiscountByVariant.merge(item.getVariantId(), safeAmount(item.getDiscountAmount()), BigDecimal::add);
-            releaseReservedSafely(order, item.getVariantId(), item.getQuantity());
+            if (!uc29Managed) {
+                releaseReservedSafely(order, item.getVariantId(), item.getQuantity());
+            }
         }
 
         // Xóa chi tiết hóa đơn nháp bị hủy trước để giải phóng FK trên order_items
@@ -665,8 +695,9 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
         salesInvoiceItemRepository.flush();
 
         OffsetDateTime now = OffsetDateTime.now();
+        UUID actorId = resolveCurrentActorId(order.getSalesStaffId());
         invoice.setStatus(SalesInvoiceStatus.CANCELLED.name());
-        invoice.setCancelledBy(resolveCurrentActorId(order.getSalesStaffId()));
+        invoice.setCancelledBy(actorId);
         invoice.setCancelledAt(now);
         salesInvoiceRepository.saveAndFlush(invoice);
 
@@ -714,6 +745,7 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
         }
 
         recalculateOrderTotalsAndPaymentFloor(order);
+        syncUc29ReservationIfPresent(order, actorId);
         log.info("Cancelled DRAFT invoice {} on order {}", invoice.getInvoiceCode(), order.getOrderCode());
     }
 
@@ -955,6 +987,17 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
             throw new AppException(SalesErrorCode.SKU_NOT_ACTIVE, sku.sku());
         }
         return sku;
+    }
+
+    private boolean isUc29Managed(Order order) {
+        return order.isReserveStockAfterDeposit()
+                || (orderStockReservationService != null && orderStockReservationService.hasSelection(order.getOrderId()));
+    }
+
+    private void syncUc29ReservationIfPresent(Order order, UUID actorId) {
+        if (orderStockReservationService != null) {
+            orderStockReservationService.synchronizeAmendedOrder(order, actorId);
+        }
     }
 
     private void releaseReservedSafely(Order order, UUID variantId, BigDecimal qtyToRelease) {

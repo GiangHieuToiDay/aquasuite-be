@@ -123,6 +123,52 @@ public class StockReservationServiceImpl implements StockReservationService {
     }
 
     @Override
+    @Transactional
+    public void syncOrderLineTarget(UUID requestId, UUID orderId, UUID orderItemId, UUID variantId,
+                                    BigDecimal targetActiveQty, String reason, UUID actorId) {
+        if (requestId == null || orderId == null || orderItemId == null || variantId == null
+                || actorId == null || targetActiveQty == null || targetActiveQty.signum() < 0
+                || targetActiveQty.compareTo(MAX) > 0 || targetActiveQty.stripTrailingZeros().scale() > 2
+                || reason == null || reason.isBlank() || reason.length() > 500) {
+            invalid();
+        }
+        sourceLock(orderId, orderItemId);
+        List<Reservation> line = store.line(orderId, orderItemId);
+        if (line.isEmpty()) return;
+        store.lockInventories(variantId);
+
+        BigDecimal normalizedTarget = targetActiveQty.stripTrailingZeros();
+        BigDecimal consumed = line.stream().map(Reservation::consumedQty).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (normalizedTarget.compareTo(consumed) < 0) conflict();
+
+        BigDecimal held = line.stream().map(Reservation::heldQty).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal excess = held.add(consumed).subtract(normalizedTarget).max(BigDecimal.ZERO);
+        int idx = 0;
+        for (Reservation r : line) {
+            if (excess.signum() == 0) break;
+            BigDecimal toRelease = r.heldQty().min(excess);
+            if (toRelease.signum() > 0) {
+                UUID releaseKey = UUID.nameUUIDFromBytes(
+                        ("draft-sync-release:" + requestId + ":" + r.reservationId() + ":" + idx)
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                release(new Release(releaseKey, r.reservationId(), toRelease, reason.trim(), actorId));
+                excess = excess.subtract(toRelease);
+            }
+            idx++;
+        }
+
+        List<Reservation> refreshed = store.line(orderId, orderItemId);
+        BigDecimal afterHeld = refreshed.stream().map(Reservation::heldQty).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal afterConsumed = refreshed.stream().map(Reservation::consumedQty).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal afterReleased = refreshed.stream().map(Reservation::releasedQty).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal requestedTarget = normalizedTarget.add(afterReleased)
+                .max(afterHeld.add(afterConsumed).add(afterReleased));
+        if (requestedTarget.signum() > 0) {
+            store.updateRequestedQty(orderId, orderItemId, requestedTarget);
+        }
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public List<SkuReservationStock> stockByVariant(UUID variantId) {
         if (variantId == null) invalid();
