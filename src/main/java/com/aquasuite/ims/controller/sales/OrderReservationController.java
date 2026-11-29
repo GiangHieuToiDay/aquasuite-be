@@ -66,6 +66,11 @@ public class OrderReservationController {
         return ApiResponse.ok(orderReservationService.apply(orderId, request, true));
     }
 
+    @PostMapping("/api/v1/sales/orders/{orderId}/stock-reservations/reconcile")
+    public ApiResponse<OrderStockReservationView> reconcileStockReservation(@PathVariable UUID orderId) {
+        return ApiResponse.ok(orderReservationService.reconcile(orderId));
+    }
+
     @PostMapping("/api/v1/sales/orders/{orderId}/stock-reservations/allocations/{allocationId}/retry")
     public ApiResponse<OrderStockReservationView> retryStockAllocation(
             @PathVariable UUID orderId, @PathVariable UUID allocationId) {

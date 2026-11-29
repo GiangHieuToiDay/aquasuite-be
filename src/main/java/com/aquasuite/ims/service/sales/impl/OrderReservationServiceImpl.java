@@ -78,8 +78,16 @@ public class OrderReservationServiceImpl implements OrderReservationService {
     public OrderStockReservationView get(UUID orderId) {
         Order order = requireOrder(orderId,actor());
         var selected = store.selection(orderId);
-        if (selected.isPresent()) checkPricing(order,source(orderId),selected.get());
-        return view(order,selected,payment(order));
+        List<OrderItem> source = items.findByOrderId(orderId);
+        boolean reviewRequired = store.requiresReservationReview(orderId);
+        boolean scopeChanged = selected.isPresent() && !reviewRequired && isPricingChanged(order,source,selected.get());
+        return view(order,selected,payment(order),scopeChanged,reviewRequired);
+    }
+
+    @Override
+    @Transactional(readOnly=true)
+    public boolean hasSelection(UUID orderId) {
+        return orderId != null && store.selection(orderId).isPresent();
     }
 
     @Override
@@ -121,6 +129,93 @@ public class OrderReservationServiceImpl implements OrderReservationService {
         return view(order,selected,payment);
     }
 
+    @Override
+    @Transactional
+    public OrderStockReservationView reconcile(UUID orderId) {
+        UserSummaryDto actor = actor();
+        store.lockOrder(orderId);
+        Order order = requireOrder(orderId,actor);
+        if (store.requiresReservationReview(orderId)) fail(RESERVATION_SELECTION_CONFLICT);
+        synchronizeAmendedOrder(order,actor.id());
+        return get(orderId);
+    }
+
+    /** Synchronizes stored UC29 selection/pricing and inventory holds after draft invoice edits. */
+    @Override
+    @Transactional(propagation=Propagation.MANDATORY)
+    public void synchronizeAmendedOrder(Order order, UUID actorId) {
+        if (order == null || order.getOrderId() == null) return;
+        UUID orderId = order.getOrderId();
+        var selectedOpt = store.selection(orderId);
+        if (selectedOpt.isEmpty() || store.requiresReservationReview(orderId)) return;
+        if (!Set.of("CONFIRMED","PROCESSING").contains(Objects.toString(order.getOrderStatus(),""))
+                || order.getCustomerId() == null || order.getTotalAmount() == null || order.getTotalAmount().signum() <= 0) {
+            return;
+        }
+        orders.flush();
+        items.flush();
+        List<OrderItem> currentItems = items.findByOrderId(orderId).stream()
+                .filter(i -> i.getOrderItemId() != null && i.getVariantId() != null
+                        && i.getQuantity() != null && i.getQuantity().signum() > 0
+                        && i.getLineTotal() != null && i.getLineTotal().signum() >= 0)
+                .toList();
+        if (currentItems.isEmpty()) return;
+
+        var existingSelection = selectedOpt.get();
+        UUID effectiveActor = actorId != null ? actorId : existingSelection.actorId();
+        String warehouse = existingSelection.warehouseCode() != null ? existingSelection.warehouseCode() : "WH_MAIN";
+
+        List<Line> newLines = resolveAmendedLines(order, currentItems, existingSelection);
+        Map<UUID, BigDecimal> targetByItem = new HashMap<>();
+        newLines.forEach(l -> targetByItem.put(l.orderItemId(), l.quantity()));
+
+        Map<UUID, UUID> variantByExistingItem = new LinkedHashMap<>();
+        for (var reservation : inventory.findByOrder(orderId)) {
+            variantByExistingItem.putIfAbsent(reservation.orderItemId(), reservation.variantId());
+        }
+        UUID syncBatchKey = UUID.randomUUID();
+        for (var entry : variantByExistingItem.entrySet()) {
+            BigDecimal targetQty = targetByItem.getOrDefault(entry.getKey(), BigDecimal.ZERO);
+            inventory.syncOrderLineTarget(syncBatchKey, orderId, entry.getKey(), entry.getValue(),
+                    targetQty, "Điều chỉnh giữ hàng theo thay đổi hóa đơn nháp", effectiveActor);
+        }
+
+        store.updateSelection(orderId, encode(newLines), pricing(order, currentItems),
+                value(order, currentItems, newLines), effectiveActor);
+        if (existingSelection.warehouseCode() == null) {
+            store.warehouse(orderId, warehouse);
+        }
+        store.clearFailures(orderId);
+
+        OrderReceivableView payment = payment(order);
+        if (payment.depositSatisfied()) {
+            allocate(orderId, currentItems, newLines, UUID.randomUUID(), warehouse, effectiveActor,
+                    order.isReserveStockAfterDeposit());
+        }
+    }
+
+    private List<Line> resolveAmendedLines(Order order, List<OrderItem> currentItems,
+                                           OrderStockReservationStore.Selection existingSelection) {
+        if (order.isReserveStockAfterDeposit()) {
+            return normalize(currentItems.stream()
+                    .map(i -> new Line(i.getOrderItemId(), i.getQuantity())).toList(), currentItems);
+        }
+        Map<UUID, OrderItem> byId = new HashMap<>();
+        currentItems.forEach(i -> byId.put(i.getOrderItemId(), i));
+        List<Line> retained = new ArrayList<>();
+        for (Line prior : decode(existingSelection.lines())) {
+            OrderItem item = byId.get(prior.orderItemId());
+            if (item != null) {
+                BigDecimal clamped = prior.quantity().min(item.getQuantity());
+                if (clamped.signum() > 0) retained.add(new Line(item.getOrderItemId(), clamped));
+            }
+        }
+        if (retained.isEmpty()) {
+            currentItems.forEach(i -> retained.add(new Line(i.getOrderItemId(), i.getQuantity())));
+        }
+        return normalize(retained, currentItems);
+    }
+
     /** Trusted internal worker only; authority and actor come from the saved staff confirmation. */
     @Override
     @Transactional(propagation=Propagation.MANDATORY)
@@ -142,14 +237,17 @@ public class OrderReservationServiceImpl implements OrderReservationService {
     private void allocate(UUID orderId,List<OrderItem> source,List<Line> lines,UUID operationId,String warehouse,UUID actorId,boolean deferred) {
         // UC36: an approved reduction/cancellation invalidates the old immutable UC29 target.
         if (store.requiresReservationReview(orderId)) fail(RESERVATION_SELECTION_CONFLICT);
+        Map<UUID,BigDecimal> releasedByItem = new HashMap<>();
+        inventory.findByOrder(orderId).forEach(r -> releasedByItem.merge(r.orderItemId(), r.releasedQty(), BigDecimal::add));
         Map<UUID,OrderItem> byId = new HashMap<>();
         source.forEach(i -> byId.put(i.getOrderItemId(),i));
         List<Line> allocation = new ArrayList<>(lines);
         allocation.sort(Comparator.comparing((Line l) -> byId.get(l.orderItemId()).getVariantId()).thenComparing(Line::orderItemId));
         for (Line line : allocation) {
             UUID key = UUID.nameUUIDFromBytes(("uc29:"+operationId+":"+line.orderItemId()).getBytes(StandardCharsets.UTF_8));
+            BigDecimal targetQty = line.quantity().add(releasedByItem.getOrDefault(line.orderItemId(), BigDecimal.ZERO));
             var command = new StockReservationService.Reserve(key,orderId,line.orderItemId(),
-                    byId.get(line.orderItemId()).getVariantId(),warehouse,line.quantity(),actorId);
+                    byId.get(line.orderItemId()).getVariantId(),warehouse,targetQty,actorId);
             if (deferred) inventory.reserveDeferredDeposit(command);
             else inventory.reserveForDeposit(command);
         }
@@ -213,6 +311,14 @@ public class OrderReservationServiceImpl implements OrderReservationService {
                 .map(i -> List.of(i.getOrderItemId(),i.getVariantId(),i.getQuantity().stripTrailingZeros(),
                         i.getLineTotal().stripTrailingZeros())).toList()));
     }
+    private boolean isPricingChanged(Order order,List<OrderItem> rawSource,OrderStockReservationStore.Selection selected) {
+        if (rawSource.isEmpty() || rawSource.stream().anyMatch(i -> i.getOrderItemId() == null || i.getVariantId() == null
+                || i.getQuantity() == null || i.getQuantity().signum() < 0
+                || i.getLineTotal() == null || i.getLineTotal().signum() < 0)) return true;
+        List<OrderItem> active = rawSource.stream().filter(i -> i.getQuantity().signum() > 0).toList();
+        if (active.isEmpty()) return true;
+        return !Objects.equals(selected.pricing(), pricing(order,active));
+    }
     private void checkPricing(Order order,List<OrderItem> source,OrderStockReservationStore.Selection selected) {
         if (!selected.pricing().equals(pricing(order,source))) fail(RESERVATION_SELECTION_CONFLICT);
     }
@@ -235,6 +341,10 @@ public class OrderReservationServiceImpl implements OrderReservationService {
                 .orElseThrow(() -> new AppException(INTEGRATION_UNAVAILABLE));
     }
     private OrderStockReservationView view(Order order,Optional<OrderStockReservationStore.Selection> selected,OrderReceivableView payment) {
+        return view(order, selected, payment, false, store.requiresReservationReview(order.getOrderId()));
+    }
+    private OrderStockReservationView view(Order order,Optional<OrderStockReservationStore.Selection> selected,
+                                           OrderReceivableView payment,boolean scopeChanged,boolean reviewRequired) {
         BigDecimal value=selected.map(OrderStockReservationStore.Selection::value).orElse(BigDecimal.ZERO);
         boolean funded=payment.depositSatisfied();
         var reservations=inventory.findByOrder(order.getOrderId());
@@ -252,16 +362,19 @@ public class OrderReservationServiceImpl implements OrderReservationService {
                 job.filter(a -> "FAILED".equals(a.status())).map(OrderStockReservationStore.Allocation::errorCode).orElse(null),
                 selected.map(OrderStockReservationStore.Selection::warehouseCode).orElse(null),
                 job.map(OrderStockReservationStore.Allocation::allocationId).orElse(null),
-                lineStatuses(selected.map(s -> decode(s.lines())).orElse(List.of()),funded,reservations));
+                lineStatuses(selected.map(s -> decode(s.lines())).orElse(List.of()),funded,reservations,reviewRequired),
+                scopeChanged);
     }
     private List<OrderStockReservationView.LineStatus> lineStatuses(List<Line> lines,boolean funded,
-            List<StockReservationService.Reservation> reservations) {
+            List<StockReservationService.Reservation> reservations,boolean reviewRequired) {
         return lines.stream().map(line -> {
             var matching=reservations.stream().filter(r -> r.orderItemId().equals(line.orderItemId())).toList();
             BigDecimal held=matching.stream().map(StockReservationService.Reservation::heldQty).reduce(BigDecimal.ZERO,BigDecimal::add);
             BigDecimal consumed=matching.stream().map(StockReservationService.Reservation::consumedQty).reduce(BigDecimal.ZERO,BigDecimal::add);
             BigDecimal released=matching.stream().map(StockReservationService.Reservation::releasedQty).reduce(BigDecimal.ZERO,BigDecimal::add);
-            BigDecimal waiting=line.quantity().subtract(held).subtract(consumed).subtract(released).max(BigDecimal.ZERO);
+            BigDecimal waiting=(!reviewRequired && !matching.isEmpty())
+                    ? matching.getFirst().waitingQty()
+                    : line.quantity().subtract(held).subtract(consumed).subtract(released).max(BigDecimal.ZERO);
             String state=!funded ? "AWAITING_DEPOSIT" : matching.isEmpty() ? "RESERVATION_PENDING"
                     : held.signum()>0 ? (waiting.signum()>0 ? "PARTIALLY_HELD" : "HELD")
                     : waiting.signum()>0 ? "WAITING_STOCK" : consumed.signum()>0 ? "CONSUMED" : "RELEASED";

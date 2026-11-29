@@ -40,14 +40,41 @@ class PurchasingDataInitializerTest {
     private PurchasingDataInitializer dataInitializer;
 
     @Test
-    @DisplayName("Skip initialization if sample supplier already exists")
+    @DisplayName("Skip initialization if sample supplier and supplier_products already exist")
     void shouldSkipIfAlreadyInitialized() {
         when(supplierRepository.existsBySupplierCode("SUP-INAX-01")).thenReturn(true);
+        when(supplierProductRepository.count()).thenReturn(1L);
 
         dataInitializer.run();
 
         verify(supplierRepository, never()).saveAll(anyList());
         verify(supplierProductRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Backfill supplier_products when suppliers already exist but supplier_products table is empty")
+    void shouldBackfillSupplierProductsWhenMappingsEmpty() {
+        when(supplierRepository.existsBySupplierCode("SUP-INAX-01")).thenReturn(true);
+        when(supplierProductRepository.count()).thenReturn(0L);
+
+        Supplier inax = Supplier.builder().supplierId(UUID.randomUUID()).supplierCode("SUP-INAX-01").build();
+        Supplier toto = Supplier.builder().supplierId(UUID.randomUUID()).supplierCode("SUP-TOTO-02").build();
+        when(supplierRepository.findAll()).thenReturn(List.of(inax, toto));
+
+        Product totoProduct = Product.builder()
+                .productId(UUID.randomUUID())
+                .productCode("SP-TOTO-CS886")
+                .productName("Bồn cầu TOTO")
+                .build();
+        when(productRepository.findAll()).thenReturn(List.of(totoProduct));
+
+        dataInitializer.run();
+
+        verify(supplierRepository, never()).saveAll(anyList());
+        ArgumentCaptor<SupplierProduct> captor = ArgumentCaptor.forClass(SupplierProduct.class);
+        verify(supplierProductRepository).save(captor.capture());
+        assertThat(captor.getValue().getId().getSupplierId()).isEqualTo(toto.getSupplierId());
+        assertThat(captor.getValue().getId().getProductId()).isEqualTo(totoProduct.getProductId());
     }
 
     @Test

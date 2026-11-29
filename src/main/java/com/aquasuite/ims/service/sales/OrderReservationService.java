@@ -14,8 +14,11 @@ import java.util.UUID;
  */
 public interface OrderReservationService {
     void registerConvertedOrder(Order order, List<OrderItem> source, UUID actorId);
+    boolean hasSelection(UUID orderId);
     OrderStockReservationView get(UUID orderId);
     OrderStockReservationView apply(UUID orderId, OrderStockReservationRequest request, boolean isSynchronize);
+    OrderStockReservationView reconcile(UUID orderId);
+    void synchronizeAmendedOrder(Order order, UUID actorId);
     void allocateAutomatically(UUID orderId, UUID operationId);
     ReservationManagementView history(UUID orderId);
     ReservationManagementView.ReleaseResult release(UUID orderId, UUID requestId, String reason);

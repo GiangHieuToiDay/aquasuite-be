@@ -480,4 +480,91 @@ class PurchaseOrderServiceTest {
         assertEquals(new BigDecimal("15"), s.getSuggestedQty());
         assertEquals(new BigDecimal("900000.00"), s.getLastSupplyPrice());
     }
+
+    @Test
+    @DisplayName("Low-Stock Suggestions - Without maximumQty falls back to minimumQty - available - incoming or 1 at boundary")
+    void testGetLowStockSuggestions_NoMaxThreshold_FallsBackToMinimum() {
+        when(supplierRepository.findById(supplierId)).thenReturn(Optional.of(activeSupplier));
+
+        SupplierProduct sp = SupplierProduct.builder()
+                .id(SupplierProductId.builder().supplierId(supplierId).productId(productId1).build())
+                .lastSupplyPrice(new BigDecimal("500000.00"))
+                .build();
+        when(supplierProductRepository.findByIdSupplierId(supplierId)).thenReturn(List.of(sp));
+        when(catalogApi.getSkusByProductIds(List.of(productId1))).thenReturn(List.of(skuDto1, skuDto2));
+
+        // variantId1: avail=4, min=10, max=null -> deficit 6
+        // variantId2: avail=10, min=10, max=null -> boundary -> suggests 1
+        StockSummaryDto stock1 = StockSummaryDto.builder()
+                .variantId(variantId1)
+                .availableQty(new BigDecimal("4"))
+                .minimumQty(new BigDecimal("10"))
+                .maximumQty(null)
+                .onHandQty(new BigDecimal("4"))
+                .build();
+        StockSummaryDto stock2 = StockSummaryDto.builder()
+                .variantId(variantId2)
+                .availableQty(new BigDecimal("10"))
+                .minimumQty(new BigDecimal("10"))
+                .maximumQty(null)
+                .onHandQty(new BigDecimal("10"))
+                .build();
+        when(inventoryApi.getStockSummaries(List.of(variantId1, variantId2)))
+                .thenReturn(Map.of(variantId1, stock1, variantId2, stock2));
+        when(purchaseOrderItemRepository.findOpenItemsByVariantIds(eq(List.of(variantId1, variantId2)), any()))
+                .thenReturn(Collections.emptyList());
+
+        List<LowStockSuggestionResponse> suggestions = purchaseOrderService.getLowStockSuggestions(supplierId);
+
+        assertEquals(2, suggestions.size());
+        assertEquals(new BigDecimal("6"), suggestions.get(0).getSuggestedQty());
+        assertEquals(new BigDecimal("1"), suggestions.get(1).getSuggestedQty());
+    }
+
+    @Test
+    @DisplayName("Low-Stock Suggestions - Strictly scoped to supplier_products (returns empty if supplier has no mapped products)")
+    void testGetLowStockSuggestions_EmptySupplierProducts_ReturnsEmptyStrictlyScopedToSupplier() {
+        when(supplierRepository.findById(supplierId)).thenReturn(Optional.of(activeSupplier));
+        when(supplierProductRepository.findByIdSupplierId(supplierId)).thenReturn(Collections.emptyList());
+
+        List<LowStockSuggestionResponse> suggestions = purchaseOrderService.getLowStockSuggestions(supplierId);
+
+        assertTrue(suggestions.isEmpty());
+        verify(catalogApi, never()).getAllActiveSkus();
+        verify(catalogApi, never()).getSkusByProductIds(any());
+    }
+
+    @Test
+    @DisplayName("Confirm PO - Upserts supplier_products link and lastSupplyPrice")
+    void testConfirm_UpsertsSupplierProductLink() {
+        UUID poId = UUID.randomUUID();
+        PurchaseOrder po = PurchaseOrder.builder()
+                .purchaseOrderId(poId)
+                .poCode("PO-202611-0099")
+                .supplierId(supplierId)
+                .status(PurchaseOrderStatus.DRAFT)
+                .build();
+        po.addItem(PurchaseOrderItem.builder()
+                .purchaseOrderItemId(UUID.randomUUID())
+                .variantId(variantId1)
+                .sku("SKU-INAX-01")
+                .quantityOrdered(new BigDecimal("5"))
+                .unitCost(new BigDecimal("850000.00"))
+                .build());
+
+        when(purchaseOrderRepository.findById(poId)).thenReturn(Optional.of(po));
+        when(supplierRepository.findById(supplierId)).thenReturn(Optional.of(activeSupplier));
+        when(catalogApi.getSkuSummaries(List.of(variantId1))).thenReturn(Map.of(variantId1, skuDto1));
+        when(purchaseOrderRepository.save(any(PurchaseOrder.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(supplierProductRepository.findByIdSupplierIdAndIdProductId(supplierId, productId1))
+                .thenReturn(Optional.empty());
+
+        purchaseOrderService.confirmPurchaseOrder(poId);
+
+        ArgumentCaptor<SupplierProduct> captor = ArgumentCaptor.forClass(SupplierProduct.class);
+        verify(supplierProductRepository).save(captor.capture());
+        assertEquals(supplierId, captor.getValue().getId().getSupplierId());
+        assertEquals(productId1, captor.getValue().getId().getProductId());
+        assertEquals(new BigDecimal("850000.00"), captor.getValue().getLastSupplyPrice());
+    }
 }
