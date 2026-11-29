@@ -2,6 +2,7 @@ package com.aquasuite.ims.controller.sales;
 
 import com.aquasuite.ims.common.ApiResponse;
 import com.aquasuite.ims.dto.sales.request.*;
+import com.aquasuite.ims.dto.sales.response.CustomerOrderModificationRequestResponse;
 import com.aquasuite.ims.dto.sales.response.OrderModificationRequestResponse;
 import com.aquasuite.ims.dto.sales.response.SalesOrderDetailResponse;
 import com.aquasuite.ims.dto.sales.response.SalesOrderPageResponse;
@@ -21,6 +22,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
+import java.util.List;
 
 /**
  * Controller Quản lý Đơn hàng Bán hàng (Sales Orders) và Yêu cầu Chỉnh sửa / Đổi trả đơn.
@@ -59,7 +61,7 @@ public class SalesOrderController {
     @PreAuthorize("hasAnyRole('SALES_STAFF', 'SHOP_OWNER')")
     public ResponseEntity<ApiResponse<SalesOrderDetailResponse>> createOrderFromQuotation(
             @PathVariable UUID quotationId,
-            @RequestBody(required = false) ConvertQuotationToOrderRequest request) {
+            @Valid @RequestBody(required = false) ConvertQuotationToOrderRequest request) {
         log.info("API: Create sales order from quotation quotationId={}", quotationId);
         SalesOrderDetailResponse response = salesOrderService.convertQuotationToOrder(quotationId, request);
         return ResponseEntity.status(HttpStatus.CREATED)
@@ -69,7 +71,7 @@ public class SalesOrderController {
     @GetMapping("/api/v1/sales/orders")
     @PreAuthorize("hasAnyRole('SALES_STAFF', 'SHOP_OWNER', 'ACCOUNTANT')")
     public ResponseEntity<ApiResponse<SalesOrderPageResponse>> listOrders(
-            SalesOrderFilterRequest filter,
+            @Valid SalesOrderFilterRequest filter,
             @PageableDefault(sort = "orderDate", direction = Sort.Direction.DESC) Pageable pageable) {
         Page<SalesOrderSummaryResponse> page = salesOrderService.getSalesOrders(filter, pageable);
         return ResponseEntity.ok(ApiResponse.ok(SalesOrderPageResponse.from(page)));
@@ -183,6 +185,41 @@ public class SalesOrderController {
     public ApiResponse<Void> sendModificationResultEmail(@PathVariable UUID requestId) {
         getModService().sendResultEmail(requestId, iamApi.getCurrentUserId());
         return ApiResponse.ok(null, "Order modification result email accepted for delivery.");
+    }
+
+    @GetMapping("/api/v1/sales/orders/me")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public ResponseEntity<ApiResponse<java.util.List<SalesOrderSummaryResponse>>> getMyOrders() {
+        return ResponseEntity.ok(ApiResponse.ok(
+                salesOrderService.getMyCustomerOrders(),
+                "Lấy danh sách đơn hàng của bạn thành công"));
+    }
+
+    @GetMapping("/api/v1/sales/orders/me/{orderId}")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public ResponseEntity<ApiResponse<SalesOrderDetailResponse>> getMyOrderDetail(@PathVariable UUID orderId) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                salesOrderService.getMyCustomerOrderDetail(orderId),
+                "Lấy chi tiết đơn hàng thành công"));
+    }
+
+    @GetMapping("/api/v1/sales/orders/me/modification-requests/active")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public ResponseEntity<ApiResponse<List<CustomerOrderModificationRequestResponse>>> getMyActiveOrderModificationRequests() {
+        return ResponseEntity.ok(ApiResponse.ok(
+                salesOrderService.getMyActiveOrderModificationRequests(),
+                "Lấy danh sách yêu cầu đơn hàng đang chờ xử lý thành công"));
+    }
+
+    @PostMapping("/api/v1/sales/orders/me/{orderId}/modification-requests")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public ResponseEntity<ApiResponse<CustomerOrderModificationRequestResponse>> createMyOrderModificationRequest(
+            @PathVariable UUID orderId,
+            @Valid @RequestBody CreateCustomerOrderModificationRequest request) {
+        CustomerOrderModificationRequestResponse response =
+                salesOrderService.createMyOrderModificationRequest(orderId, request, iamApi.getCurrentUserId());
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok(response, "Yêu cầu điều chỉnh đơn hàng đã được gửi."));
     }
 
     private SalesOrderService getModService() {

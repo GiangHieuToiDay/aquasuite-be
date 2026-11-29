@@ -31,6 +31,9 @@ public interface CustomerDebtService {
     /** Xem đơn, hóa đơn và khoản thu trong chi tiết công nợ của một khách. */
     CustomerDebtDetailResponse detail(UUID customerId);
 
+    /** Khách hàng tự xem snapshot công nợ đã giới hạn dữ liệu của chính mình. */
+    CustomerDebtSelfServiceResponse myDebtDetail(UUID userId);
+
     /**
      * Trả về snapshot tín dụng tối thiểu cho luồng tạo đơn; không lộ chứng từ,
      * lịch sử nhắc nợ hay audit của màn quản lý công nợ.

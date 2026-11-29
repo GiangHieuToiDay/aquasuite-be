@@ -92,29 +92,33 @@ public class PaymentController {
     // ── Payment Verification endpoints (/api/v1/finance/payment-verifications) 
 
     @GetMapping("/api/v1/finance/payment-verifications")
-    @PreAuthorize("hasAnyRole('ACCOUNTANT','SHOP_OWNER')")
+    @PreAuthorize("hasRole('ACCOUNTANT')")
     public ApiResponse<PaymentVerificationPageResponse> list(
             @RequestParam(required = false) UUID orderId,
             @RequestParam(defaultValue = "PENDING") String status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
+        if (page < 0 || size < 1 || size > 100 || (status != null && status.length() > 32)) {
+            throw new com.aquasuite.ims.exception.AppException(
+                    com.aquasuite.ims.exception.CommonErrorCode.INVALID_REQUEST_PARAM);
+        }
         return ApiResponse.ok(paymentService.list(orderId, status, page, size));
     }
 
     @GetMapping("/api/v1/finance/payment-verifications/{paymentId}")
-    @PreAuthorize("hasAnyRole('ACCOUNTANT','SHOP_OWNER')")
+    @PreAuthorize("hasRole('ACCOUNTANT')")
     public ApiResponse<PaymentVerificationResponse> detail(@PathVariable UUID paymentId) {
         return ApiResponse.ok(paymentService.detail(paymentId));
     }
 
     @PostMapping("/api/v1/finance/payment-verifications/{paymentId}/verify")
-    @PreAuthorize("hasAnyRole('ACCOUNTANT','SHOP_OWNER')")
+    @PreAuthorize("hasRole('ACCOUNTANT')")
     public ApiResponse<PaymentVerificationResponse> verify(@PathVariable UUID paymentId) {
         return ApiResponse.ok(paymentService.verify(paymentId));
     }
 
     @PostMapping("/api/v1/finance/payment-verifications/{paymentId}/reject")
-    @PreAuthorize("hasAnyRole('ACCOUNTANT','SHOP_OWNER')")
+    @PreAuthorize("hasRole('ACCOUNTANT')")
     public ApiResponse<PaymentVerificationResponse> reject(
             @PathVariable UUID paymentId,
             @Valid @RequestBody RejectPaymentRequest request) {

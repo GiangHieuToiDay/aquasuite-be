@@ -28,6 +28,8 @@ import com.aquasuite.ims.entity.sales.SalesInvoiceItem;
 import com.aquasuite.ims.enums.sales.FulfillmentMethod;
 import com.aquasuite.ims.enums.sales.OrderChannel;
 import com.aquasuite.ims.enums.sales.OrderStatus;
+import com.aquasuite.ims.enums.sales.OrderModificationRequestStatus;
+import com.aquasuite.ims.enums.sales.OrderModificationRequestType;
 import com.aquasuite.ims.enums.sales.OrderType;
 import com.aquasuite.ims.enums.sales.PaymentMethod;
 import com.aquasuite.ims.enums.sales.PaymentStatus;
@@ -43,6 +45,7 @@ import com.aquasuite.ims.dto.sales.request.SalesOrderFilterRequest;
 import com.aquasuite.ims.dto.sales.request.UpdateOrderFulfillmentRequest;
 import com.aquasuite.ims.dto.sales.request.*;
 import com.aquasuite.ims.dto.sales.response.OrderModificationRequestResponse;
+import com.aquasuite.ims.dto.sales.response.CustomerOrderModificationRequestResponse;
 import com.aquasuite.ims.dto.sales.response.PayosPaymentLinkResponse;
 import com.aquasuite.ims.dto.sales.response.SalesOrderDetailResponse;
 import com.aquasuite.ims.dto.sales.response.SalesOrderItemResponse;
@@ -110,7 +113,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private final QuotationItemRepository quotationItemRepository;
     private final QuotationPaymentMilestoneRepository quotationPaymentMilestoneRepository;
     private final OrderPaymentMilestoneRepository orderPaymentMilestoneRepository;
-    private final com.aquasuite.ims.service.sales.impl.OrderStockReservationService orderStockReservationService;
+    private final com.aquasuite.ims.service.sales.impl.OrderReservationServiceImpl orderStockReservationService;
     private final com.aquasuite.ims.service.finance.PaymentService orderReceivableApi;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final OrderModificationRequestServiceImpl modificationService;
@@ -134,7 +137,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             QuotationItemRepository quotationItemRepository,
             QuotationPaymentMilestoneRepository quotationPaymentMilestoneRepository,
             OrderPaymentMilestoneRepository orderPaymentMilestoneRepository,
-            com.aquasuite.ims.service.sales.impl.OrderStockReservationService orderStockReservationService,
+            com.aquasuite.ims.service.sales.impl.OrderReservationServiceImpl orderStockReservationService,
             com.aquasuite.ims.service.finance.PaymentService orderReceivableApi,
             org.springframework.context.ApplicationEventPublisher eventPublisher,
             @org.springframework.beans.factory.annotation.Autowired(required = false) OrderModificationRequestServiceImpl modificationService,
@@ -179,7 +182,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             QuotationItemRepository quotationItemRepository,
             QuotationPaymentMilestoneRepository quotationPaymentMilestoneRepository,
             OrderPaymentMilestoneRepository orderPaymentMilestoneRepository,
-            com.aquasuite.ims.service.sales.impl.OrderStockReservationService orderStockReservationService,
+            com.aquasuite.ims.service.sales.impl.OrderReservationServiceImpl orderStockReservationService,
             com.aquasuite.ims.service.finance.PaymentService orderReceivableApi,
             org.springframework.context.ApplicationEventPublisher eventPublisher,
             OrderModificationRequestServiceImpl modificationService) {
@@ -205,7 +208,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             QuotationItemRepository quotationItemRepository,
             QuotationPaymentMilestoneRepository quotationPaymentMilestoneRepository,
             OrderPaymentMilestoneRepository orderPaymentMilestoneRepository,
-            com.aquasuite.ims.service.sales.impl.OrderStockReservationService orderStockReservationService,
+            com.aquasuite.ims.service.sales.impl.OrderReservationServiceImpl orderStockReservationService,
             com.aquasuite.ims.service.finance.PaymentService orderReceivableApi,
             org.springframework.context.ApplicationEventPublisher eventPublisher) {
         this(orderRepository, orderItemRepository, salesInvoiceRepository, salesInvoiceItemRepository,
@@ -898,6 +901,12 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     @Transactional(readOnly = true)
     public Page<SalesOrderSummaryResponse> getSalesOrders(SalesOrderFilterRequest filter, Pageable pageable) {
+        if (filter != null) {
+            com.aquasuite.ims.util.PageableUtils.validateDateRange(filter.getFromDate(), filter.getToDate());
+        }
+        Pageable safePageable = com.aquasuite.ims.util.PageableUtils.sanitizePageable(
+                pageable,
+                java.util.Set.of("orderDate", "createdAt", "updatedAt", "orderCode", "totalAmount", "orderStatus", "paymentStatus", "dueDate"));
         Specification<Order> spec = buildFilterSpecification(filter);
         var payments = new java.util.HashMap<UUID, com.aquasuite.ims.dto.finance.response.OrderReceivableView>();
         if (filter != null && filter.isDepositReservationOnly()) {
@@ -911,29 +920,92 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             }
             spec = spec.and((root, query, cb) -> root.get("orderId").in(payments.keySet()));
         }
-        Page<Order> orderPage = orderRepository.findAll(spec, pageable);
+        Page<Order> orderPage = orderRepository.findAll(spec, safePageable);
         Map<UUID, CustomerSummaryDto> customerMap = loadCustomerSummaries(orderPage.getContent());
 
         return orderPage.map(order -> {
             int itemCount = orderItemRepository.findByOrderId(order.getOrderId()).size();
             CustomerSummaryDto customer = resolveCustomerSummary(customerMap, order.getCustomerId());
-            String customerName = formatCustomerName(customer);
-            String customerPhone = formatCustomerPhone(customer);
-            String staffName = getStaffName(order.getSalesStaffId());
-
-            var response = salesOrderMapper.toSummaryResponse(
-                    order,
-                    itemCount,
-                    customerName,
-                    customerPhone,
-                    staffName);
-            var payment = payments.get(order.getOrderId());
-            if (payment != null) {
-                response.setPayment(payment);
-                response.setDepositStatus(payment.depositSatisfied() ? "SATISFIED" : "AWAITING_DEPOSIT");
-            }
-            return response;
+            return buildSummaryResponse(order, itemCount, customer, payments.get(order.getOrderId()));
         });
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<SalesOrderSummaryResponse> getMyCustomerOrders() {
+        UUID userId = iamApi.getCurrentUserId();
+        if (userId == null) {
+            return List.of();
+        }
+        Optional<CustomerSummaryDto> customerOpt = crmApi.getCustomerByUserId(userId);
+        if (customerOpt.isEmpty()) {
+            return List.of();
+        }
+        CustomerSummaryDto customer = customerOpt.get();
+        List<Order> orders = orderRepository.findByCustomerIdOrderByOrderDateDesc(customer.customerId());
+        return orders.stream().map(order -> {
+            int itemCount = orderItemRepository.findByOrderId(order.getOrderId()).size();
+            com.aquasuite.ims.dto.finance.response.OrderReceivableView payment = null;
+            if (orderReceivableApi != null && !OrderStatus.CANCELLED.name().equalsIgnoreCase(order.getOrderStatus())) {
+                payment = orderReceivableApi.getOrderReceivable(order.getOrderId())
+                        .filter(p -> p.depositRequired() != null && p.depositRequired().signum() > 0)
+                        .orElse(null);
+            }
+            return buildSummaryResponse(order, itemCount, customer, payment);
+        }).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CustomerOrderModificationRequestResponse> getMyActiveOrderModificationRequests() {
+        if (modificationService == null) {
+            throw new IllegalStateException("Order modification service is not configured");
+        }
+        UUID userId = iamApi.getCurrentUserId();
+        CustomerSummaryDto customer = userId == null
+                ? null
+                : crmApi.getCustomerByUserId(userId).orElse(null);
+        return customer == null
+                ? List.of()
+                : modificationService.listActiveForCustomer(customer.customerId());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public SalesOrderDetailResponse getMyCustomerOrderDetail(UUID orderId) {
+        UUID userId = iamApi.getCurrentUserId();
+        CustomerSummaryDto customer = userId == null ? null
+                : crmApi.getCustomerByUserId(userId).orElse(null);
+        if (customer == null) {
+            throw new AppException(SalesErrorCode.ORDER_NOT_FOUND);
+        }
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new AppException(SalesErrorCode.ORDER_NOT_FOUND));
+        if (order.getCustomerId() == null || !customer.customerId().equals(order.getCustomerId())) {
+            throw new AppException(SalesErrorCode.ORDER_NOT_FOUND);
+        }
+        return buildOrderDetail(order);
+    }
+
+    private SalesOrderSummaryResponse buildSummaryResponse(
+            Order order,
+            int itemCount,
+            CustomerSummaryDto customer,
+            com.aquasuite.ims.dto.finance.response.OrderReceivableView payment) {
+        String customerName = formatCustomerName(customer);
+        String customerPhone = formatCustomerPhone(customer);
+        String staffName = getStaffName(order.getSalesStaffId());
+        var response = salesOrderMapper.toSummaryResponse(
+                order,
+                itemCount,
+                customerName,
+                customerPhone,
+                staffName);
+        if (payment != null) {
+            response.setPayment(payment);
+            response.setDepositStatus(payment.depositSatisfied() ? "SATISFIED" : "AWAITING_DEPOSIT");
+        }
+        return response;
     }
 
     /**
@@ -948,6 +1020,11 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     public SalesOrderDetailResponse getSalesOrderDetail(UUID orderId) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new AppException(SalesErrorCode.ORDER_NOT_FOUND));
+        return buildOrderDetail(order);
+    }
+
+    private SalesOrderDetailResponse buildOrderDetail(Order order) {
+        UUID orderId = order.getOrderId();
 
         List<OrderItem> items = orderItemRepository.findByOrderId(orderId);
         List<SalesOrderItemResponse> itemResponses = salesOrderMapper.toItemResponseList(items);
@@ -1068,6 +1145,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             log.warn("Cannot confirm online order {} with status {}", order.getOrderCode(), order.getOrderStatus());
             throw new AppException(SalesErrorCode.ORDER_NOT_PENDING_CONFIRMATION, order.getOrderStatus());
         }
+        if (modificationService != null && modificationService.hasActiveRequest(orderId)) {
+            throw new AppException(SalesErrorCode.ORDER_BLOCKED_BY_PENDING_MODIFICATION_REQUEST);
+        }
 
         OnlinePayosPayment payosPayment = onlinePayosPaymentRepository != null
                 ? onlinePayosPaymentRepository.findByOrderId(orderId).orElse(null)
@@ -1086,8 +1166,14 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             }
         }
 
-        List<OrderItem> items = orderItemRepository.findByOrderId(orderId);
-        if (items == null || items.isEmpty()) {
+        List<OrderItem> orderItems = orderItemRepository.findByOrderId(orderId);
+        if (orderItems == null || orderItems.isEmpty()) {
+            throw new AppException(SalesErrorCode.ORDER_ITEMS_EMPTY);
+        }
+        List<OrderItem> items = orderItems.stream()
+                .filter(item -> item.getQuantity() != null && item.getQuantity().signum() > 0)
+                .toList();
+        if (items.isEmpty()) {
             throw new AppException(SalesErrorCode.ORDER_ITEMS_EMPTY);
         }
 
@@ -1199,6 +1285,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         if (!OrderStatus.PENDING_CONFIRMATION.name().equalsIgnoreCase(order.getOrderStatus())) {
             log.warn("Cannot reject online order {} with status {}", order.getOrderCode(), order.getOrderStatus());
             throw new AppException(SalesErrorCode.ORDER_NOT_PENDING_CONFIRMATION, order.getOrderStatus());
+        }
+        if (modificationService != null && modificationService.hasActiveRequest(orderId)) {
+            throw new AppException(SalesErrorCode.ORDER_BLOCKED_BY_PENDING_MODIFICATION_REQUEST);
         }
 
         UUID currentStaffId = resolveCurrentStaffId();
@@ -1719,15 +1808,55 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     }
 
     @Override
+    @Transactional
+    public CustomerOrderModificationRequestResponse createMyOrderModificationRequest(
+            UUID orderId, CreateCustomerOrderModificationRequest request, UUID userId) {
+        if (modificationService == null) {
+            throw new IllegalStateException("Order modification service is not configured");
+        }
+        CustomerSummaryDto customer = userId == null ? null : crmApi.getCustomerByUserId(userId).orElse(null);
+        if (customer == null) {
+            throw new AppException(SalesErrorCode.CUSTOMER_NOT_FOUND);
+        }
+        CreateOrderModificationRequest createRequest = CreateOrderModificationRequest.builder()
+                .orderId(orderId)
+                .requestType(request.getRequestType())
+                .customerReason(request.getCustomerReason())
+                .requestedDeliveryAddress(request.getRequestedDeliveryAddress())
+                .items(request.getItems())
+                .build();
+        OrderModificationRequestResponse created =
+                modificationService.createForCustomer(createRequest, userId, customer.customerId());
+        return new CustomerOrderModificationRequestResponse(
+                created.getId(), created.getOrderId(), created.getRequestType(),
+                created.getRequestStatus(), created.getCustomerReason(), created.getCreatedAt());
+    }
+
+    @Override
     public OrderModificationRequestResponse reject(UUID requestId, ReviewOrderModificationRequest request,
             UUID actorId) {
         return modificationService != null ? modificationService.reject(requestId, request, actorId) : null;
     }
 
     @Override
+    @Transactional
     public OrderModificationRequestResponse approve(UUID requestId, ApproveOrderModificationRequest request,
             UUID actorId, boolean shopOwner) {
-        return modificationService != null ? modificationService.approve(requestId, request, actorId, shopOwner) : null;
+        if (modificationService == null) {
+            return null;
+        }
+        OrderModificationRequestResponse approved = modificationService.approve(requestId, request, actorId, shopOwner);
+        if (approved != null
+                && approved.getRequestStatus() == OrderModificationRequestStatus.APPROVED
+                && approved.getRequestType() == OrderModificationRequestType.FULL_CANCELLATION) {
+            Order order = orderRepository.findByIdForUpdate(approved.getOrderId())
+                    .orElseThrow(() -> new AppException(SalesErrorCode.ORDER_NOT_FOUND));
+            if (OrderStatus.PENDING_CONFIRMATION.name().equalsIgnoreCase(order.getOrderStatus())) {
+                String reason = "UC-26 request " + requestId + " approved. " + approved.getDecisionNote();
+                rejectOnlineOrder(order.getOrderId(), RejectOnlineOrderRequest.builder().reason(reason).build());
+            }
+        }
+        return approved;
     }
 
     @Override

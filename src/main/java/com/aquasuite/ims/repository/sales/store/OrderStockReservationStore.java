@@ -31,6 +31,10 @@ public class OrderStockReservationStore {
         jdbc.update("insert into public.sales_reservation_requests(order_id,selection,pricing,reservation_value,actor_id) values(?,?,?,?,?)",
                 order,selection,pricing,value,actor);
     }
+    public void updateSelection(UUID order, String selection, String pricing, BigDecimal value, UUID actor) {
+        jdbc.update("update public.sales_reservation_requests set selection=?,pricing=?,reservation_value=?,actor_id=? where order_id=?",
+                selection, pricing, value, actor, order);
+    }
     public void warehouse(UUID order, String warehouse) {
         jdbc.update("update public.sales_reservation_requests set warehouse_code=? where order_id=? and warehouse_code is null",warehouse,order);
     }

@@ -417,4 +417,117 @@ class DepositPaymentVerificationHttpIT extends PostgreSqlIntegrationTestSupport 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM stock_reservation_operations o JOIN stock_reservations r USING(reservation_id) WHERE r.source_id=?",
                 Integer.class,order)).isEqualTo(1);
     }
+
+    @Test
+    void convertedDepositOrderReEditDraftInvoiceAndRepayReservesWithoutConflict() throws Exception {
+        UUID quotation = UUID.randomUUID(), variant2 = UUID.randomUUID();
+        jdbc.update("UPDATE inventories SET on_hand_qty=10 WHERE inventory_id=?", inventory);
+        jdbc.update("INSERT INTO product_variants(variant_id,product_id,sku,variant_name,unit,selling_price,status) " +
+                        "SELECT ?,product_id,'SKU2-'||?, 'Test2','piece',20,'ACTIVE' FROM product_variants WHERE variant_id=?",
+                variant2, variant2, variant);
+        jdbc.update("INSERT INTO inventories(inventory_id,variant_id,warehouse_code,on_hand_qty,reserved_qty,minimum_qty,updated_at) VALUES (?,?,'WH_MAIN',10,0,0,now())",
+                UUID.randomUUID(), variant2);
+        jdbc.update("""
+                insert into quotations(quotation_id,quotation_code,customer_id,project_name,quotation_date,
+                    valid_until,created_by,status,deposit_percent,vat_rate,shipping_fee,total_amount)
+                values(?,?,?,'Editable deposit project',current_date,current_date+30,?,'ACCEPTED',20,0,0,40)
+                """, quotation, "Q-" + quotation, customer, actor);
+        jdbc.update("""
+                insert into quotation_items(quotation_item_id,quotation_id,variant_id,quantity,unit_price,sku,unit)
+                values(?,?,?,4,10,?,'piece')
+                """, UUID.randomUUID(), quotation, variant, "SKU-" + variant);
+
+        var converted = http.perform(post("/api/v1/sales/orders/from-quotation/" + quotation)
+                .with(user("sales").roles("SALES_STAFF"))).andExpect(status().isCreated()).andReturn();
+        order = UUID.fromString(json.readTree(converted.getResponse().getContentAsString()).at("/data/orderId").asText());
+
+        // Pay initial deposit (20% of 40 = 8) -> holds 4 of variant1
+        decide(transfer(8), true);
+        assertThat(held()).isEqualByComparingTo("4");
+
+        // Edit draft invoice: increase variant1 (4 -> 6) and add variant2 (qty 3, price 20) -> new total 120, new deposit 24
+        var invoices = json.readTree(http.perform(get("/api/v1/sales/orders/" + order + "/invoices")
+                .with(user("sales").roles("SALES_STAFF"))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("data");
+        String invoiceId = invoices.get(0).path("invoiceId").asText();
+        String updateBody = json.writeValueAsString(Map.of(
+                "batchName", "Đợt 1 (Sửa)",
+                "discountAmount", 0,
+                "items", List.of(
+                        Map.of("variantId", variant, "quantity", 6, "discountAmount", 0),
+                        Map.of("variantId", variant2, "quantity", 3, "discountAmount", 0))));
+        http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .put("/api/v1/sales/invoices/" + invoiceId)
+                        .with(user("sales").roles("SALES_STAFF"))
+                        .contentType(MediaType.APPLICATION_JSON).content(updateBody))
+                .andExpect(status().isOk());
+
+        // GET must succeed immediately and show updated required deposit (24) vs verified (8)
+        var midView = reservation();
+        assertThat(midView.path("scopeChanged").asBoolean()).isFalse();
+        assertThat(midView.path("payment").path("depositRequired").decimalValue()).isEqualByComparingTo("24");
+        assertThat(midView.path("payment").path("verifiedPaid").decimalValue()).isEqualByComparingTo("8");
+        assertThat(midView.path("payment").path("depositSatisfied").asBoolean()).isFalse();
+
+        // Pay remaining deposit (16 -> total 24) -> automatically reserves added/increased quantities
+        decide(transfer(16), true);
+        var afterRepay = reservation();
+        assertThat(afterRepay.path("scopeChanged").asBoolean()).isFalse();
+        assertThat(afterRepay.path("payment").path("depositSatisfied").asBoolean()).isTrue();
+        assertThat(afterRepay.path("status").asText()).isEqualTo("HELD");
+        assertThat(held()).isEqualByComparingTo("6");
+        assertThat(jdbc.queryForObject("SELECT reserved_qty FROM inventories WHERE variant_id=?", BigDecimal.class, variant2))
+                .isEqualByComparingTo("3");
+
+        // Reduce variant1 (6 -> 2) and remove variant2 -> excess holds are released cleanly
+        String reduceBody = json.writeValueAsString(Map.of(
+                "batchName", "Đợt 1 (Giảm)",
+                "discountAmount", 0,
+                "items", List.of(Map.of("variantId", variant, "quantity", 2, "discountAmount", 0))));
+        http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .put("/api/v1/sales/invoices/" + invoiceId)
+                        .with(user("sales").roles("SALES_STAFF"))
+                        .contentType(MediaType.APPLICATION_JSON).content(reduceBody))
+                .andExpect(status().isOk());
+        assertThat(held()).isEqualByComparingTo("2");
+        assertThat(jdbc.queryForObject("SELECT reserved_qty FROM inventories WHERE variant_id=?", BigDecimal.class, variant2))
+                .isZero();
+        assertThat(reservation().path("status").asText()).isEqualTo("HELD");
+    }
+
+    @Test
+    void staleReservationSelectionAllowsViewAndRecoversViaReconcile() throws Exception {
+        UUID quotation = UUID.randomUUID();
+        jdbc.update("UPDATE inventories SET on_hand_qty=10 WHERE inventory_id=?", inventory);
+        jdbc.update("""
+                insert into quotations(quotation_id,quotation_code,customer_id,project_name,quotation_date,
+                    valid_until,created_by,status,deposit_percent,vat_rate,shipping_fee,total_amount)
+                values(?,?,?,'Stale recovery project',current_date,current_date+30,?,'ACCEPTED',20,0,0,40)
+                """, quotation, "Q-" + quotation, customer, actor);
+        jdbc.update("""
+                insert into quotation_items(quotation_item_id,quotation_id,variant_id,quantity,unit_price,sku,unit)
+                values(?,?,?,4,10,?,'piece')
+                """, UUID.randomUUID(), quotation, variant, "SKU-" + variant);
+
+        var converted = http.perform(post("/api/v1/sales/orders/from-quotation/" + quotation)
+                .with(user("sales").roles("SALES_STAFF"))).andExpect(status().isCreated()).andReturn();
+        order = UUID.fromString(json.readTree(converted.getResponse().getContentAsString()).at("/data/orderId").asText());
+        decide(transfer(8), true);
+        assertThat(held()).isEqualByComparingTo("4");
+
+        // Simulate a legacy stale order where order/items drifted without updating sales_reservation_requests
+        jdbc.update("UPDATE orders SET total_amount=100, deposit_amount=20 WHERE order_id=?", order);
+        jdbc.update("UPDATE order_items SET quantity=10, line_total=100 WHERE order_id=?", order);
+        decide(transfer(12), true);
+
+        // GET must NOT throw 409; it reports scopeChanged=true so user can inspect and reconcile
+        var staleView = reservation();
+        assertThat(staleView.path("scopeChanged").asBoolean()).isTrue();
+        assertThat(staleView.path("payment").path("depositSatisfied").asBoolean()).isTrue();
+
+        // Explicit reconcile syncs selection/pricing/stock_reservations and holds remaining stock
+        var reconciled = salesPost(reservationUrl() + "/reconcile", Map.of());
+        assertThat(reconciled.path("scopeChanged").asBoolean()).isFalse();
+        assertThat(reconciled.path("status").asText()).isEqualTo("HELD");
+        assertThat(held()).isEqualByComparingTo("10");
+    }
 }

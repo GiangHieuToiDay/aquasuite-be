@@ -92,6 +92,13 @@ public class StockReservationStore {
         jdbc.update("update public.stock_reservations set held_qty=?, released_qty=?, updated_at=current_timestamp where reservation_id=?",
                 r.heldQty(), r.releasedQty(), r.reservationId());
     }
+    public void updateRequestedQty(UUID orderId, UUID orderItemId, BigDecimal requestedQty) {
+        jdbc.update("""
+                update public.stock_reservations
+                set requested_qty=?, updated_at=current_timestamp
+                where source_type='ORDER' and source_id=? and source_line_id=?
+                """, requestedQty, orderId, orderItemId);
+    }
     public void record(UUID request, Reservation r, String action, String payload, String result,
                        BigDecimal before, UUID actor, String reason) {
         jdbc.update("""

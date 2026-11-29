@@ -20,6 +20,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -118,7 +119,7 @@ public class QuotationController {
     @PostMapping("/{quotationId}/approve")
     public ResponseEntity<ApiResponse<QuotationResponse>> approveQuotation(
             @PathVariable UUID quotationId,
-            @RequestBody(required = false) ApproveQuotationRequest request) {
+            @Valid @RequestBody(required = false) ApproveQuotationRequest request) {
         log.info("API: Approve quotation quotationId={}", quotationId);
         QuotationResponse response = quotationService.approveQuotation(quotationId, request);
         return ResponseEntity.ok(ApiResponse.ok(response, "Phê duyệt báo giá thành công"));
@@ -153,7 +154,7 @@ public class QuotationController {
     @PostMapping("/{quotationId}/accept")
     public ResponseEntity<ApiResponse<QuotationResponse>> markAccepted(
             @PathVariable UUID quotationId,
-            @RequestBody(required = false) MarkAcceptedRequest request) {
+            @Valid @RequestBody(required = false) MarkAcceptedRequest request) {
         log.info("API: Mark quotation accepted quotationId={}", quotationId);
         QuotationResponse response = quotationService.markAccepted(quotationId, request);
         return ResponseEntity.ok(ApiResponse.ok(response, "Chốt đơn báo giá thành công"));
@@ -198,7 +199,7 @@ public class QuotationController {
      */
     @GetMapping
     public ResponseEntity<ApiResponse<PageResponse<QuotationListItemResponse>>> listQuotations(
-            QuotationFilterRequest filterRequest) {
+            @Valid QuotationFilterRequest filterRequest) {
         log.info("API: List quotations with filters");
         PageResponse<QuotationListItemResponse> response = quotationService.listQuotations(filterRequest);
         return ResponseEntity.ok(ApiResponse.ok(response, "Lấy danh sách báo giá thành công"));
@@ -210,10 +211,32 @@ public class QuotationController {
     @PostMapping("/{quotationId}/convert-to-order")
     public ResponseEntity<ApiResponse<SalesOrderDetailResponse>> convertToOrder(
             @PathVariable UUID quotationId,
-            @RequestBody(required = false) ConvertQuotationToOrderRequest request) {
+            @Valid @RequestBody(required = false) ConvertQuotationToOrderRequest request) {
         log.info("API: Convert quotation quotationId={} to sales order", quotationId);
         SalesOrderDetailResponse response = salesOrderService.convertQuotationToOrder(quotationId, request);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok(response, "Chuyển báo giá thành đơn hàng công trình thành công!"));
+    }
+
+    /**
+     * 15. Khách hàng tự xem danh sách báo giá đã phát hành cho mình
+     */
+    @GetMapping("/me")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public ResponseEntity<ApiResponse<List<QuotationListItemResponse>>> getMyQuotations() {
+        return ResponseEntity.ok(ApiResponse.ok(
+                quotationService.getMyQuotations(),
+                "Lấy danh sách báo giá của bạn thành công"));
+    }
+
+    /**
+     * 16. Khách hàng tự xem chi tiết báo giá của chính mình
+     */
+    @GetMapping("/me/{quotationId}")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public ResponseEntity<ApiResponse<QuotationResponse>> getMyQuotationDetail(@PathVariable UUID quotationId) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                quotationService.getMyQuotationDetail(quotationId),
+                "Lấy chi tiết báo giá thành công"));
     }
 }

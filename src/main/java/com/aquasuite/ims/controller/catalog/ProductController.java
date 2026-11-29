@@ -37,6 +37,7 @@ import java.io.File;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -154,7 +155,7 @@ public class ProductController {
     // ── Variant endpoints ───────────────────────────────────────────────────
 
     @GetMapping("/api/v1/catalog/products/{productId}/variants")
-    @PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT','SALES_STAFF')")
+    @PreAuthorize("hasAnyRole('SHOP_OWNER')")
     public ApiResponse<Page<VariantResponse>> listVariants(
             @PathVariable UUID productId,
             @RequestParam(required = false) String keyword,
@@ -169,7 +170,7 @@ public class ProductController {
     }
 
     @GetMapping("/api/v1/catalog/products/{productId}/variants/stats")
-    @PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT','SALES_STAFF')")
+    @PreAuthorize("hasAnyRole('SHOP_OWNER')")
     public ApiResponse<VariantStatsResponse> variantStats(@PathVariable UUID productId) {
         return ApiResponse.ok(productService.stats(productId));
     }
@@ -232,6 +233,22 @@ public class ProductController {
     public ResponseEntity<ApiResponse<Map<String, Object>>> uploadAndImport(
             @RequestParam("file") MultipartFile file,
             @RequestParam(name = "importMode", defaultValue = "SKIP_EXISTING") ImportMode importMode) {
+        if (file == null || file.isEmpty()) {
+            throw new com.aquasuite.ims.exception.AppException(
+                    com.aquasuite.ims.exception.CommonErrorCode.INVALID_REQUEST_PARAM,
+                    "File Excel import không được để trống");
+        }
+        String originalFilename = file.getOriginalFilename();
+        if (originalFilename == null || !originalFilename.trim().toLowerCase(java.util.Locale.ROOT).endsWith(".xlsx")) {
+            throw new com.aquasuite.ims.exception.AppException(
+                    com.aquasuite.ims.exception.CommonErrorCode.INVALID_REQUEST_PARAM,
+                    "Chỉ hỗ trợ file Excel định dạng .xlsx");
+        }
+        if (file.getSize() > 5L * 1024 * 1024) {
+            throw new com.aquasuite.ims.exception.AppException(
+                    com.aquasuite.ims.exception.CommonErrorCode.INVALID_REQUEST_PARAM,
+                    "Dung lượng file Excel tối đa 5MB");
+        }
         File tempFile = tempFileManager.saveToTempFile(file, "catalog");
         String jobId = "imp_" + UUID.randomUUID();
 
@@ -329,18 +346,37 @@ public class ProductController {
                     .build());
         }
 
-        // Truy vấn các gói Combo (Bundle) đã phát hành từ Database
+        // Truy vấn các gói Combo (Bundle) đã công bố (PUBLISHED) từ Database
         try {
             int page = 0;
+            Instant now = Instant.now();
             com.aquasuite.ims.common.PageResponse<BundleResponse> bundlePage;
             do {
-                bundlePage = bundleQueryService.getBundleList(new BundlePageRequest(page++, 100, null, ProductStatus.ACTIVE, null));
+                bundlePage = bundleQueryService.getBundleList(
+                        new BundlePageRequest(page++, 100, null, ProductStatus.ACTIVE, BundleConfiguration.PublicationStatus.PUBLISHED));
                 if (bundlePage == null || bundlePage.getItems() == null) {
                     break;
                 }
                 for (BundleResponse b : bundlePage.getItems()) {
-                    String bundleBrand = b.brandId() != null ? brandNameMap.getOrDefault(b.brandId(), "TOTO") : "TOTO";
+                    if (b == null) {
+                        continue;
+                    }
+                    if (b.validFrom() != null && b.validFrom().isAfter(now)) {
+                        continue;
+                    }
+                    if (b.validUntil() != null && !b.validUntil().isAfter(now)) {
+                        continue;
+                    }
+                    String bundleBrand = b.brandId() != null ? brandNameMap.getOrDefault(b.brandId(), "AQUA-COMBO") : "AQUA-COMBO";
                     String imgUrl = imageMap.get(b.bundleId());
+                    if (imgUrl == null && b.items() != null) {
+                        for (BundleResponse.Item it : b.items()) {
+                            imgUrl = imageMap.get(it.variantId());
+                            if (imgUrl != null) {
+                                break;
+                            }
+                        }
+                    }
 
                     BigDecimal minComboStock = BigDecimal.ZERO;
                     List<String> components = new ArrayList<>();

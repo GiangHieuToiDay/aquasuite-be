@@ -87,6 +87,11 @@ public interface SalesOrderService {
 
     OrderModificationRequestResponse create(CreateOrderModificationRequest body, UUID actorId);
 
+    CustomerOrderModificationRequestResponse createMyOrderModificationRequest(
+            UUID orderId, CreateCustomerOrderModificationRequest request, UUID userId);
+
+    List<CustomerOrderModificationRequestResponse> getMyActiveOrderModificationRequests();
+
     OrderModificationRequestResponse reject(UUID requestId, ReviewOrderModificationRequest request, UUID actorId);
 
     OrderModificationRequestResponse approve(UUID requestId, ApproveOrderModificationRequest request, UUID actorId, boolean shopOwner);
@@ -94,4 +99,12 @@ public interface SalesOrderService {
     OrderModificationRequestResponse recordTaxResult(UUID requestId, RecordOrderModificationTaxResultRequest request, UUID actorId);
 
     void sendResultEmail(UUID requestId, UUID actorId);
+
+    default java.util.List<SalesOrderSummaryResponse> getMyCustomerOrders() {
+        throw new UnsupportedOperationException("getMyCustomerOrders is not implemented");
+    }
+
+    default SalesOrderDetailResponse getMyCustomerOrderDetail(UUID orderId) {
+        throw new UnsupportedOperationException("getMyCustomerOrderDetail is not implemented");
+    }
 }
