@@ -1,6 +1,7 @@
 package com.aquasuite.ims.service.fulfillment;
 
 import com.aquasuite.ims.entity.fulfillment.Delivery;
+import com.aquasuite.ims.event.fulfillment.DeliveryCompleted;
 import com.aquasuite.ims.enums.fulfillment.DeliveryStatus;
 import com.aquasuite.ims.exception.fulfillment.FulfillmentErrorCode;
 import com.aquasuite.ims.dto.fulfillment.request.DeliveryRequests;
@@ -17,6 +18,7 @@ import com.aquasuite.ims.dto.sales.response.SalesOrderDebtDto;
 import com.aquasuite.ims.exception.*;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.*;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.lang.Nullable;
@@ -46,13 +48,18 @@ public class DeliveryService {
     private final TransactionTemplate transaction;
     private final CustomerService crm;
     private final SalesQueryService salesQuery;
+    private final ApplicationEventPublisher events;
 
     public DeliveryService(DeliveryRepository deliveries, DeliveryItemRepository items, IamQueryService iam, CatalogLookupService catalog, DeliveryPhotoStorage storage, PlatformTransactionManager manager) {
         this(deliveries, items, iam, catalog, storage, manager, null, null);
     }
 
-    @Autowired
     public DeliveryService(DeliveryRepository deliveries, DeliveryItemRepository items, IamQueryService iam, CatalogLookupService catalog, DeliveryPhotoStorage storage, PlatformTransactionManager manager, @Nullable CustomerService crm, @Nullable SalesQueryService salesQuery) {
+        this(deliveries, items, iam, catalog, storage, manager, crm, salesQuery, null);
+    }
+
+    @Autowired
+    public DeliveryService(DeliveryRepository deliveries, DeliveryItemRepository items, IamQueryService iam, CatalogLookupService catalog, DeliveryPhotoStorage storage, PlatformTransactionManager manager, @Nullable CustomerService crm, @Nullable SalesQueryService salesQuery, ApplicationEventPublisher events) {
         this.deliveries = deliveries;
         this.items = items;
         this.iam = iam;
@@ -61,6 +68,7 @@ public class DeliveryService {
         this.transaction = new TransactionTemplate(manager);
         this.crm = crm;
         this.salesQuery = salesQuery;
+        this.events = events;
     }
 
     @Transactional(readOnly = true)
@@ -241,6 +249,7 @@ public class DeliveryService {
                 d.setProofPhotos(new ArrayList<>(stored));
                 d.setDeliveredAt(OffsetDateTime.now()); d.setDeliveryStatus("DELIVERED");
                 deliveries.saveAndFlush(d);
+                if (events != null) events.publishEvent(new DeliveryCompleted(d.getDeliveryId(), d.getOrderId()));
                 return true;
             });
             committed = Boolean.TRUE.equals(applied);
