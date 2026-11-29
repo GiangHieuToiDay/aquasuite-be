@@ -8,6 +8,7 @@ import com.aquasuite.ims.entity.sales.SalesInvoice;
 import com.aquasuite.ims.enums.sales.OrderModificationRequestStatus;
 import com.aquasuite.ims.enums.sales.OrderStatus;
 import com.aquasuite.ims.enums.sales.PaymentStatus;
+import com.aquasuite.ims.event.sales.OrderPaymentRecorded;
 import com.aquasuite.ims.exception.AppException;
 import com.aquasuite.ims.exception.CommonErrorCode;
 import com.aquasuite.ims.exception.sales.SalesErrorCode;
@@ -18,12 +19,14 @@ import com.aquasuite.ims.repository.sales.OrderRepository;
 import com.aquasuite.ims.repository.sales.SalesInvoiceRepository;
 import com.aquasuite.ims.service.sales.SalesQueryService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.Collections;
@@ -44,6 +47,7 @@ public class SalesQueryServiceImpl implements SalesQueryService {
     private final OrderItemRepository orderItemRepository;
     private final OrderModificationRequestRepository orderModificationRequestRepository;
     private final JdbcTemplate jdbcTemplate;
+    private final ApplicationEventPublisher eventPublisher;
 
     // ── Payment & Debt Queries (Finance) ────────────────────────────────────
 
@@ -171,6 +175,11 @@ public class SalesQueryServiceImpl implements SalesQueryService {
 
         order.setPaymentStatus(resolvedStatus.name());
         order.setUpdatedAt(OffsetDateTime.now());
+
+        // Each verified receipt can satisfy the deposit even if paymentStatus is unchanged.
+        if (resolvedStatus != PaymentStatus.UNPAID) {
+            eventPublisher.publishEvent(new OrderPaymentRecorded(UUID.randomUUID(), orderId, Instant.now()));
+        }
     }
 
     // ── Customer Trust Query (CRM) ──────────────────────────────────────────
