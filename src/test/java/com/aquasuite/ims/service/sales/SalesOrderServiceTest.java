@@ -1149,4 +1149,138 @@ class SalesOrderServiceTest {
                 eq(orderId), eq(payosPaymentId), eq(88889999L), eq(new BigDecimal("4000")), any(), eq(staffId));
         verify(orderReceivableApi).createPendingCustomerRefund(any());
     }
+    @Test
+    @DisplayName("UC-22 rejects repeated confirmation before reserving stock again")
+    void confirmOnlineOrder_AlreadyProcessing_DoesNotReserveAgain() {
+        Order order = confirmationFixture();
+        order.setOrderStatus(OrderStatus.PROCESSING.name());
+
+        assertThatThrownBy(() -> salesOrderService.confirmOnlineOrder(order.getOrderId(), null))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(SalesErrorCode.ORDER_NOT_PENDING_CONFIRMATION));
+
+        verify(inventoryApi, never()).reserveStock(any(), any());
+        verify(orderRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("UC-22 rejects an empty order before reserving stock or creating an invoice")
+    void confirmOnlineOrder_NoItems_DoesNotCreateInvoice() {
+        Order order = confirmationFixture();
+        when(orderItemRepository.findByOrderId(order.getOrderId())).thenReturn(List.of());
+
+        assertThatThrownBy(() -> salesOrderService.confirmOnlineOrder(order.getOrderId(), null))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(SalesErrorCode.ORDER_ITEMS_EMPTY));
+
+        verify(inventoryApi, never()).reserveStock(any(), any());
+        verify(salesInvoiceRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("UC-22 rejects an inactive SKU without reserving stock")
+    void confirmOnlineOrder_InactiveSku_DoesNotReserveStock() {
+        Order order = confirmationFixture();
+        CatalogSkuSummaryDto inactive = CatalogSkuSummaryDto.builder()
+                .variantId(variantId).sku("LAM-INACTIVE").status("INACTIVE").build();
+        when(catalogApi.getSkuSummary(variantId)).thenReturn(Optional.of(inactive));
+
+        assertThatThrownBy(() -> salesOrderService.confirmOnlineOrder(order.getOrderId(), null))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(SalesErrorCode.SKU_NOT_ACTIVE));
+
+        verify(inventoryApi, never()).reserveStock(any(), any());
+    }
+
+    @Test
+    @DisplayName("UC-22 checks availability before any stock reservation")
+    void confirmOnlineOrder_InsufficientStock_DoesNotReserveStock() {
+        Order order = confirmationFixture();
+        when(inventoryApi.checkAvailability(variantId, BigDecimal.ONE)).thenReturn(false);
+
+        assertThatThrownBy(() -> salesOrderService.confirmOnlineOrder(order.getOrderId(), null))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(SalesErrorCode.INSUFFICIENT_STOCK));
+
+        verify(inventoryApi, never()).reserveStock(any(), any());
+        assertThat(order.getOrderStatus()).isEqualTo("PENDING_CONFIRMATION");
+    }
+
+    @Test
+    @DisplayName("UC-22 retains the existing store invoice and saved delivery data")
+    void confirmOnlineOrder_ExistingInvoiceAndNullRequest_AreRetained() {
+        Order order = confirmationFixture();
+        SalesInvoice existing = SalesInvoice.builder()
+                .invoiceId(UUID.randomUUID()).orderId(order.getOrderId())
+                .invoiceType("STORE").status("DRAFT").build();
+        when(salesInvoiceRepository.findByOrderIdAndInvoiceType(order.getOrderId(), "STORE"))
+                .thenReturn(Optional.of(existing));
+
+        SalesOrderDetailResponse response = salesOrderService.confirmOnlineOrder(order.getOrderId(), null);
+
+        assertThat(response.getOrderStatus()).isEqualTo("PROCESSING");
+        assertThat(response.getStoreInvoiceId()).isEqualTo(existing.getInvoiceId());
+        assertThat(order.getDeliveryAddress()).isEqualTo("Saved address");
+        assertThat(order.getDeliverySchedule()).isEqualTo("Saved schedule");
+        assertThat(order.getNote()).isEqualTo("Saved note");
+        verify(salesInvoiceRepository, never()).saveAndFlush(any());
+        verify(inventoryApi).reserveStock(variantId, BigDecimal.ONE);
+    }
+
+    @Test
+    @DisplayName("UC-22 preserves the assigned staff member when another staff confirms")
+    void confirmOnlineOrder_AlreadyAssigned_DoesNotReplaceStaff() {
+        Order order = confirmationFixture();
+        UUID assignedStaff = UUID.randomUUID();
+        order.setSalesStaffId(assignedStaff);
+
+        salesOrderService.confirmOnlineOrder(order.getOrderId(), null);
+
+        assertThat(order.getSalesStaffId()).isEqualTo(assignedStaff);
+        verify(inventoryApi).reserveStock(variantId, BigDecimal.ONE);
+    }
+
+    @Test
+    @DisplayName("UC-22 a PayOS gateway failure cannot permit unpaid confirmation")
+    void confirmOnlineOrder_GatewayFailure_StillRejectsUnpaidOrder() {
+        Order order = confirmationFixture();
+        order.setPaymentMethod(PaymentMethod.BANK_TRANSFER.name());
+        OnlinePayosPayment payment = OnlinePayosPayment.builder()
+                .orderId(order.getOrderId()).payosOrderCode(123456L).status("PENDING").build();
+        when(onlinePayosPaymentRepository.findByOrderId(order.getOrderId())).thenReturn(Optional.of(payment));
+        when(payosClient.getPaymentLinkInfo(123456L)).thenThrow(new IllegalStateException("Gateway unavailable"));
+
+        assertThatThrownBy(() -> salesOrderService.confirmOnlineOrder(order.getOrderId(), null))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(SalesErrorCode.ONLINE_ORDER_PAYOS_UNPAID));
+
+        verify(inventoryApi, never()).reserveStock(any(), any());
+        assertThat(order.getPaymentStatus()).isEqualTo("UNPAID");
+    }
+
+    private Order confirmationFixture() {
+        UUID id = UUID.randomUUID();
+        Order order = Order.builder().orderId(id).orderCode("SO-LAM-CONFIRM")
+                .customerId(customerId).orderType("RETAIL").orderChannel("ONLINE")
+                .orderStatus("PENDING_CONFIRMATION").paymentStatus("UNPAID").paymentMethod("CASH")
+                .subtotal(new BigDecimal("5000000")).discountAmount(BigDecimal.ZERO)
+                .totalAmount(new BigDecimal("5000000"))
+                .deliveryAddress("Saved address").deliverySchedule("Saved schedule").note("Saved note")
+                .build();
+        OrderItem item = OrderItem.builder().orderItemId(UUID.randomUUID()).orderId(id)
+                .variantId(variantId).sku(skuDto.sku()).productName(skuDto.productName())
+                .quantity(BigDecimal.ONE).unitPrice(skuDto.sellingPrice())
+                .discountAmount(BigDecimal.ZERO).lineTotal(skuDto.sellingPrice()).build();
+        when(orderRepository.findByIdForUpdate(id)).thenReturn(Optional.of(order));
+        org.mockito.Mockito.lenient().when(orderRepository.findById(id)).thenReturn(Optional.of(order));
+        org.mockito.Mockito.lenient().when(orderItemRepository.findByOrderId(id)).thenReturn(List.of(item));
+        org.mockito.Mockito.lenient().when(catalogApi.getSkuSummary(variantId)).thenReturn(Optional.of(skuDto));
+        org.mockito.Mockito.lenient().when(inventoryApi.checkAvailability(variantId, BigDecimal.ONE)).thenReturn(true);
+        return order;
+    }
 }
