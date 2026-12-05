@@ -1108,20 +1108,27 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
                 && orderMutable
                 && !lockedByUc26;
 
+        Map<UUID, CatalogSkuSummaryDto> skuCache = new java.util.HashMap<>();
         List<SalesInvoiceResponse.SalesInvoiceItemResponse> mappedItems = items.stream()
                 .sorted(Comparator.comparing(SalesInvoiceItem::getInvoiceItemId))
                 .map(it -> {
                     OrderItem oi = orderItemMap.get(it.getOrderItemId());
+                    CatalogSkuSummaryDto summary = skuCache.computeIfAbsent(it.getVariantId(), id -> {
+                        var opt = catalogApi.getSkuSummary(id);
+                        return opt != null ? opt.orElse(null) : null;
+                    });
                     String sku = oi != null ? oi.getSku() : null;
-                    if (sku == null) {
-                        sku = catalogApi.getSkuSummary(it.getVariantId()).map(CatalogSkuSummaryDto::sku).orElse(null);
+                    if (sku == null && summary != null) {
+                        sku = summary.sku();
                     }
+                    String unit = summary != null ? summary.unit() : null;
                     return SalesInvoiceResponse.SalesInvoiceItemResponse.builder()
                             .invoiceItemId(it.getInvoiceItemId())
                             .orderItemId(it.getOrderItemId())
                             .variantId(it.getVariantId())
                             .sku(sku)
                             .description(it.getDescription())
+                            .unit(unit)
                             .quantity(it.getQuantity())
                             .unitPrice(it.getUnitPrice())
                             .discountAmount(it.getDiscountAmount())

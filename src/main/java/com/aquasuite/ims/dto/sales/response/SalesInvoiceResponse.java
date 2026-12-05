@@ -67,6 +67,7 @@ public class SalesInvoiceResponse {
         private UUID variantId;
         private String sku;
         private String description;
+        private String unit;
         private BigDecimal quantity;
         private BigDecimal unitPrice;
         private BigDecimal discountAmount;
