@@ -7,6 +7,7 @@ import com.aquasuite.ims.entity.finance.SupplierInvoice;
 import com.aquasuite.ims.entity.finance.SupplierPaymentAllocation;
 import com.aquasuite.ims.entity.inventory.Supplier;
 import com.aquasuite.ims.enums.finance.VoucherPaymentMethod;
+import com.aquasuite.ims.util.StoreDocumentProfile;
 import com.aquasuite.ims.util.VietnameseMoneyTextUtils;
 import org.openpdf.text.Document;
 import org.openpdf.text.DocumentException;
@@ -191,10 +192,10 @@ public class SupplierReconciliationPdfService {
         partyA.setPadding(6);
         partyA.setBorderColor(BORDER);
         partyA.setBackgroundColor(LIGHT_BLUE);
-        partyA.addElement(new Paragraph("BÊN MUA (BÊN A): CÔNG TY / CỬA HÀNG AQUASUITE", fonts.smallBold()));
-        partyA.addElement(new Paragraph("Đơn vị: Hệ thống Quản lý Thiết bị Vệ sinh AquaSuite", fonts.small()));
-        partyA.addElement(new Paragraph("Bộ phận phụ trách: Phòng Kế toán & Mua hàng", fonts.small()));
-        partyA.addElement(new Paragraph("Tài khoản theo dõi: TK 331 - Phải trả cho người bán", fonts.small()));
+        partyA.addElement(new Paragraph("BÊN MUA (BÊN A): " + StoreDocumentProfile.STORE_NAME, fonts.smallBold()));
+        partyA.addElement(new Paragraph("Địa chỉ: " + StoreDocumentProfile.STORE_ADDRESS, fonts.small()));
+        partyA.addElement(new Paragraph("Điện thoại: " + StoreDocumentProfile.STORE_PHONES, fonts.small()));
+        partyA.addElement(new Paragraph("Bộ phận phụ trách: Kế toán & Mua hàng (TK 331)", fonts.small()));
         table.addCell(partyA);
 
         PdfPCell partyB = new PdfPCell();
@@ -328,7 +329,7 @@ public class SupplierReconciliationPdfService {
         signatures.setWidthPercentage(100);
         signatures.setSpacingBefore(22);
 
-        for (String role : List.of("ĐẠI DIỆN BÊN MUA (AQUASUITE)", "ĐẠI DIỆN NHÀ CUNG CẤP")) {
+        for (String role : List.of("ĐẠI DIỆN BÊN MUA (" + StoreDocumentProfile.STORE_NAME + ")", "ĐẠI DIỆN NHÀ CUNG CẤP")) {
             PdfPCell cell = new PdfPCell();
             cell.setBorder(PdfPCell.NO_BORDER);
             cell.setHorizontalAlignment(Element.ALIGN_CENTER);

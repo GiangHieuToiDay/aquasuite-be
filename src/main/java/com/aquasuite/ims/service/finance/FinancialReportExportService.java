@@ -11,6 +11,7 @@ import com.aquasuite.ims.dto.finance.response.RevenueReportResponse;
 import com.aquasuite.ims.dto.finance.response.StatementDocument;
 import com.aquasuite.ims.exception.AppException;
 import com.aquasuite.ims.exception.finance.FinancialReportErrorCode;
+import com.aquasuite.ims.util.StoreDocumentProfile;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.BorderStyle;
@@ -628,7 +629,7 @@ public class FinancialReportExportService {
         int midCol = Math.max(lastCol - 2, 1);
 
         Row r0 = sheet.createRow(0);
-        setTextCell(r0, 0, "CÔNG TY TNHH AQUASUITE VIỆT NAM (AQUASUITE)", styles.company());
+        setTextCell(r0, 0, StoreDocumentProfile.STORE_NAME, styles.company());
         sheet.addMergedRegion(new CellRangeAddress(0, 0, 0, midCol));
         if (midCol + 1 <= lastCol) {
             setTextCell(r0, midCol + 1, formCodeNote, styles.rightBold());
@@ -638,7 +639,7 @@ public class FinancialReportExportService {
         }
 
         Row r1 = sheet.createRow(1);
-        setTextCell(r1, 0, "Hệ thống quản lý cửa hàng thiết bị vệ sinh", styles.subtitle());
+        setTextCell(r1, 0, StoreDocumentProfile.STORE_ADDRESS_AND_PHONES, styles.subtitle());
         sheet.addMergedRegion(new CellRangeAddress(1, 1, 0, lastCol));
 
         Row r2 = sheet.createRow(2);
@@ -844,8 +845,9 @@ public class FinancialReportExportService {
 
         PdfPCell leftCell = new PdfPCell();
         leftCell.setBorder(Rectangle.NO_BORDER);
-        leftCell.addElement(new Paragraph("CÔNG TY TNHH AQUASUITE VIỆT NAM (AQUASUITE)", fonts.bold()));
-        leftCell.addElement(new Paragraph("Hệ thống quản lý cửa hàng thiết bị vệ sinh", fonts.small()));
+        leftCell.addElement(new Paragraph(StoreDocumentProfile.STORE_NAME, fonts.bold()));
+        leftCell.addElement(new Paragraph(StoreDocumentProfile.STORE_ADDRESS, fonts.small()));
+        leftCell.addElement(new Paragraph("Điện thoại: " + StoreDocumentProfile.STORE_PHONES, fonts.small()));
         header.addCell(leftCell);
 
         PdfPCell rightCell = new PdfPCell();

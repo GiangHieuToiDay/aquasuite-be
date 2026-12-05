@@ -50,6 +50,7 @@ import com.aquasuite.ims.repository.sales.OrderRepository;
 import com.aquasuite.ims.service.finance.PaymentVoucherService;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.util.PageableUtils;
+import com.aquasuite.ims.util.StoreDocumentProfile;
 import com.aquasuite.ims.util.VietnameseMoneyTextUtils;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
@@ -90,7 +91,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
     private static final BigDecimal OWNER_APPROVAL_THRESHOLD = new BigDecimal("20000000");
     private static final BigDecimal DEFAULT_MIN_ALERT_BALANCE = new BigDecimal("5000000.00");
     private static final String DEFAULT_VOUCHER_BOOK = "SQ-2026";
-    private static final String PAYER_COMPANY_NAME = "CÔNG TY TNHH AQUASUITE VIỆT NAM";
+    private static final String PAYER_COMPANY_NAME = StoreDocumentProfile.STORE_NAME;
     private static final String CIRCULAR_REFERENCE =
             "Ban hành kèm theo Thông tư số 99/2025/TT-BTC ngày 27/10/2025 của Bộ Tài chính (tham chiếu TT 133/2016/TT-BTC)";
     private static final ZoneId VIETNAM_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");

@@ -4,6 +4,7 @@ import com.aquasuite.ims.dto.finance.response.StatementDocument;
 import com.aquasuite.ims.dto.finance.response.CustomerDebtDetailResponse;
 import com.aquasuite.ims.dto.finance.response.InvoiceDebtResponse;
 import com.aquasuite.ims.dto.finance.response.PaymentReceiptResponse;
+import com.aquasuite.ims.util.StoreDocumentProfile;
 import com.aquasuite.ims.util.VietnameseMoneyTextUtils;
 import org.openpdf.text.Document;
 import org.openpdf.text.DocumentException;
@@ -191,9 +192,13 @@ public class StatementPdfService {
         table.addCell(partyAHeader);
 
         table.addCell(labelCell("Đơn vị", fonts));
-        table.addCell(valueCell("CÔNG TY TNHH AQUASUITE VIỆT NAM (AQUASUITE)", fonts));
-        table.addCell(labelCell("Lĩnh vực / Hệ thống", fonts));
-        table.addCell(valueCell("Hệ thống quản lý bán hàng và kho thiết bị vệ sinh AquaSuite", fonts));
+        table.addCell(valueCell(StoreDocumentProfile.STORE_NAME, fonts));
+        table.addCell(labelCell("Địa chỉ", fonts));
+        table.addCell(valueCell(StoreDocumentProfile.STORE_ADDRESS, fonts));
+        table.addCell(labelCell("Điện thoại", fonts));
+        table.addCell(valueCell(StoreDocumentProfile.STORE_PHONES, fonts));
+        table.addCell(labelCell("Lĩnh vực kinh doanh", fonts));
+        table.addCell(valueCell(StoreDocumentProfile.SPECIALTY_LINE_1 + "; " + StoreDocumentProfile.SPECIALTY_LINE_2, fonts));
         table.addCell(labelCell("Đại diện đối chiếu", fonts));
         table.addCell(valueCell("Bộ phận Kế toán Công nợ - Tài chính", fonts));
 
@@ -344,7 +349,7 @@ public class StatementPdfService {
         PdfPTable signatures = new PdfPTable(2);
         signatures.setWidthPercentage(100);
         signatures.setSpacingBefore(18);
-        for (String role : List.of("ĐẠI DIỆN BÊN A (AQUASUITE)", "ĐẠI DIỆN BÊN B (KHÁCH HÀNG)")) {
+        for (String role : List.of("ĐẠI DIỆN BÊN A (" + StoreDocumentProfile.STORE_NAME + ")", "ĐẠI DIỆN BÊN B (KHÁCH HÀNG)")) {
             PdfPCell cell = new PdfPCell();
             cell.setBorder(PdfPCell.NO_BORDER);
             cell.setHorizontalAlignment(Element.ALIGN_CENTER);
@@ -365,13 +370,25 @@ public class StatementPdfService {
     }
 
     private void addStoreHeader(Document document, Fonts fonts) throws DocumentException {
-        Paragraph brand = new Paragraph("AQUASUITE", fonts.brand());
+        Paragraph brand = new Paragraph(StoreDocumentProfile.STORE_NAME, fonts.brand());
         brand.setAlignment(Element.ALIGN_CENTER);
         document.add(brand);
 
-        Paragraph tagline = new Paragraph("Hệ thống quản lý cửa hàng thiết bị vệ sinh", fonts.small());
-        tagline.setAlignment(Element.ALIGN_CENTER);
-        document.add(tagline);
+        Paragraph spec1 = new Paragraph(StoreDocumentProfile.SPECIALTY_LINE_1, fonts.small());
+        spec1.setAlignment(Element.ALIGN_CENTER);
+        document.add(spec1);
+
+        Paragraph spec2 = new Paragraph(StoreDocumentProfile.SPECIALTY_LINE_2, fonts.small());
+        spec2.setAlignment(Element.ALIGN_CENTER);
+        document.add(spec2);
+
+        Paragraph addr = new Paragraph(StoreDocumentProfile.STORE_ADDRESS, fonts.small());
+        addr.setAlignment(Element.ALIGN_CENTER);
+        document.add(addr);
+
+        Paragraph phone = new Paragraph("Điện thoại: " + StoreDocumentProfile.STORE_PHONES, fonts.small());
+        phone.setAlignment(Element.ALIGN_CENTER);
+        document.add(phone);
 
         Paragraph title = new Paragraph("SAO KÊ CÔNG NỢ KHÁCH HÀNG", fonts.title());
         title.setSpacingBefore(12);
