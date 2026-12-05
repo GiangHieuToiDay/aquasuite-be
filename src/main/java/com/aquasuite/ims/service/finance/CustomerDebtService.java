@@ -7,6 +7,7 @@ import com.aquasuite.ims.dto.finance.request.ReasonRequest;
 import com.aquasuite.ims.dto.finance.response.StatementDocument;
 import com.aquasuite.ims.dto.finance.response.*;
 
+import java.time.LocalDate;
 import java.util.UUID;
 
 /**
@@ -72,6 +73,11 @@ public interface CustomerDebtService {
 
     /** Tạo bản sao kê công nợ nội bộ. */
     StatementDocument exportStatement(UUID customerId, UUID actorId);
+
+    /** Xuất PDF Biên bản đối chiếu và xác nhận công nợ phải thu khách hàng (UC-13.7). */
+    default StatementDocument exportReconciliationMinutes(UUID customerId, LocalDate from, LocalDate to, UUID actorId) {
+        throw new UnsupportedOperationException("Not implemented");
+    }
 
     /** Gửi sao kê công nợ qua email và trả kết quả thực hiện. */
     StatementEmailResponse emailStatement(UUID customerId, UUID actorId);

@@ -3,6 +3,7 @@ package com.aquasuite.ims.repository.sales;
 import com.aquasuite.ims.entity.sales.SalesInvoice;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -14,7 +15,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** Truy vấn hóa đơn bán hàng theo khách, đơn, đợt giao và khóa cập nhật. */
-public interface SalesInvoiceRepository extends JpaRepository<SalesInvoice, UUID> {
+public interface SalesInvoiceRepository extends JpaRepository<SalesInvoice, UUID>, JpaSpecificationExecutor<SalesInvoice> {
     /**
      * Lấy hóa đơn của các khách được yêu cầu.
      * @param customerIds các mã khách hàng
@@ -59,7 +60,16 @@ public interface SalesInvoiceRepository extends JpaRepository<SalesInvoice, UUID
 
     List<SalesInvoice> findByOrderIdOrderByIssueDateDesc(UUID orderId);
 
-//    List<SalesInvoice> findByOrderIdOrderByIssueDateDesc(UUID orderId);
+    @Query("SELECT COUNT(si) FROM SalesInvoice si WHERE upper(si.status) = 'DRAFT'")
+    long countDraftInvoices();
 
-//    List<SalesInvoice> findByOrderIdOrderByIssueDateDesc(UUID orderId);
+    @Query("SELECT COUNT(si) FROM SalesInvoice si "
+            + "WHERE upper(si.status) in ('ISSUED', 'DISPATCHED') "
+            + "AND (si.providerInvoiceId IS NULL OR trim(si.providerInvoiceId) = '' OR si.signedAt IS NULL)")
+    long countPendingElectronicLink();
+
+    @Query("SELECT COUNT(si) FROM SalesInvoice si "
+            + "WHERE si.providerInvoiceId IS NOT NULL AND trim(si.providerInvoiceId) <> '' "
+            + "AND si.signedAt IS NOT NULL")
+    long countElectronicallyLinked();
 }

@@ -1,18 +1,18 @@
 # Hướng Dẫn Sử Dụng Bộ Hạ Tầng Phân Trang (Pagination Infrastructure) - AquaSuite Backend
 
-Tài liệu này hướng dẫn cách sử dụng bộ hạ tầng phân trang và làm sạch tham số dùng chung (`com.aquasuite.ims.share`) trong toàn bộ các module nghiệp vụ của AquaSuite Backend.
+Tài liệu này hướng dẫn cách sử dụng bộ hạ tầng phân trang và làm sạch tham số dùng chung (`com.aquasuite.ims.common` và `com.aquasuite.ims.util`) trong toàn bộ các domain nghiệp vụ của AquaSuite Backend.
 
 ---
 
 ## I. Tổng Quan Các Thành Phần
 
-Hạ tầng phân trang được đặt tập trung tại `com.aquasuite.ims.share`, bao gồm 3 thành phần chính:
+Hạ tầng phân trang được đặt tập trung tại `com.aquasuite.ims.common` và `com.aquasuite.ims.util`, bao gồm 3 thành phần chính:
 
 | Thành phần | Vị trí Package | Vai trò | Cách sử dụng |
 |---|---|---|---|
-| **`PageQuery`** | `com.aquasuite.ims.share.dto.PageQuery` | DTO base nhận tham số phân trang (`page`, `size`, `sortBy`, `sortDir`) | **Kế thừa (`extends`)** khi có bộ lọc riêng, hoặc dùng trực tiếp. |
-| **`PageableUtils`** | `com.aquasuite.ims.share.util.PageableUtils` | Helper làm sạch (sanitize) tham số & trích xuất `Pageable` an toàn | **Gọi hàm `static` trực tiếp**, không cần kế thừa. |
-| **`PageResponse<T>`** | `com.aquasuite.ims.share.dto.PageResponse` | DTO generic chuẩn hóa dữ liệu trả về cho client | **Dùng generic trực tiếp** `PageResponse<MyDto>`, không cần tạo class con. |
+| **`PageQuery`** | `com.aquasuite.ims.common.PageQuery` | DTO base nhận tham số phân trang (`page`, `size`, `sortBy`, `direction`) | **Kế thừa (`extends`)** khi có bộ lọc riêng, hoặc dùng trực tiếp. |
+| **`PageableUtils`** | `com.aquasuite.ims.util.PageableUtils` | Helper làm sạch (sanitize) tham số & trích xuất `Pageable` an toàn | **Gọi hàm `static` trực tiếp**, không cần kế thừa. |
+| **`PageResponse<T>`** | `com.aquasuite.ims.common.PageResponse` | DTO generic chuẩn hóa dữ liệu trả về cho client | **Dùng generic trực tiếp** `PageResponse<MyDto>`, không cần tạo class con. |
 
 ### Lợi ích cốt lõi:
 1. **Chống DoS (Resource Exhaustion)**: Tự động chặn trần `maxSize = 100`. Client truyền `size = 1000000` sẽ được giới hạn an toàn về 100.
@@ -46,9 +46,9 @@ Client Response (ApiResponse<PageResponse<T>>)
 Khi một màn hình danh sách có các tiêu chí lọc riêng (keyword, khoảng giá, trạng thái...), hãy cho DTO Request kế thừa `PageQuery`.
 
 ```java
-package com.aquasuite.ims.module.catalog.internal.payload.req;
+package com.aquasuite.ims.dto.catalog.request;
 
-import com.aquasuite.ims.share.dto.PageQuery;
+import com.aquasuite.ims.common.PageQuery;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -60,7 +60,7 @@ import java.util.UUID;
  * - page (mặc định 0)
  * - size (mặc định 20)
  * - sortBy (null)
- * - sortDir (mặc định "DESC")
+ * - direction (mặc định "asc")
  */
 @Getter
 @Setter
@@ -87,14 +87,14 @@ Trong Controller:
 3. Bọc kết quả vào `ApiResponse.ok(...)`.
 
 ```java
-package com.aquasuite.ims.module.catalog.internal.controller;
+package com.aquasuite.ims.controller.catalog;
 
-import com.aquasuite.ims.module.catalog.internal.payload.req.ProductFilterRequest;
-import com.aquasuite.ims.module.catalog.internal.payload.res.ProductResponse;
-import com.aquasuite.ims.module.catalog.internal.service.ProductService;
-import com.aquasuite.ims.share.dto.ApiResponse;
-import com.aquasuite.ims.share.dto.PageResponse;
-import com.aquasuite.ims.share.util.PageableUtils;
+import com.aquasuite.ims.common.ApiResponse;
+import com.aquasuite.ims.common.PageResponse;
+import com.aquasuite.ims.dto.catalog.request.ProductFilterRequest;
+import com.aquasuite.ims.dto.catalog.response.ProductResponse;
+import com.aquasuite.ims.service.catalog.ProductService;
+import com.aquasuite.ims.util.PageableUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -125,7 +125,7 @@ public class ProductController {
         // 2. Làm sạch tham số an toàn:
         // - size > 100 sẽ bị hạ về 100.
         // - sortBy không nằm trong ALLOWED_PRODUCT_SORTS sẽ fallback về "createdAt".
-        // - sortDir không phải ASC/DESC sẽ fallback về Sort.Direction.DESC.
+        // - direction không phải ASC/DESC sẽ fallback về mặc định (Sort.Direction.ASC nếu không truyền defaultDirection).
         Pageable pageable = PageableUtils.toPageable(filter, ALLOWED_PRODUCT_SORTS, "createdAt");
 
         PageResponse<ProductResponse> response = productService.getProducts(filter, pageable);
@@ -150,15 +150,15 @@ Trong Service:
 3. Dùng `PageResponse.from(...)` để vừa map sang DTO vừa đóng gói kết quả.
 
 ```java
-package com.aquasuite.ims.module.catalog.internal.service.impl;
+package com.aquasuite.ims.service.catalog.impl;
 
-import com.aquasuite.ims.module.catalog.internal.entity.Product;
-import com.aquasuite.ims.module.catalog.internal.mapper.ProductMapper;
-import com.aquasuite.ims.module.catalog.internal.payload.req.ProductFilterRequest;
-import com.aquasuite.ims.module.catalog.internal.payload.res.ProductResponse;
-import com.aquasuite.ims.module.catalog.internal.repository.ProductRepository;
-import com.aquasuite.ims.module.catalog.internal.service.ProductService;
-import com.aquasuite.ims.share.dto.PageResponse;
+import com.aquasuite.ims.common.PageResponse;
+import com.aquasuite.ims.dto.catalog.request.ProductFilterRequest;
+import com.aquasuite.ims.dto.catalog.response.ProductResponse;
+import com.aquasuite.ims.entity.catalog.Product;
+import com.aquasuite.ims.mapper.catalog.ProductMapper;
+import com.aquasuite.ims.repository.catalog.ProductRepository;
+import com.aquasuite.ims.service.catalog.ProductService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -215,9 +215,7 @@ Khi gọi endpoint trên, kết quả trả về phía Frontend tuân thủ đ�
     "page": 0,
     "size": 20,
     "totalElements": 145,
-    "totalPages": 8,
-    "hasNext": true,
-    "hasPrevious": false
+    "totalPages": 8
   },
   "timestamp": "2026-10-24T07:30:00Z"
 }

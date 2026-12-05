@@ -11,12 +11,14 @@ import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.common.ApiResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.util.UUID;
 
 @RestController
@@ -90,6 +92,19 @@ public class CustomerDebtController {
         StatementDocument document = service.exportStatement(customerId, iamApi.getCurrentUserId());
         return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + document.fileName() + "\"")
                 .contentType(MediaType.APPLICATION_PDF).body(document.bytes());
+    }
+
+    @GetMapping("/api/v1/finance/customer-debts/{customerId}/reconciliation-minutes.pdf")
+    @PreAuthorize("hasAnyRole('ACCOUNTANT','SHOP_OWNER')")
+    public ResponseEntity<byte[]> exportReconciliationMinutes(
+            @PathVariable UUID customerId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        StatementDocument document = service.exportReconciliationMinutes(customerId, from, to, iamApi.getCurrentUserId());
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + document.fileName() + "\"")
+                .contentType(MediaType.APPLICATION_PDF)
+                .body(document.bytes());
     }
 
     @PostMapping("/api/v1/finance/customer-debts/{customerId}/statement/email")

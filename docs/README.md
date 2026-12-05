@@ -1,6 +1,6 @@
 # AquaSuite Backend Documentation Index
 
-> Migration baseline (updated 2026-10-27): disposable development history was squashed into `V1__create_aquasuite_baseline.sql`. It is for new, empty PostgreSQL databases only. See the [current Flyway runbook](migrations/flyway.md).
+> Migration baseline: disposable development history was squashed into `V1__create_aquasuite_baseline.sql` (2026-10-27), followed by forward-only migrations (`V2`–`V55`). It is for new, empty PostgreSQL databases only. See the [current Flyway runbook](migrations/flyway.md).
 
 ## Purpose and Document Hierarchy
 
@@ -18,22 +18,22 @@ Hệ thống tài liệu backend bao gồm các tài liệu chuyên đề sau:
 
 ### 1. Architecture and Design
 - [`architecture/Architecture-Aquasuite.md`](architecture/Architecture-Aquasuite.md):
-  - Cấu trúc kiến trúc module hóa chuẩn đặt trực tiếp dưới `com.aquasuite.ims.module` với base package duy nhất `com.aquasuite.ims`.
-  - Cấu trúc Modular Monolith chuẩn hóa, quy tắc đóng gói giữa hợp đồng công khai (`api`) và triển khai nội bộ (`internal`).
-  - Bảng ánh xạ 11 miền nghiệp vụ ứng viên gắn với 14 mã tính năng (FE-01 đến FE-14).
-  - Ma trận giao tiếp đồng bộ và sự kiện phân tách (decoupled events), loại bỏ vòng lặp phụ thuộc `sales <-> crm`.
+  - Kiến trúc 3 tầng phân nhóm theo miền nghiệp vụ (3-Layer Architecture with Domain Subpackages) dưới base package duy nhất `com.aquasuite.ims`.
+  - Quy tắc ranh giới tầng và cấm liên kết JPA ORM chéo domain, kiểm định tự động qua `ThreeLayerArchitectureTest` (ArchUnit).
+  - Bản đồ các domain hiện có (`iam`, `audit`, `catalog`, `crm`, `sales`, `inventory`, `purchasing`, `fulfillment`, `finance`, `servicedesk`, `dashboard`, `aiadvisor`).
+  - Luồng giao tiếp đồng bộ qua Service/Integration và bất đồng bộ tách rời qua Spring Application Events (`event/<domain>` & `listener/<domain>`).
 - [`architecture/module-contracts.md`](architecture/module-contracts.md):
-  - Tiêu chuẩn thiết kế Java API đồng bộ (`SampleApi`) và Domain Events (`record`).
-  - Các trường bắt buộc khi đặc tả hợp đồng liên module.
-  - Hướng dẫn hiện thực `@TransactionalEventListener` an toàn với transaction mới và tính idempotent.
-  - Các cổng quyết định nhất quán còn mở (`TBD`) về tồn kho, thanh toán, giao hàng và bảo hành.
+  - Quy ước giao tiếp đồng bộ qua Service interface (`com.aquasuite.ims.service.<domain>`) và Domain Events (`com.aquasuite.ims.event.<domain>`).
+  - Các trường bắt buộc khi đặc tả hợp đồng liên domain.
+  - Hướng dẫn hiện thực `@TransactionalEventListener` trong `com.aquasuite.ims.listener.<domain>` với `Propagation.REQUIRES_NEW` và tính idempotent.
+  - Danh sách các luồng event đang hoạt động trong codebase.
 
 ### 2. Contracts and Conventions
 - [Customer email/password login](contracts/customer-login.md): Use existing email/password login; redundant customer-login removed; registration OTP via email. [Design](specifications/WORK-016-customer-phone-login.md).
 - [`contracts/api-conventions.md`](contracts/api-conventions.md):
   - Quy ước cấu trúc phản hồi HTTP chuẩn hóa qua `ApiResponse<T>` và `FieldErrorDetail`.
   - Cơ chế bắt lỗi tập trung trong `GlobalExceptionHandler` (`AppException`, validation, access denied, DB integrity).
-  - Danh mục mã lỗi hệ thống chuẩn `CommonErrorCode` (`SYS_001` đến `SYS_004`, `AUTH_001`, `AUTH_002`, `DB_001`).
+  - Danh mục mã lỗi hệ thống chuẩn `CommonErrorCode` (`SYS_001` đến `SYS_005`, `AUTH_001`, `AUTH_002`, `DB_001`).
   - Quy chuẩn đặt tên URI và phương thức HTTP cho các Feature Spec tương lai.
 
 ### 3. Specifications and Templates

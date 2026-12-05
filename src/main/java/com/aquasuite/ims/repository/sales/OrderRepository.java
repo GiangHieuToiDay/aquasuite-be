@@ -58,6 +58,9 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
 
     List<Order> findByCustomerIdOrderByOrderDateDesc(UUID customerId);
 
+    @Query("SELECT o.orderId FROM Order o WHERE lower(o.orderCode) LIKE lower(concat('%', :keyword, '%'))")
+    List<UUID> findOrderIdsByOrderCodeKeyword(@Param("keyword") String keyword);
+
     long countByCustomerIdAndOrderStatusAndPaymentStatus(UUID customerId, String orderStatus, String paymentStatus);
 
     List<Order> findByCreditRequestId(UUID creditRequestId);

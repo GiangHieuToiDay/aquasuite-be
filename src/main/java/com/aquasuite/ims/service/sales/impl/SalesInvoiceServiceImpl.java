@@ -22,11 +22,20 @@ import com.aquasuite.ims.enums.sales.OrderType;
 import com.aquasuite.ims.enums.sales.PaymentStatus;
 import com.aquasuite.ims.enums.sales.SalesInvoiceStatus;
 import com.aquasuite.ims.enums.sales.SalesInvoiceType;
+import com.aquasuite.ims.exception.sales.EInvoiceErrorCode;
 import com.aquasuite.ims.exception.sales.SalesErrorCode;
+import com.aquasuite.ims.common.PageResponse;
+import com.aquasuite.ims.dto.crm.response.CustomerSummaryDto;
 import com.aquasuite.ims.dto.sales.request.CreateDraftInvoiceRequest;
 import com.aquasuite.ims.dto.sales.request.LinkElectronicInvoiceRequest;
 import com.aquasuite.ims.dto.sales.request.UpdateSalesInvoiceRequest;
+import com.aquasuite.ims.dto.sales.response.SalesInvoiceListItemResponse;
 import com.aquasuite.ims.dto.sales.response.SalesInvoiceResponse;
+import com.aquasuite.ims.dto.sales.response.SalesInvoiceStatsResponse;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import com.aquasuite.ims.repository.sales.OrderItemRepository;
 import com.aquasuite.ims.repository.sales.OrderModificationRequestRepository;
 import com.aquasuite.ims.repository.sales.OrderRepository;
@@ -666,6 +675,10 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
     public void cancelDraftInvoice(UUID invoiceId) {
         SalesInvoice invoice = salesInvoiceRepository.findByInvoiceIdForUpdate(invoiceId)
                 .orElseThrow(() -> new AppException(SalesErrorCode.INVOICE_NOT_FOUND, invoiceId));
+        if ((invoice.getProviderInvoiceId() != null && !invoice.getProviderInvoiceId().isBlank())
+                || invoice.getSignedAt() != null) {
+            throw new AppException(EInvoiceErrorCode.SIGNED_EINVOICE_CANCELLATION_FORBIDDEN);
+        }
         Order order = orderRepository.findByIdForUpdate(invoice.getOrderId())
                 .orElseThrow(() -> new AppException(SalesErrorCode.ORDER_NOT_FOUND));
 
@@ -1259,6 +1272,136 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
         return invoices.stream()
                 .map(inv -> toInvoiceSummary(inv, orderCode, itemsMap.getOrDefault(inv.getInvoiceId(), List.of())))
                 .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<SalesInvoiceListItemResponse> searchInvoices(
+            String keyword,
+            String status,
+            String eInvoiceStatus,
+            String invoiceType,
+            Pageable pageable) {
+        String trimmedKeyword = trimToNull(keyword);
+        List<UUID> matchingOrderIds = trimmedKeyword != null
+                ? orderRepository.findOrderIdsByOrderCodeKeyword(trimmedKeyword)
+                : List.of();
+        List<UUID> matchingCustomerIds = trimmedKeyword != null
+                ? crmApi.findCustomerIdsByKeyword(trimmedKeyword)
+                : List.of();
+
+        Specification<SalesInvoice> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+
+            if (trimmedKeyword != null) {
+                String pattern = "%" + trimmedKeyword.toLowerCase() + "%";
+                List<Predicate> keywordPredicates = new ArrayList<>();
+                keywordPredicates.add(cb.like(cb.lower(root.get("invoiceCode")), pattern));
+                keywordPredicates.add(cb.like(cb.lower(cb.coalesce(root.get("providerInvoiceId"), "")), pattern));
+                keywordPredicates.add(cb.like(cb.lower(cb.coalesce(root.get("invoiceSymbol"), "")), pattern));
+                if (!matchingOrderIds.isEmpty()) {
+                    keywordPredicates.add(root.get("orderId").in(matchingOrderIds));
+                }
+                if (!matchingCustomerIds.isEmpty()) {
+                    keywordPredicates.add(root.get("customerId").in(matchingCustomerIds));
+                }
+                predicates.add(cb.or(keywordPredicates.toArray(new Predicate[0])));
+            }
+
+            String trimmedStatus = trimToNull(status);
+            if (trimmedStatus != null && !"ALL".equalsIgnoreCase(trimmedStatus)) {
+                predicates.add(cb.equal(cb.upper(root.get("status")), trimmedStatus.toUpperCase()));
+            }
+
+            String trimmedType = trimToNull(invoiceType);
+            if (trimmedType != null && !"ALL".equalsIgnoreCase(trimmedType)) {
+                predicates.add(cb.equal(cb.upper(root.get("invoiceType")), trimmedType.toUpperCase()));
+            }
+
+            String trimmedEInvoice = trimToNull(eInvoiceStatus);
+            if (trimmedEInvoice != null && !"ALL".equalsIgnoreCase(trimmedEInvoice)) {
+                Predicate isLinked = cb.and(
+                        cb.isNotNull(root.get("providerInvoiceId")),
+                        cb.notEqual(cb.trim(root.get("providerInvoiceId")), ""),
+                        cb.isNotNull(root.get("signedAt")));
+                if ("LINKED".equalsIgnoreCase(trimmedEInvoice)) {
+                    predicates.add(isLinked);
+                } else if ("UNLINKED".equalsIgnoreCase(trimmedEInvoice)) {
+                    predicates.add(cb.not(isLinked));
+                } else if ("PENDING_LINK".equalsIgnoreCase(trimmedEInvoice)) {
+                    predicates.add(cb.upper(root.get("status")).in("ISSUED", "DISPATCHED"));
+                    predicates.add(cb.not(isLinked));
+                }
+            }
+
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+
+        Page<SalesInvoice> page = salesInvoiceRepository.findAll(spec, pageable);
+        List<SalesInvoice> content = page.getContent();
+        if (content.isEmpty()) {
+            return PageResponse.of(List.of(), page.getNumber(), page.getSize(), page.getTotalElements(), page.getTotalPages());
+        }
+
+        Set<UUID> orderIds = content.stream().map(SalesInvoice::getOrderId).collect(Collectors.toSet());
+        Map<UUID, Order> orderMap = orderRepository.findAllById(orderIds).stream()
+                .collect(Collectors.toMap(Order::getOrderId, o -> o, (a, b) -> a));
+
+        Set<UUID> customerIds = content.stream().map(SalesInvoice::getCustomerId).collect(Collectors.toSet());
+        Map<UUID, CustomerSummaryDto> customerMap = crmApi.getCustomersByIds(customerIds);
+
+        List<SalesInvoiceListItemResponse> items = content.stream().map(inv -> {
+            Order order = orderMap.get(inv.getOrderId());
+            CustomerSummaryDto customer = customerMap.get(inv.getCustomerId());
+            boolean linked = inv.getProviderInvoiceId() != null
+                    && !inv.getProviderInvoiceId().isBlank()
+                    && inv.getSignedAt() != null;
+            boolean eligibleForLink = !linked
+                    && (SalesInvoiceStatus.ISSUED.name().equalsIgnoreCase(inv.getStatus())
+                            || "DISPATCHED".equalsIgnoreCase(inv.getStatus()));
+            return SalesInvoiceListItemResponse.builder()
+                    .invoiceId(inv.getInvoiceId())
+                    .invoiceCode(inv.getInvoiceCode())
+                    .orderId(inv.getOrderId())
+                    .orderCode(order != null ? order.getOrderCode() : null)
+                    .orderStatus(order != null ? order.getOrderStatus() : null)
+                    .paymentStatus(order != null ? order.getPaymentStatus() : null)
+                    .customerId(inv.getCustomerId())
+                    .customerCode(customer != null ? customer.customerCode() : null)
+                    .customerName(customer != null ? customer.customerName() : null)
+                    .customerPhone(customer != null ? customer.phone() : null)
+                    .invoiceType(inv.getInvoiceType())
+                    .status(inv.getStatus())
+                    .batchNo(inv.getBatchNo())
+                    .batchName(inv.getBatchName())
+                    .issueDate(inv.getIssueDate())
+                    .issuedAt(inv.getIssuedAt())
+                    .dueDate(inv.getDueDate())
+                    .subtotal(inv.getSubtotal())
+                    .discountAmount(inv.getDiscountAmount())
+                    .taxAmount(inv.getTaxAmount())
+                    .totalAmount(inv.getTotalAmount())
+                    .invoiceSymbol(inv.getInvoiceSymbol())
+                    .providerCode(inv.getProviderCode())
+                    .providerInvoiceId(inv.getProviderInvoiceId())
+                    .signedAt(inv.getSignedAt())
+                    .electronicallyIntegrated(linked)
+                    .eligibleForElectronicLink(eligibleForLink)
+                    .createdAt(inv.getCreatedAt())
+                    .build();
+        }).toList();
+
+        return PageResponse.of(items, page.getNumber(), page.getSize(), page.getTotalElements(), page.getTotalPages());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public SalesInvoiceStatsResponse getInvoiceStats() {
+        return new SalesInvoiceStatsResponse(
+                salesInvoiceRepository.count(),
+                salesInvoiceRepository.countPendingElectronicLink(),
+                salesInvoiceRepository.countElectronicallyLinked(),
+                salesInvoiceRepository.countDraftInvoices());
     }
 
     private static SalesInvoiceSummaryDto toInvoiceSummary(

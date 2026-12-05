@@ -4,11 +4,12 @@
 
 The development migration history was squashed on 2026-10-27 because all existing data was explicitly confirmed to be disposable test data.
 
-The repository now has one empty-database baseline:
+The repository starts from one empty-database baseline (`V1`) followed by forward-only schema migrations (`V2` through `V55`, with `V31` unused):
 
 | Version | Migration | Purpose |
 |---|---|---|
 | 1 | `V1__create_aquasuite_baseline.sql` | Creates the complete canonical PostgreSQL schema, indexes, constraints, triggers, IAM roles and permissions |
+| 2–55 | `V2__*.sql` .. `V55__*.sql` | Forward-only incremental schema changes applied sequentially on top of `V1` |
 
 Java 21 / Spring Boot 3.5.16 manages Flyway. Hibernate must use `ddl-auto=validate`; it must not create or update the schema.
 
@@ -32,12 +33,12 @@ Every schema change must:
 
 ## Verification
 
-The baseline is verified on a disposable PostgreSQL database by `FlywayMigrationIT`:
+The baseline and forward migrations are verified on a disposable PostgreSQL database by `FlywayMigrationIT`:
 
-- a fresh database applies exactly one migration;
+- a fresh database applies all migrations cleanly;
 - a repeated migrate performs no work;
 - Flyway validation succeeds;
 - a non-empty unmanaged schema is rejected;
-- category inserts that omit timestamps receive database-generated `created_at` and `updated_at` values.
+- key schema invariants and upgrade paths pass regression assertions.
 
 Application integration tests additionally run with `spring.jpa.hibernate.ddl-auto=validate` to detect divergence between JPA mappings and the baseline.

@@ -6,6 +6,7 @@ import com.aquasuite.ims.service.crm.CustomerService;
 import com.aquasuite.ims.dto.crm.response.CustomerDebtProfileDto;
 import com.aquasuite.ims.event.finance.CustomerDebtAuditEvent;
 import com.aquasuite.ims.exception.finance.CustomerDebtErrorCode;
+import com.aquasuite.ims.exception.finance.FinancialReportErrorCode;
 import com.aquasuite.ims.entity.finance.PaymentInvoiceAllocation;
 import com.aquasuite.ims.entity.finance.PaymentReceiptRefundSettlement;
 import com.aquasuite.ims.entity.finance.Transaction;
@@ -37,6 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -297,6 +299,22 @@ public class CustomerDebtServiceImpl implements CustomerDebtService {
     public StatementDocument exportStatement(UUID customerId, UUID actorId) {
         StatementDocument document = statementPdfService.generate(detail(customerId));
         publish(actorId, customerId, "STATEMENT_EXPORTED", Map.of(), Map.of("fileName", document.fileName()), null);
+        return document;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public StatementDocument exportReconciliationMinutes(UUID customerId, LocalDate from, LocalDate to, UUID actorId) {
+        LocalDate effectiveTo = to != null ? to : LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        LocalDate effectiveFrom = from != null ? from : effectiveTo.withDayOfMonth(1);
+        if (effectiveFrom.isAfter(effectiveTo)) {
+            throw new AppException(FinancialReportErrorCode.INVALID_DATE_RANGE);
+        }
+        StatementDocument document = statementPdfService.generateReconciliationMinutes(
+                detail(customerId), effectiveFrom, effectiveTo);
+        publish(actorId, customerId, "RECONCILIATION_MINUTES_EXPORTED", Map.of(),
+                Map.of("fileName", document.fileName(), "from", effectiveFrom.toString(), "to", effectiveTo.toString()),
+                null);
         return document;
     }
 
