@@ -8,6 +8,7 @@ import com.aquasuite.ims.dto.purchasing.request.UpdatePurchaseOrderRequest;
 import com.aquasuite.ims.dto.purchasing.response.LowStockSuggestionResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderListItemResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderResponse;
+import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderRestockPrefillResponse;
 import com.aquasuite.ims.dto.purchasing.response.SupplierItemOptionResponse;
 import com.aquasuite.ims.common.PageResponse;
 
@@ -34,7 +35,13 @@ public interface PurchaseOrderService {
 
     List<LowStockSuggestionResponse> getLowStockSuggestions(UUID supplierId);
 
+    PurchaseOrderRestockPrefillResponse getRestockPrefill(List<UUID> variantIds);
+
     List<SupplierItemOptionResponse> getSupplierItems(UUID supplierId, boolean all);
+
+    default List<SupplierItemOptionResponse> getSupplierItems(UUID supplierId, boolean all, String keyword) {
+        return getSupplierItems(supplierId, all);
+    }
 
     List<com.aquasuite.ims.dto.purchasing.response.SupplierOptionResponse> getActiveSuppliers();
 
