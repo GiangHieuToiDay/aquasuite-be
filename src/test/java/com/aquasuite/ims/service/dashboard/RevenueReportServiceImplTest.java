@@ -12,6 +12,7 @@ import com.aquasuite.ims.repository.dashboard.projection.InvoiceRevenueSummaryPr
 import com.aquasuite.ims.repository.dashboard.projection.OrderRevenueSummaryProjection;
 import com.aquasuite.ims.repository.dashboard.projection.TimeBucketRevenueProjection;
 import com.aquasuite.ims.repository.dashboard.projection.TopProductRevenueProjection;
+import com.aquasuite.ims.service.dashboard.export.RevenueReportExporter;
 import com.aquasuite.ims.service.dashboard.impl.RevenueReportServiceImpl;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -41,6 +42,7 @@ class RevenueReportServiceImplTest {
     private static final ZoneOffset VN = ZoneOffset.ofHours(7);
 
     @Mock private RevenueReportRepository repository;
+    @Mock private RevenueReportExporter revenueReportExporter;
     @InjectMocks private RevenueReportServiceImpl service;
 
     @Test

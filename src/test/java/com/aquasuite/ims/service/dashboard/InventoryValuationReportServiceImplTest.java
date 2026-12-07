@@ -10,6 +10,7 @@ import com.aquasuite.ims.repository.dashboard.projection.CategoryValuationProjec
 import com.aquasuite.ims.repository.dashboard.projection.InventoryValuationItemProjection;
 import com.aquasuite.ims.repository.dashboard.projection.InventoryValuationSummaryProjection;
 import com.aquasuite.ims.repository.dashboard.projection.WarehouseValuationProjection;
+import com.aquasuite.ims.service.dashboard.export.InventoryValuationReportExporter;
 import com.aquasuite.ims.service.dashboard.impl.InventoryValuationReportServiceImpl;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -37,6 +38,7 @@ import static org.mockito.Mockito.when;
 class InventoryValuationReportServiceImplTest {
 
     @Mock private InventoryValuationReportRepository repository;
+    @Mock private InventoryValuationReportExporter exporter;
     @InjectMocks private InventoryValuationReportServiceImpl service;
 
     @Test

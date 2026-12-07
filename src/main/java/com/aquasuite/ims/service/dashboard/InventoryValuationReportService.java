@@ -1,7 +1,9 @@
 package com.aquasuite.ims.service.dashboard;
 
+import com.aquasuite.ims.dto.dashboard.response.ExportedReportFile;
 import com.aquasuite.ims.dto.dashboard.response.InventoryValuationReportResponse;
 import com.aquasuite.ims.enums.dashboard.InventoryCostBasis;
+import com.aquasuite.ims.enums.dashboard.ReportExportFormat;
 import com.aquasuite.ims.enums.inventory.InventoryStockStatus;
 
 import java.util.UUID;
@@ -38,4 +40,21 @@ public interface InventoryValuationReportService {
             String direction,
             Integer page,
             Integer size);
+
+    /**
+     * Kết xuất báo cáo định giá tồn kho sang Excel (.xlsx — tối đa 5.000 SKU khớp bộ lọc)
+     * hoặc PDF (.pdf — A4 ngang, Top 50 SKU có giá trị cao nhất).
+     */
+    ExportedReportFile exportInventoryValuationReport(
+            String warehouseCode,
+            UUID categoryId,
+            UUID brandId,
+            InventoryStockStatus stockStatus,
+            InventoryCostBasis costBasis,
+            Integer slowMovingDays,
+            Boolean onlyInStock,
+            String keyword,
+            String sortBy,
+            String direction,
+            ReportExportFormat format);
 }

@@ -1,5 +1,6 @@
 package com.aquasuite.ims.service.dashboard.impl;
 
+import com.aquasuite.ims.dto.dashboard.response.ExportedReportFile;
 import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse;
 import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse.BrandBreakdown;
 import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse.CategoryBreakdown;
@@ -10,6 +11,7 @@ import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse.Period;
 import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse.Summary;
 import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse.TopProductItem;
 import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse.TrendPoint;
+import com.aquasuite.ims.enums.dashboard.ReportExportFormat;
 import com.aquasuite.ims.enums.dashboard.ReportGranularity;
 import com.aquasuite.ims.enums.dashboard.ReportRevenueBasis;
 import com.aquasuite.ims.exception.AppException;
@@ -23,6 +25,7 @@ import com.aquasuite.ims.repository.dashboard.projection.OrderRevenueSummaryProj
 import com.aquasuite.ims.repository.dashboard.projection.TimeBucketRevenueProjection;
 import com.aquasuite.ims.repository.dashboard.projection.TopProductRevenueProjection;
 import com.aquasuite.ims.service.dashboard.RevenueReportService;
+import com.aquasuite.ims.service.dashboard.export.RevenueReportExporter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -56,6 +59,24 @@ public class RevenueReportServiceImpl implements RevenueReportService {
     private static final BigDecimal ZERO_TWO = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
 
     private final RevenueReportRepository revenueReportRepository;
+    private final RevenueReportExporter revenueReportExporter;
+
+    @Override
+    @Transactional(readOnly = true)
+    public ExportedReportFile exportRevenueReport(
+            LocalDate from,
+            LocalDate to,
+            ReportGranularity granularity,
+            ReportRevenueBasis basis,
+            String channel,
+            String orderType,
+            Integer topLimit,
+            ReportExportFormat format) {
+        ReportExportFormat resolvedFormat = format != null ? format : ReportExportFormat.XLSX;
+        RevenueReportResponse report = getRevenueReport(
+                from, to, granularity, basis, channel, orderType, topLimit);
+        return revenueReportExporter.export(report, resolvedFormat);
+    }
 
     @Override
     @Transactional(readOnly = true)

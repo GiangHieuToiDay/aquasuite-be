@@ -1,5 +1,6 @@
 package com.aquasuite.ims.service.dashboard.impl;
 
+import com.aquasuite.ims.dto.dashboard.response.ExportedReportFile;
 import com.aquasuite.ims.dto.dashboard.response.InventoryValuationReportResponse;
 import com.aquasuite.ims.dto.dashboard.response.InventoryValuationReportResponse.BrandValuation;
 import com.aquasuite.ims.dto.dashboard.response.InventoryValuationReportResponse.CategoryValuation;
@@ -9,6 +10,7 @@ import com.aquasuite.ims.dto.dashboard.response.InventoryValuationReportResponse
 import com.aquasuite.ims.dto.dashboard.response.InventoryValuationReportResponse.ValuationItem;
 import com.aquasuite.ims.dto.dashboard.response.InventoryValuationReportResponse.WarehouseValuation;
 import com.aquasuite.ims.enums.dashboard.InventoryCostBasis;
+import com.aquasuite.ims.enums.dashboard.ReportExportFormat;
 import com.aquasuite.ims.enums.inventory.InventoryStockStatus;
 import com.aquasuite.ims.exception.AppException;
 import com.aquasuite.ims.exception.CommonErrorCode;
@@ -19,6 +21,7 @@ import com.aquasuite.ims.repository.dashboard.projection.InventoryValuationItemP
 import com.aquasuite.ims.repository.dashboard.projection.InventoryValuationSummaryProjection;
 import com.aquasuite.ims.repository.dashboard.projection.WarehouseValuationProjection;
 import com.aquasuite.ims.service.dashboard.InventoryValuationReportService;
+import com.aquasuite.ims.service.dashboard.export.InventoryValuationReportExporter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,6 +45,7 @@ public class InventoryValuationReportServiceImpl implements InventoryValuationRe
     static final int DEFAULT_PAGE = 0;
     static final int DEFAULT_SIZE = 20;
     static final int MAX_SIZE = 100;
+    static final int EXCEL_EXPORT_MAX_ROWS = 5000;
     static final String DEFAULT_SORT_BY = "onHandCostValue";
     static final String DEFAULT_DIRECTION = "DESC";
 
@@ -51,6 +55,31 @@ public class InventoryValuationReportServiceImpl implements InventoryValuationRe
     private static final BigDecimal ZERO_TWO = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
 
     private final InventoryValuationReportRepository repository;
+    private final InventoryValuationReportExporter exporter;
+
+    @Override
+    @Transactional(readOnly = true)
+    public ExportedReportFile exportInventoryValuationReport(
+            String warehouseCode,
+            UUID categoryId,
+            UUID brandId,
+            InventoryStockStatus stockStatus,
+            InventoryCostBasis costBasis,
+            Integer slowMovingDays,
+            Boolean onlyInStock,
+            String keyword,
+            String sortBy,
+            String direction,
+            ReportExportFormat format) {
+        ReportExportFormat resolvedFormat = format != null ? format : ReportExportFormat.XLSX;
+        int exportLimit = resolvedFormat == ReportExportFormat.PDF
+                ? InventoryValuationReportExporter.PDF_TOP_SKU_LIMIT
+                : EXCEL_EXPORT_MAX_ROWS;
+        InventoryValuationReportResponse report = buildReport(
+                warehouseCode, categoryId, brandId, stockStatus, costBasis,
+                slowMovingDays, onlyInStock, keyword, sortBy, direction, 0, exportLimit);
+        return exporter.export(report, resolvedFormat);
+    }
 
     @Override
     @Transactional(readOnly = true)
@@ -67,6 +96,25 @@ public class InventoryValuationReportServiceImpl implements InventoryValuationRe
             String direction,
             Integer page,
             Integer size) {
+        return buildReport(
+                warehouseCode, categoryId, brandId, stockStatus, costBasis,
+                slowMovingDays, onlyInStock, keyword, sortBy, direction,
+                resolvePage(page), resolveSize(size));
+    }
+
+    private InventoryValuationReportResponse buildReport(
+            String warehouseCode,
+            UUID categoryId,
+            UUID brandId,
+            InventoryStockStatus stockStatus,
+            InventoryCostBasis costBasis,
+            Integer slowMovingDays,
+            Boolean onlyInStock,
+            String keyword,
+            String sortBy,
+            String direction,
+            int resolvedPage,
+            int resolvedSize) {
 
         String normalizedWarehouse = normalizeWarehouse(warehouseCode);
         InventoryCostBasis resolvedCostBasis = costBasis != null ? costBasis : InventoryCostBasis.CATALOG_COST;
@@ -77,8 +125,6 @@ public class InventoryValuationReportServiceImpl implements InventoryValuationRe
         String normalizedKeyword = normalizeKeyword(keyword);
         String resolvedSortBy = resolveSortBy(sortBy);
         String resolvedDirection = resolveDirection(direction);
-        int resolvedPage = resolvePage(page);
-        int resolvedSize = resolveSize(size);
         String stockStatusName = stockStatus != null ? stockStatus.name() : null;
 
         Instant referenceTime = Instant.now();

@@ -1,6 +1,8 @@
 package com.aquasuite.ims.service.dashboard;
 
+import com.aquasuite.ims.dto.dashboard.response.ExportedReportFile;
 import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse;
+import com.aquasuite.ims.enums.dashboard.ReportExportFormat;
 import com.aquasuite.ims.enums.dashboard.ReportGranularity;
 import com.aquasuite.ims.enums.dashboard.ReportRevenueBasis;
 
@@ -28,4 +30,15 @@ public interface RevenueReportService {
             String channel,
             String orderType,
             Integer topLimit);
+
+    /** Kết xuất báo cáo phân tích doanh thu sang file Excel (.xlsx) hoặc PDF (.pdf). */
+    ExportedReportFile exportRevenueReport(
+            LocalDate from,
+            LocalDate to,
+            ReportGranularity granularity,
+            ReportRevenueBasis basis,
+            String channel,
+            String orderType,
+            Integer topLimit,
+            ReportExportFormat format);
 }

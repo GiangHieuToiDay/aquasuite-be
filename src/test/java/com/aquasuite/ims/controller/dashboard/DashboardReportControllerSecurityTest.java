@@ -1,11 +1,13 @@
 package com.aquasuite.ims.controller.dashboard;
 
+import com.aquasuite.ims.dto.dashboard.response.ExportedReportFile;
 import com.aquasuite.ims.dto.dashboard.response.InventoryValuationReportResponse;
 import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse;
 import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse.Filters;
 import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse.Period;
 import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse.Summary;
 import com.aquasuite.ims.enums.dashboard.InventoryCostBasis;
+import com.aquasuite.ims.enums.dashboard.ReportExportFormat;
 import com.aquasuite.ims.enums.dashboard.ReportGranularity;
 import com.aquasuite.ims.enums.dashboard.ReportRevenueBasis;
 import com.aquasuite.ims.enums.inventory.InventoryStockStatus;
@@ -40,6 +42,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -176,10 +180,58 @@ class DashboardReportControllerSecurityTest {
 
     @Test
     @WithMockUser(roles = "SHOP_OWNER")
+    void shopOwnerAndAccountantCanExportRevenueAndInventoryReports() throws Exception {
+        ExportedReportFile xlsx = new ExportedReportFile(
+                "bao-cao-doanh-thu-20261101-20261130.xlsx",
+                ReportExportFormat.XLSX.contentType(),
+                new byte[]{1, 2, 3});
+        when(revenueReportService.exportRevenueReport(
+                FROM, TO, null, null, null, null, null, ReportExportFormat.XLSX))
+                .thenReturn(xlsx);
+
+        mockMvc.perform(get("/api/v1/dashboard/reports/revenue/export")
+                        .param("format", "xlsx")
+                        .param("from", "2026-11-01")
+                        .param("to", "2026-11-30"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition",
+                        "attachment; filename=\"bao-cao-doanh-thu-20261101-20261130.xlsx\""))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(content().contentType(ReportExportFormat.XLSX.contentType()));
+
+        ExportedReportFile pdf = new ExportedReportFile(
+                "bao-cao-dinh-gia-ton-kho-20261130.pdf",
+                ReportExportFormat.PDF.contentType(),
+                new byte[]{37, 80, 68, 70, 45});
+        when(inventoryValuationReportService.exportInventoryValuationReport(
+                null, null, null, null, null, null, null, null, null, null, ReportExportFormat.PDF))
+                .thenReturn(pdf);
+
+        mockMvc.perform(get("/api/v1/dashboard/reports/inventory-valuation/export")
+                        .param("format", "pdf"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition",
+                        "attachment; filename=\"bao-cao-dinh-gia-ton-kho-20261130.pdf\""))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(content().contentType(ReportExportFormat.PDF.contentType()));
+    }
+
+    @Test
+    @WithMockUser(roles = "SALES_STAFF")
+    void salesStaffCannotExportReports() throws Exception {
+        mockMvc.perform(get("/api/v1/dashboard/reports/revenue/export")).andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/dashboard/reports/inventory-valuation/export")).andExpect(status().isForbidden());
+        verifyNoInteractions(revenueReportService, inventoryValuationReportService);
+    }
+
+    @Test
+    @WithMockUser(roles = "SHOP_OWNER")
     void invalidEnumParamsAreBadRequest() throws Exception {
         mockMvc.perform(get("/api/v1/dashboard/reports/revenue").param("granularity", "YEARLY"))
                 .andExpect(status().isBadRequest());
         mockMvc.perform(get("/api/v1/dashboard/reports/inventory-valuation").param("costBasis", "FIFO"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/dashboard/reports/revenue/export").param("format", "csv"))
                 .andExpect(status().isBadRequest());
         verifyNoInteractions(revenueReportService, inventoryValuationReportService);
     }

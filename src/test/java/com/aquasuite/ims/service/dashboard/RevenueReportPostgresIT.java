@@ -1,6 +1,8 @@
 package com.aquasuite.ims.service.dashboard;
 
+import com.aquasuite.ims.dto.dashboard.response.ExportedReportFile;
 import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse;
+import com.aquasuite.ims.enums.dashboard.ReportExportFormat;
 import com.aquasuite.ims.enums.dashboard.ReportGranularity;
 import com.aquasuite.ims.enums.dashboard.ReportRevenueBasis;
 import com.aquasuite.ims.testsupport.PostgreSqlIntegrationTestSupport;
@@ -165,6 +167,18 @@ class RevenueReportPostgresIT extends PostgreSqlIntegrationTestSupport {
         assertThat(invoiceReport.topProducts()).hasSize(1);
         assertThat(invoiceReport.topProducts().get(0).sku()).isEqualTo(tag + "-SKU-W");
         assertThat(oi3).isNotNull();
+
+        // 4. Kiểm tra xuất Excel và PDF từ dữ liệu PostgreSQL thật
+        ExportedReportFile xlsx = revenueReportService.exportRevenueReport(
+                LocalDate.of(2031, 3, 1), LocalDate.of(2031, 3, 2),
+                ReportGranularity.DAY, ReportRevenueBasis.ORDER, null, null, 10, ReportExportFormat.XLSX);
+        ExportedReportFile pdf = revenueReportService.exportRevenueReport(
+                LocalDate.of(2031, 3, 1), LocalDate.of(2031, 3, 2),
+                ReportGranularity.DAY, ReportRevenueBasis.ORDER, null, null, 10, ReportExportFormat.PDF);
+        assertThat(xlsx.fileName()).endsWith(".xlsx");
+        assertThat(xlsx.bytes().length).isGreaterThan(1000);
+        assertThat(pdf.fileName()).endsWith(".pdf");
+        assertThat(pdf.bytes().length).isGreaterThan(1000);
     }
 
     private UUID insertOrder(

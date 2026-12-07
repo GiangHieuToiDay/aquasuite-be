@@ -1,7 +1,9 @@
 package com.aquasuite.ims.service.dashboard;
 
+import com.aquasuite.ims.dto.dashboard.response.ExportedReportFile;
 import com.aquasuite.ims.dto.dashboard.response.InventoryValuationReportResponse;
 import com.aquasuite.ims.enums.dashboard.InventoryCostBasis;
+import com.aquasuite.ims.enums.dashboard.ReportExportFormat;
 import com.aquasuite.ims.enums.inventory.InventoryStockStatus;
 import com.aquasuite.ims.testsupport.PostgreSqlIntegrationTestSupport;
 import org.junit.jupiter.api.Test;
@@ -183,5 +185,17 @@ class InventoryValuationReportPostgresIT extends PostgreSqlIntegrationTestSuppor
         assertThat(outReport.filters().onlyInStock()).isFalse();
         assertThat(outReport.items().totalElements()).isEqualTo(1);
         assertThat(outReport.items().content().get(0).sku()).isEqualTo(tag + "-SKU-4");
+
+        // 4. Kiểm tra xuất Excel và PDF từ dữ liệu PostgreSQL thật
+        ExportedReportFile xlsx = service.exportInventoryValuationReport(
+                whCode, null, null, null, InventoryCostBasis.WEIGHTED_RECEIPT_COST, 90, true, null,
+                "onHandCostValue", "desc", ReportExportFormat.XLSX);
+        ExportedReportFile pdf = service.exportInventoryValuationReport(
+                whCode, null, null, null, InventoryCostBasis.WEIGHTED_RECEIPT_COST, 90, true, null,
+                "onHandCostValue", "desc", ReportExportFormat.PDF);
+        assertThat(xlsx.fileName()).endsWith(".xlsx");
+        assertThat(xlsx.bytes().length).isGreaterThan(1000);
+        assertThat(pdf.fileName()).endsWith(".pdf");
+        assertThat(pdf.bytes().length).isGreaterThan(1000);
     }
 }
