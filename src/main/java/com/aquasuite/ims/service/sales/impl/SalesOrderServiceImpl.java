@@ -15,7 +15,9 @@ import com.aquasuite.ims.dto.finance.response.CreditAuthorizationDecision;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.dto.iam.response.UserSummaryDto;
 import com.aquasuite.ims.service.inventory.InventoryService;
+import com.aquasuite.ims.dto.inventory.command.StockAdjustCommand;
 import com.aquasuite.ims.dto.inventory.response.StockSummaryDto;
+import com.aquasuite.ims.enums.inventory.StockMovementType;
 import com.aquasuite.ims.entity.sales.OnlinePayosPayment;
 import com.aquasuite.ims.entity.sales.Order;
 import com.aquasuite.ims.entity.sales.OrderItem;
@@ -406,7 +408,26 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             }
         }
 
-        // 9. Khởi tạo trạng thái đơn hàng và trạng thái thanh toán ban đầu
+        // 9. Phân giải phương thức nhận hàng & địa chỉ giao nhận, khởi tạo trạng thái đơn ban đầu
+        String trimmedDeliveryAddress = request.getDeliveryAddress() != null && !request.getDeliveryAddress().isBlank()
+                ? request.getDeliveryAddress().trim()
+                : null;
+        FulfillmentMethod resolvedFulfillment;
+        String resolvedDeliveryAddress;
+        if (request.getFulfillmentMethod() == FulfillmentMethod.IN_STORE_PICKUP) {
+            resolvedFulfillment = FulfillmentMethod.IN_STORE_PICKUP;
+            resolvedDeliveryAddress = null;
+        } else if (request.getFulfillmentMethod() == FulfillmentMethod.SCHEDULED_DELIVERY) {
+            resolvedFulfillment = FulfillmentMethod.SCHEDULED_DELIVERY;
+            resolvedDeliveryAddress = trimmedDeliveryAddress;
+        } else if (trimmedDeliveryAddress != null) {
+            resolvedFulfillment = FulfillmentMethod.SCHEDULED_DELIVERY;
+            resolvedDeliveryAddress = trimmedDeliveryAddress;
+        } else {
+            resolvedFulfillment = FulfillmentMethod.IN_STORE_PICKUP;
+            resolvedDeliveryAddress = null;
+        }
+
         OrderStatus resolvedOrderStatus = OrderStatus.PROCESSING;
         PaymentStatus resolvedPaymentStatus = PaymentStatus.UNPAID;
         LocalDate dueDate = null; // Hạn nợ theo đợt được tính khi có hóa đơn điện tử tương ứng.
@@ -427,14 +448,16 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .salesStaffId(salesStaffId)
                 .orderType(request.getOrderType() != null ? request.getOrderType().name() : OrderType.RETAIL.name())
                 .orderChannel(channel.name())
+                .fulfillmentMethod(resolvedFulfillment.name())
                 .orderStatus(resolvedOrderStatus.name())
                 .paymentStatus(resolvedPaymentStatus.name())
+                .paymentMethod(request.getPaymentMethod().name())
                 .orderDate(now)
                 .dueDate(dueDate)
                 .subtotal(calculatedSubtotal)
                 .discountAmount(orderDiscount)
                 .totalAmount(finalTotal)
-                .deliveryAddress(request.getDeliveryAddress())
+                .deliveryAddress(resolvedDeliveryAddress)
                 .reserveStockAfterDeposit(request.isReserveStockAfterDeposit())
                 .stagedDelivery(false)
                 .note(request.getNote())
@@ -502,6 +525,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         response.setTotalInvoiceCount(1);
         response.setDraftInvoiceCount(1);
         response.setIssuedInvoiceCount(0);
+        response.setPaymentMethod(savedOrder.getPaymentMethod());
+        response.setFulfillmentMethod(savedOrder.getFulfillmentMethod());
         populateDisplayItems(response, savedOrder, savedItems, itemResponses);
         return response;
     }
@@ -797,6 +822,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .salesStaffId(currentStaffId)
                 .orderType(OrderType.PROJECT.name())
                 .orderChannel(OrderChannel.DIRECT_SALES.name())
+                .fulfillmentMethod(FulfillmentMethod.SCHEDULED_DELIVERY.name())
                 .orderStatus(initialOrderStatus.name())
                 .paymentStatus(PaymentStatus.UNPAID.name())
                 .creditRequestId(creditRequestId)
@@ -1081,12 +1107,16 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             throw new AppException(SalesErrorCode.ORDER_NOT_MODIFIABLE);
         }
 
+        boolean isInStorePickup = FulfillmentMethod.IN_STORE_PICKUP.name()
+                .equalsIgnoreCase(order.getFulfillmentMethod());
         if (request != null) {
-            if (request.getDeliveryAddress() != null) {
-                order.setDeliveryAddress(request.getDeliveryAddress().trim());
-            }
-            if (request.getDeliverySchedule() != null) {
-                order.setDeliverySchedule(request.getDeliverySchedule().trim());
+            if (!isInStorePickup) {
+                if (request.getDeliveryAddress() != null) {
+                    order.setDeliveryAddress(request.getDeliveryAddress().trim());
+                }
+                if (request.getDeliverySchedule() != null) {
+                    order.setDeliverySchedule(request.getDeliverySchedule().trim());
+                }
             }
             if (request.getNote() != null) {
                 order.setNote(request.getNote().trim());
@@ -1095,38 +1125,84 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         order.setUpdatedAt(OffsetDateTime.now());
         orderRepository.save(order);
 
-        log.info("Updated fulfillment info for order {}: address={}, schedule={}",
-                order.getOrderCode(), order.getDeliveryAddress(), order.getDeliverySchedule());
+        log.info("Updated fulfillment info for order {}: fulfillmentMethod={}, address={}, schedule={}",
+                order.getOrderCode(), order.getFulfillmentMethod(), order.getDeliveryAddress(), order.getDeliverySchedule());
 
         return getSalesOrderDetail(orderId);
     }
 
     /**
-     * Xác nhận hoàn tất đơn hàng (chuyển PROCESSING -> COMPLETED)
-     * khi đơn hàng đã thanh toán đủ (PAID).
+     * Xác nhận bàn giao hàng tại quầy (chuyển PROCESSING -> COMPLETED) cho đơn IN_STORE_PICKUP:
+     * kiểm tra hóa đơn đã phát hành (ISSUED), điều kiện thanh toán (PAID hoặc đã duyệt công nợ CREDIT),
+     * trừ tồn kho thực tế (on_hand_qty), giải phóng tồn giữ chỗ (reserved_qty) và ghi thẻ kho STOCK_DISPATCH.
      */
     @Override
     @Transactional
     public SalesOrderDetailResponse completeSalesOrder(UUID orderId) {
-        Order order = orderRepository.findById(orderId)
-                .orElseThrow(() -> new AppException(SalesErrorCode.ORDER_NOT_FOUND));
+        Order order = lockOrFindOrder(orderId);
 
         if (!OrderStatus.PROCESSING.name().equalsIgnoreCase(order.getOrderStatus())) {
             log.warn("Cannot complete order {} with status {}", order.getOrderCode(), order.getOrderStatus());
             throw new AppException(SalesErrorCode.ORDER_NOT_MODIFIABLE);
         }
 
-        if (!PaymentStatus.PAID.name().equalsIgnoreCase(order.getPaymentStatus())) {
-            log.warn("Cannot complete order {}: payment status is {}, must be PAID",
-                    order.getOrderCode(), order.getPaymentStatus());
+        if (!FulfillmentMethod.IN_STORE_PICKUP.name().equalsIgnoreCase(order.getFulfillmentMethod())) {
+            log.warn("Blocked manual counter completion for non-pickup order {}: fulfillmentMethod={}",
+                    order.getOrderCode(), order.getFulfillmentMethod());
+            throw new AppException(SalesErrorCode.ORDER_PICKUP_COMPLETION_ONLY);
+        }
+
+        if (modificationService != null && modificationService.hasActiveRequest(orderId)) {
+            throw new AppException(SalesErrorCode.ORDER_BLOCKED_BY_PENDING_MODIFICATION_REQUEST);
+        }
+
+        boolean paidOrApprovedCredit = PaymentStatus.PAID.name().equalsIgnoreCase(order.getPaymentStatus())
+                || PaymentMethod.CREDIT.name().equalsIgnoreCase(order.getPaymentMethod());
+        if (!paidOrApprovedCredit) {
+            log.warn("Cannot complete pickup order {}: paymentStatus={}, paymentMethod={}",
+                    order.getOrderCode(), order.getPaymentStatus(), order.getPaymentMethod());
             throw new AppException(SalesErrorCode.ORDER_CANNOT_COMPLETE);
+        }
+
+        List<SalesInvoice> invoices = salesInvoiceRepository.findByOrderIdOrderByBatchNoAscCreatedAtAsc(orderId);
+        List<SalesInvoice> activeInvoices = invoices == null ? List.of() : invoices.stream()
+                .filter(inv -> inv != null && !"CANCELLED".equalsIgnoreCase(inv.getStatus()))
+                .toList();
+        boolean allActiveInvoicesIssued = !activeInvoices.isEmpty()
+                && activeInvoices.stream().allMatch(inv -> "ISSUED".equalsIgnoreCase(inv.getStatus()));
+        if (!allActiveInvoicesIssued) {
+            log.warn("Cannot complete pickup order {}: active invoices are not all ISSUED", order.getOrderCode());
+            throw new AppException(SalesErrorCode.ORDER_HANDOVER_INVOICE_NOT_ISSUED);
+        }
+
+        UUID actorId = resolveCurrentStaffId();
+        List<OrderItem> orderItems = orderItemRepository.findByOrderId(orderId);
+        if (orderItems != null && !orderItems.isEmpty()) {
+            List<OrderItem> dispatchableItems = orderItems.stream()
+                    .filter(item -> item != null && item.getVariantId() != null
+                            && item.getQuantity() != null && item.getQuantity().compareTo(BigDecimal.ZERO) > 0)
+                    .sorted(java.util.Comparator.comparing(OrderItem::getVariantId))
+                    .toList();
+            boolean releaseReserved = !order.isReserveStockAfterDeposit();
+            for (OrderItem item : dispatchableItems) {
+                inventoryApi.adjustPhysicalStock(StockAdjustCommand.builder()
+                        .variantId(item.getVariantId())
+                        .movementType(StockMovementType.STOCK_DISPATCH)
+                        .deltaQty(item.getQuantity().negate())
+                        .releaseFromReserved(releaseReserved)
+                        .referenceType("POS_PICKUP")
+                        .referenceId(orderId.toString())
+                        .note("Xuất kho bàn giao tại quầy đơn " + order.getOrderCode())
+                        .actorUserId(actorId)
+                        .build());
+            }
         }
 
         order.setOrderStatus(OrderStatus.COMPLETED.name());
         order.setUpdatedAt(OffsetDateTime.now());
         orderRepository.save(order);
 
-        log.info("Sales Order {} marked as COMPLETED successfully", order.getOrderCode());
+        log.info("In-store pickup Sales Order {} handed over and marked as COMPLETED successfully", order.getOrderCode());
 
         return getSalesOrderDetail(orderId);
     }

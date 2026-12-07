@@ -77,5 +77,10 @@ public interface SalesQueryService {
     record Line(UUID orderItemId, UUID variantId, BigDecimal quantity, String sku, String productName) {}
 
     record Snapshot(UUID orderId, String orderCode, String status, String deliveryAddress,
-                    boolean modificationPending, List<Line> lines, BigDecimal totalAmount) {}
+                    boolean modificationPending, List<Line> lines, BigDecimal totalAmount, String fulfillmentMethod) {
+        public Snapshot(UUID orderId, String orderCode, String status, String deliveryAddress,
+                        boolean modificationPending, List<Line> lines, BigDecimal totalAmount) {
+            this(orderId, orderCode, status, deliveryAddress, modificationPending, lines, totalAmount, "SCHEDULED_DELIVERY");
+        }
+    }
 }

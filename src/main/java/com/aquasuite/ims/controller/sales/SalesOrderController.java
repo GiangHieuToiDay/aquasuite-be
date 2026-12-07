@@ -85,6 +85,7 @@ public class SalesOrderController {
     }
 
     @PatchMapping("/api/v1/sales/orders/{orderId}/fulfillment")
+    @PreAuthorize("hasAnyRole('SALES_STAFF', 'SHOP_OWNER', 'ACCOUNTANT')")
     public ResponseEntity<ApiResponse<SalesOrderDetailResponse>> updateFulfillment(
             @PathVariable UUID orderId,
             @Valid @RequestBody UpdateOrderFulfillmentRequest request) {
@@ -94,10 +95,11 @@ public class SalesOrderController {
     }
 
     @PatchMapping("/api/v1/sales/orders/{orderId}/complete")
+    @PreAuthorize("hasAnyRole('SALES_STAFF', 'SHOP_OWNER')")
     public ResponseEntity<ApiResponse<SalesOrderDetailResponse>> completeOrder(@PathVariable UUID orderId) {
         log.info("API: Complete sales order orderId={}", orderId);
         SalesOrderDetailResponse response = salesOrderService.completeSalesOrder(orderId);
-        return ResponseEntity.ok(ApiResponse.ok(response, "Hoàn tất đơn hàng thành công!"));
+        return ResponseEntity.ok(ApiResponse.ok(response, "Xác nhận bàn giao hàng tại quầy thành công!"));
     }
 
     @PatchMapping("/api/v1/sales/orders/{orderId}/confirm")

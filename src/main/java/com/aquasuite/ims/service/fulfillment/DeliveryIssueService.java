@@ -86,7 +86,8 @@ public class DeliveryIssueService {
                     Boolean.TRUE.equals(sku.serialTracking()));
         }).toList();
         return new Candidates(orderId,order.orderCode(),order.deliveryAddress(),
-                "PROCESSING".equals(order.status()) && !order.modificationPending()
+                "PROCESSING".equals(order.status()) && !"IN_STORE_PICKUP".equalsIgnoreCase(order.fulfillmentMethod())
+                        && !order.modificationPending()
                         && !store.hasAmbiguousLegacy(orderId),lines,invoice.invoiceId(),invoice.invoiceCode(),finance.available(orderId,store.commitments(orderId)));
     }
 
@@ -267,7 +268,8 @@ public class DeliveryIssueService {
             throw new AppException(com.aquasuite.ims.exception.fulfillment.FulfillmentErrorCode.RESERVATION_REVIEW_REQUIRED);
     }
     private void eligible(SalesQueryService.Snapshot o) {
-        if (!"PROCESSING".equals(o.status()) || o.modificationPending() || store.hasAmbiguousLegacy(o.orderId()))
+        if (!"PROCESSING".equals(o.status()) || "IN_STORE_PICKUP".equalsIgnoreCase(o.fulfillmentMethod())
+                || o.modificationPending() || store.hasAmbiguousLegacy(o.orderId()))
             throw new AppException(FulfillmentErrorCode.ORDER_NOT_ELIGIBLE);
     }
     private UUID requiredOrder(UUID id) {
