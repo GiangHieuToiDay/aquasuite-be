@@ -22,12 +22,15 @@ import com.aquasuite.ims.integration.crm.CreditEvidenceStorageService;
 import com.aquasuite.ims.mapper.crm.CustomerCreditProfileRequestMapper;
 import com.aquasuite.ims.repository.crm.CustomerCreditProfileRequestRepository;
 import com.aquasuite.ims.repository.crm.CustomerRepository;
+import com.aquasuite.ims.dto.finance.response.CustomerCreditSummaryResponse;
 import com.aquasuite.ims.service.crm.CustomerCreditProfileService;
+import com.aquasuite.ims.service.finance.CustomerDebtService;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.service.iam.UserAccountService;
 import com.aquasuite.ims.service.sales.SalesQueryService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -55,6 +58,12 @@ public class CustomerCreditProfileServiceImpl implements CustomerCreditProfileSe
     private final UserAccountService creditApprovalGrantApi;
     private final CreditEvidenceStorageService creditEvidenceStorageService;
     private final ApplicationEventPublisher eventPublisher;
+    private CustomerDebtService customerDebtService;
+
+    @Autowired(required = false)
+    public void setCustomerDebtService(@Lazy CustomerDebtService customerDebtService) {
+        this.customerDebtService = customerDebtService;
+    }
 
     @Autowired
     public CustomerCreditProfileServiceImpl(
@@ -95,6 +104,7 @@ public class CustomerCreditProfileServiceImpl implements CustomerCreditProfileSe
         if (!"ACTIVE".equalsIgnoreCase(customer.getStatus())) {
             throw new AppException(CrmErrorCode.CUSTOMER_NOT_ACTIVE_FOR_CREDIT);
         }
+        requireNoOutstandingDebt(customerId);
         // Consume only after the deterministic local validation so the owner need not
         // re-authenticate for a bad request.
         CreditApprovalGrantDto approval = creditApprovalGrantApi.consumeCreditProfileGrant(requesterId,
@@ -120,6 +130,7 @@ public class CustomerCreditProfileServiceImpl implements CustomerCreditProfileSe
         validateProfile(input);
         UserSummaryDto currentUser = iamApi.getCurrentUser();
         Customer customer = findActiveCustomerForUpdate(customerId);
+        requireNoOutstandingDebt(customerId);
         if (nonBlank(input.getIdentityDocumentObjectKey())) {
             creditEvidenceStorageService.requireOwnedObject(customerId, input.getIdentityDocumentObjectKey());
         }
@@ -214,6 +225,7 @@ public class CustomerCreditProfileServiceImpl implements CustomerCreditProfileSe
         UUID ownerId = requireShopOwner().id();
         CustomerCreditProfileRequest request = findPendingRequestForUpdate(requestId);
         Customer customer = findActiveCustomerForUpdate(request.getCustomerId());
+        requireNoOutstandingDebt(request.getCustomerId());
         request.setStatus(CustomerCreditProfileRequestStatus.APPROVED);
         request.setReviewedBy(ownerId);
         request.setReviewedAt(Instant.now());
@@ -251,6 +263,18 @@ public class CustomerCreditProfileServiceImpl implements CustomerCreditProfileSe
         }
     }
 
+    private void requireNoOutstandingDebt(UUID customerId) {
+        if (customerDebtService == null) {
+            return;
+        }
+        CustomerCreditSummaryResponse summary = customerDebtService.creditSummary(customerId);
+        if (summary != null
+                && summary.outstandingBalance() != null
+                && summary.outstandingBalance().compareTo(BigDecimal.ZERO) > 0) {
+            throw new AppException(CrmErrorCode.CUSTOMER_HAS_OUTSTANDING_DEBT);
+        }
+    }
+
     private void validateProfile(SubmitCustomerCreditProfileRequest input) {
         if (input.getCreditLimit() == null || input.getCreditLimit().compareTo(BigDecimal.ZERO) <= 0
                 || input.getCreditTermDays() == null || input.getCreditTermDays() < 1
@@ -268,6 +292,7 @@ public class CustomerCreditProfileServiceImpl implements CustomerCreditProfileSe
         if (!"ACTIVE".equalsIgnoreCase(customer.getStatus())) {
             throw new AppException(CrmErrorCode.CUSTOMER_NOT_ACTIVE_FOR_CREDIT);
         }
+        requireNoOutstandingDebt(customerId);
         return customer;
     }
 

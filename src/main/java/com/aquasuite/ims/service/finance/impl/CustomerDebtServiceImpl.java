@@ -227,8 +227,7 @@ public class CustomerDebtServiceImpl implements CustomerDebtService {
                 : !validCreditTerm ? "INVALID_CREDIT_TERM"
                 : reasonFor(customer, calculation, counter, eligibleType, request.newOrderAmount());
         return CreditCheckResponse.builder().customerId(customerId).approved(approved)
-                .overrideAllowed(!approved && validCreditTerm && calculation.summary().debtStatus() != DebtStatus.BLACKLISTED
-                        && calculation.summary().debtStatus() != DebtStatus.BLOCKED)
+                .overrideAllowed(false)
                 .debtStatus(calculation.summary().debtStatus()).reasonCode(reason)
                 .creditLimit(calculation.summary().creditLimit()).outstandingBalance(calculation.summary().outstandingBalance())
                 .overdueBalance(calculation.summary().overdueBalance()).availableCredit(calculation.summary().availableCredit()).build();
@@ -237,22 +236,8 @@ public class CustomerDebtServiceImpl implements CustomerDebtService {
     @Override
     @Transactional
     public void approveOverride(UUID orderId, ReasonRequest request, UUID actorId) {
-        lock("order-credit-override:" + orderId);
-        SalesOrderDebtDto order = salesReceivableApi.findOrderById(orderId)
-                .orElseThrow(() -> new AppException(CustomerDebtErrorCode.INVALID_CREDIT_REQUEST));
-        CustomerDebtProfileDto customer = getCustomer(order.customerId());
-        DebtStatus status = calculate(customer, documentsFor(Set.of(customer.customerId()))).summary().debtStatus();
-        if (status == DebtStatus.BLACKLISTED || status == DebtStatus.BLOCKED
-                || customer.creditTermDays() == null || customer.creditTermDays() < 1 || customer.creditTermDays() > 30) {
-            throw new AppException(CustomerDebtErrorCode.OVERRIDE_NOT_ALLOWED);
-        }
-        boolean alreadyOverridden = auditQueryApi.findByEntity("ORDER", orderId).stream()
-                .anyMatch(entry -> "CREDIT_OVERRIDE_APPROVED".equals(entry.getAction()));
-        if (alreadyOverridden) {
-            throw new AppException(CustomerDebtErrorCode.OVERRIDE_NOT_ALLOWED);
-        }
-        publish(actorId, orderId, "ORDER", "CREDIT_OVERRIDE_APPROVED", Map.of(),
-                Map.of("customerId", customer.customerId(), "orderCode", order.orderCode(), "orderAmount", order.totalAmount()), request.reason());
+        // Chính sách công nợ: không cho phép duyệt vượt hạn mức; khách hàng phải thanh toán dư nợ để hồi hạn mức.
+        throw new AppException(CustomerDebtErrorCode.OVERRIDE_NOT_ALLOWED);
     }
 
     @Override

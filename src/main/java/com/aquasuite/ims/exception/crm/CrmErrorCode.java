@@ -26,7 +26,8 @@ public enum CrmErrorCode implements BaseErrorCode {
     CREDIT_EVIDENCE_TOO_LARGE("CRM_014", "Ảnh CCCD/CMND phải là JPEG, PNG hoặc WEBP và không quá 5MB.", HttpStatus.PAYLOAD_TOO_LARGE),
     CREDIT_EVIDENCE_UPLOAD_FAILED("CRM_015", "Tải ảnh CCCD/CMND thất bại. Vui lòng thử lại sau.", HttpStatus.INTERNAL_SERVER_ERROR),
     CREDIT_EVIDENCE_NOT_FOUND("CRM_016", "Không tìm thấy ảnh CCCD/CMND đã tải lên.", HttpStatus.NOT_FOUND),
-    CREDIT_EVIDENCE_STORAGE_UNAVAILABLE("CRM_017", "Kho lưu ảnh CCCD/CMND chưa sẵn sàng. Vui lòng thử lại sau.", HttpStatus.SERVICE_UNAVAILABLE);
+    CREDIT_EVIDENCE_STORAGE_UNAVAILABLE("CRM_017", "Kho lưu ảnh CCCD/CMND chưa sẵn sàng. Vui lòng thử lại sau.", HttpStatus.SERVICE_UNAVAILABLE),
+    CUSTOMER_HAS_OUTSTANDING_DEBT("CRM_018", "Khách hàng đang còn dư nợ chưa thanh toán. Chỉ được cập nhật lại hạn mức tín dụng sau khi đã thanh toán hết công nợ hiện tại.", HttpStatus.CONFLICT);
 
     private final String code;
     private final String message;

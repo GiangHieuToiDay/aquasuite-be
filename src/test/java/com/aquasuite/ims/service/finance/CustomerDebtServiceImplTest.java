@@ -527,6 +527,44 @@ class CustomerDebtServiceImplTest {
         assertEquals(CustomerDebtErrorCode.CUSTOMER_NOT_FOUND, ex.getErrorCode());
     }
 
+    @Test
+    void creditCheckDisallowsOverrideWhenLimitExhaustedAndRecoversAfterFullPayment() {
+        SalesOrderDebtDto fullLimitOrder = new SalesOrderDebtDto(ORDER_ID, CUSTOMER_ID, "ORD-FULL", "COUNTER",
+                "CONFIRMED", "UNPAID", new BigDecimal("500.00"), BigDecimal.ZERO,
+                new BigDecimal("500.00"), LocalDate.now().plusDays(30));
+        when(crmApi.getDebtProfile(CUSTOMER_ID)).thenReturn(Optional.of(customer));
+        when(salesReceivableApi.findOrdersByCustomerIds(any())).thenReturn(List.of(fullLimitOrder));
+        when(salesReceivableApi.findInvoicesByCustomerIds(any())).thenReturn(List.of());
+        when(transactionRepository.findByCustomerIdInAndStatusIgnoreCase(any(), eq("VERIFIED")))
+                .thenReturn(List.of());
+
+        var blocked = service.checkCredit(CUSTOMER_ID, new CreditCheckRequest(null, "COUNTER", new BigDecimal("100.00")));
+        assertEquals(false, blocked.approved());
+        assertEquals(false, blocked.overrideAllowed());
+        assertEquals("LIMIT_EXCEEDED", blocked.reasonCode());
+        assertMoney("0.00", blocked.availableCredit());
+
+        // Sau khi khách thanh toán đủ 500.00, hạn mức hồi lại đủ 500.00 và được phép ghi nợ tiếp
+        when(transactionRepository.findByCustomerIdInAndStatusIgnoreCase(any(), eq("VERIFIED")))
+                .thenReturn(List.of(receipt(null, ORDER_ID, new BigDecimal("500.00"))));
+
+        var recovered = service.checkCredit(CUSTOMER_ID, new CreditCheckRequest(null, "COUNTER", new BigDecimal("500.00")));
+        assertTrue(recovered.approved());
+        assertEquals(false, recovered.overrideAllowed());
+        assertEquals(DebtStatus.WITHIN_TERM, recovered.debtStatus());
+        assertMoney("0.00", recovered.outstandingBalance());
+        assertMoney("500.00", recovered.availableCredit());
+    }
+
+    @Test
+    void approveOverrideIsAlwaysRejectedWithOverrideNotAllowed() {
+        AppException ex = assertThrows(AppException.class,
+                () -> service.approveOverride(ORDER_ID, new ReasonRequest("Xin duyệt vượt hạn mức"), ACTOR_ID));
+
+        assertEquals(CustomerDebtErrorCode.OVERRIDE_NOT_ALLOWED, ex.getErrorCode());
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
     private Transaction receipt(UUID invoiceId, UUID orderId, BigDecimal amount) {
         return Transaction.builder().transactionId(UUID.randomUUID()).transactionCode("TXT-100")
                 .transactionType("RECEIPT").category("CUSTOMER_PAYMENT").customerId(CUSTOMER_ID)

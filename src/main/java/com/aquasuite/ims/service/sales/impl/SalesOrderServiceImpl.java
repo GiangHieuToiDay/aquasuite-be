@@ -726,7 +726,24 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             boolean creditApproved = decision != null && decision.approved();
 
             if (!creditApproved) {
-                // Khách hàng không đủ hạn mức hoặc chưa có hồ sơ công nợ
+                var debtProfile = crmApi.getDebtProfile(quotation.getCustomerId()).orElse(null);
+                BigDecimal currentLimit = debtProfile != null && debtProfile.creditLimit() != null
+                        ? debtProfile.creditLimit()
+                        : BigDecimal.ZERO;
+                BigDecimal currentAvailable = decision != null && decision.availableCredit() != null
+                        ? decision.availableCredit()
+                        : BigDecimal.ZERO;
+                BigDecimal currentOutstanding = currentLimit.subtract(currentAvailable).max(BigDecimal.ZERO);
+
+                // Chính sách công nợ: chỉ cho phép đề xuất cấp/cập nhật hạn mức khi khách không còn dư nợ.
+                // Nếu khách đang có dư nợ chưa thanh toán -> bắt buộc thanh toán để hồi hạn mức trước khi ghi nợ tiếp.
+                if (currentOutstanding.compareTo(BigDecimal.ZERO) > 0) {
+                    log.warn("Credit order rejected for customer {} with unpaid debt {}: no override/increase while indebted",
+                            quotation.getCustomerId(), currentOutstanding);
+                    throw new AppException(SalesErrorCode.CREDIT_LIMIT_EXCEEDED);
+                }
+
+                // Khách hàng chưa có dư nợ (chưa cấp hạn mức hoặc đã tất toán hết nợ) -> cho phép đề xuất cấp/cập nhật hạn mức
                 if (request != null && Boolean.TRUE.equals(request.getRequestCreditIncrease())) {
                     // Tạo yêu cầu cấp/tăng hạn mức công nợ trình Chủ cửa hàng duyệt (UC-24)
                     String reason = request.getCreditIncreaseReason();
@@ -735,16 +752,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                                 orderCode, quotation.getQuotationCode());
                     }
 
-                    var debtProfile = crmApi.getDebtProfile(quotation.getCustomerId()).orElse(null);
-                    BigDecimal currentLimit = debtProfile != null && debtProfile.creditLimit() != null
-                            ? debtProfile.creditLimit()
-                            : BigDecimal.ZERO;
-                    BigDecimal currentAvailable = decision != null && decision.availableCredit() != null
-                            ? decision.availableCredit()
-                            : BigDecimal.ZERO;
-                    BigDecimal currentOutstanding = currentLimit.subtract(currentAvailable).max(BigDecimal.ZERO);
-
-                    BigDecimal proposedLimit = currentOutstanding.add(remainingDebtAmount);
+                    BigDecimal proposedLimit = remainingDebtAmount;
                     if (proposedLimit.compareTo(new BigDecimal("500000000.00")) > 0) {
                         proposedLimit = new BigDecimal("500000000.00");
                     }
@@ -760,11 +768,11 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                             currentStaffId);
 
                     initialOrderStatus = OrderStatus.DRAFT;
-                    combinedNote += " [Chờ Chủ duyệt tăng hạn mức công nợ]";
+                    combinedNote += " [Chờ Chủ duyệt cấp hạn mức công nợ]";
                     log.info("Quotation {} converted to DRAFT Order {} waiting for credit approval (requestId={})",
                             quotation.getQuotationCode(), orderCode, creditRequestId);
                 } else {
-                    // Không yêu cầu tăng hạn mức -> Báo lỗi hạn mức không đủ
+                    // Không yêu cầu cấp hạn mức -> Báo lỗi hạn mức không đủ
                     log.warn("Credit order rejected for customer {}: reason={}",
                             quotation.getCustomerId(), decision != null ? decision.reasonCode() : "LIMIT_EXCEEDED");
                     throw new AppException(SalesErrorCode.CREDIT_LIMIT_EXCEEDED);
