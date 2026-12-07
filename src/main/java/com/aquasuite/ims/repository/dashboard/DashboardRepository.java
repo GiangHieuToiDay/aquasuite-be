@@ -21,7 +21,6 @@ import java.util.UUID;
  * Mọi khoảng thời gian là nửa mở [from, to) trên cột TIMESTAMPTZ;
  * chuỗi theo ngày được quy đổi theo múi giờ Việt Nam (Asia/Ho_Chi_Minh).
  */
-@org.springframework.stereotype.Repository
 public interface DashboardRepository extends Repository<Order, UUID> {
 
     /** Số đơn và tổng giá trị đơn (không tính CANCELLED) có order_date trong khoảng. */
