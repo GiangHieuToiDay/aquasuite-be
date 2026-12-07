@@ -1,14 +1,18 @@
 package com.aquasuite.ims.controller.dashboard;
 
+import com.aquasuite.ims.dto.dashboard.response.InventoryValuationReportResponse;
 import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse;
 import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse.Filters;
 import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse.Period;
 import com.aquasuite.ims.dto.dashboard.response.RevenueReportResponse.Summary;
+import com.aquasuite.ims.enums.dashboard.InventoryCostBasis;
 import com.aquasuite.ims.enums.dashboard.ReportGranularity;
 import com.aquasuite.ims.enums.dashboard.ReportRevenueBasis;
+import com.aquasuite.ims.enums.inventory.InventoryStockStatus;
 import com.aquasuite.ims.exception.GlobalExceptionHandler;
 import com.aquasuite.ims.security.AccessAuthenticationConverter;
 import com.aquasuite.ims.security.AuthSecurityConfig;
+import com.aquasuite.ims.service.dashboard.InventoryValuationReportService;
 import com.aquasuite.ims.service.dashboard.RevenueReportService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +32,8 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 
 import static org.mockito.Mockito.verify;
@@ -54,11 +60,16 @@ class DashboardReportControllerSecurityTest {
     @MockBean
     private RevenueReportService revenueReportService;
 
+    @MockBean
+    private InventoryValuationReportService inventoryValuationReportService;
+
     @Test
     void unauthenticatedRequestIsRejected() throws Exception {
         mockMvc.perform(get("/api/v1/dashboard/reports/revenue"))
                 .andExpect(status().isUnauthorized());
-        verifyNoInteractions(revenueReportService);
+        mockMvc.perform(get("/api/v1/dashboard/reports/inventory-valuation"))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(revenueReportService, inventoryValuationReportService);
     }
 
     @Test
@@ -66,7 +77,7 @@ class DashboardReportControllerSecurityTest {
     void shopOwnerCanReadRevenueReport() throws Exception {
         when(revenueReportService.getRevenueReport(
                 FROM, TO, ReportGranularity.WEEK, ReportRevenueBasis.ORDER, "COUNTER", "RETAIL", 15))
-                .thenReturn(sample());
+                .thenReturn(sampleRevenue());
 
         mockMvc.perform(get("/api/v1/dashboard/reports/revenue")
                         .param("from", "2026-11-01")
@@ -89,7 +100,7 @@ class DashboardReportControllerSecurityTest {
     @WithMockUser(roles = "ACCOUNTANT")
     void accountantCanReadRevenueReport() throws Exception {
         when(revenueReportService.getRevenueReport(null, null, null, null, null, null, null))
-                .thenReturn(sample());
+                .thenReturn(sampleRevenue());
 
         mockMvc.perform(get("/api/v1/dashboard/reports/revenue"))
                 .andExpect(status().isOk())
@@ -99,30 +110,81 @@ class DashboardReportControllerSecurityTest {
     }
 
     @Test
+    @WithMockUser(roles = "SHOP_OWNER")
+    void shopOwnerCanReadInventoryValuationReport() throws Exception {
+        when(inventoryValuationReportService.getInventoryValuationReport(
+                "WH_MAIN", null, null, InventoryStockStatus.LOW_STOCK,
+                InventoryCostBasis.WEIGHTED_RECEIPT_COST, 60, true, "TOTO",
+                "onHandCostValue", "desc", 0, 20))
+                .thenReturn(sampleInventoryValuation());
+
+        mockMvc.perform(get("/api/v1/dashboard/reports/inventory-valuation")
+                        .param("warehouseCode", "WH_MAIN")
+                        .param("stockStatus", "LOW_STOCK")
+                        .param("costBasis", "WEIGHTED_RECEIPT_COST")
+                        .param("slowMovingDays", "60")
+                        .param("onlyInStock", "true")
+                        .param("keyword", "TOTO")
+                        .param("sortBy", "onHandCostValue")
+                        .param("direction", "desc")
+                        .param("page", "0")
+                        .param("size", "20"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.summary.totalOnHandCostValue").value(12000000));
+
+        verify(inventoryValuationReportService).getInventoryValuationReport(
+                "WH_MAIN", null, null, InventoryStockStatus.LOW_STOCK,
+                InventoryCostBasis.WEIGHTED_RECEIPT_COST, 60, true, "TOTO",
+                "onHandCostValue", "desc", 0, 20);
+    }
+
+    @Test
+    @WithMockUser(roles = "ACCOUNTANT")
+    void accountantCanReadInventoryValuationReport() throws Exception {
+        when(inventoryValuationReportService.getInventoryValuationReport(
+                null, null, null, null, null, null, null, null, null, null, null, null))
+                .thenReturn(sampleInventoryValuation());
+
+        mockMvc.perform(get("/api/v1/dashboard/reports/inventory-valuation"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+
+        verify(inventoryValuationReportService).getInventoryValuationReport(
+                null, null, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    @Test
     @WithMockUser(roles = "SALES_STAFF")
-    void salesStaffCannotReadRevenueReport() throws Exception {
+    void salesStaffCannotReadReports() throws Exception {
         mockMvc.perform(get("/api/v1/dashboard/reports/revenue"))
                 .andExpect(status().isForbidden());
-        verifyNoInteractions(revenueReportService);
+        mockMvc.perform(get("/api/v1/dashboard/reports/inventory-valuation"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(revenueReportService, inventoryValuationReportService);
     }
 
     @Test
     @WithMockUser(roles = "CUSTOMER")
-    void customerCannotReadRevenueReport() throws Exception {
+    void customerCannotReadReports() throws Exception {
         mockMvc.perform(get("/api/v1/dashboard/reports/revenue"))
                 .andExpect(status().isForbidden());
-        verifyNoInteractions(revenueReportService);
+        mockMvc.perform(get("/api/v1/dashboard/reports/inventory-valuation"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(revenueReportService, inventoryValuationReportService);
     }
 
     @Test
     @WithMockUser(roles = "SHOP_OWNER")
-    void invalidGranularityIsBadRequest() throws Exception {
+    void invalidEnumParamsAreBadRequest() throws Exception {
         mockMvc.perform(get("/api/v1/dashboard/reports/revenue").param("granularity", "YEARLY"))
                 .andExpect(status().isBadRequest());
-        verifyNoInteractions(revenueReportService);
+        mockMvc.perform(get("/api/v1/dashboard/reports/inventory-valuation").param("costBasis", "FIFO"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(revenueReportService, inventoryValuationReportService);
     }
 
-    private static RevenueReportResponse sample() {
+    private static RevenueReportResponse sampleRevenue() {
         return new RevenueReportResponse(
                 new Period(FROM, TO, LocalDate.of(2026, 10, 2), LocalDate.of(2026, 10, 31),
                         ReportGranularity.WEEK, ReportRevenueBasis.ORDER),
@@ -141,6 +203,25 @@ class DashboardReportControllerSecurityTest {
                 List.of(),
                 List.of(),
                 List.of());
+    }
+
+    private static InventoryValuationReportResponse sampleInventoryValuation() {
+        return new InventoryValuationReportResponse(
+                OffsetDateTime.of(2026, 11, 30, 10, 0, 0, 0, ZoneOffset.ofHours(7)),
+                new InventoryValuationReportResponse.Filters(
+                        "WH_MAIN", null, null, InventoryStockStatus.LOW_STOCK,
+                        InventoryCostBasis.WEIGHTED_RECEIPT_COST, 60, true, "TOTO",
+                        "onHandCostValue", "DESC"),
+                new InventoryValuationReportResponse.Summary(
+                        10, 6, 3, 1,
+                        BigDecimal.valueOf(50), BigDecimal.valueOf(5), BigDecimal.valueOf(45),
+                        new BigDecimal("12000000"), new BigDecimal("1000000"), new BigDecimal("11000000"),
+                        new BigDecimal("16000000"), new BigDecimal("4000000"), new BigDecimal("25.00"),
+                        1, 0, BigDecimal.ZERO, 2, new BigDecimal("2000000")),
+                List.of(),
+                List.of(),
+                List.of(),
+                new InventoryValuationReportResponse.ItemPage(List.of(), 0, 20, 0, 0));
     }
 
     @TestConfiguration
