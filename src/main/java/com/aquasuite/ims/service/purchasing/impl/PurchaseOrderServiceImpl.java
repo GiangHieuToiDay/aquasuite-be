@@ -30,6 +30,7 @@ import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderItemResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderListItemResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderReceiptItemResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderResponse;
+import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderRestockPrefillResponse;
 import com.aquasuite.ims.dto.purchasing.response.SupplierItemOptionResponse;
 import com.aquasuite.ims.repository.purchasing.PurchaseOrderItemRepository;
 import com.aquasuite.ims.repository.purchasing.PurchaseOrderRepository;
@@ -52,6 +53,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -612,7 +614,275 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
 
     @Override
     @Transactional(readOnly = true)
+    public PurchaseOrderRestockPrefillResponse getRestockPrefill(List<UUID> variantIds) {
+        if (variantIds == null || variantIds.isEmpty()) {
+            throw new AppException(
+                    com.aquasuite.ims.exception.CommonErrorCode.INVALID_REQUEST_PARAM,
+                    "Danh sách SKU cần tạo đơn mua hàng không được để trống");
+        }
+
+        List<UUID> uniqueVariantIds = new ArrayList<>(new LinkedHashSet<>(
+                variantIds.stream().filter(Objects::nonNull).toList()));
+        if (uniqueVariantIds.isEmpty()) {
+            throw new AppException(
+                    com.aquasuite.ims.exception.CommonErrorCode.INVALID_REQUEST_PARAM,
+                    "Danh sách SKU cần tạo đơn mua hàng không được để trống");
+        }
+        if (uniqueVariantIds.size() > 500) {
+            throw new AppException(
+                    com.aquasuite.ims.exception.CommonErrorCode.INVALID_REQUEST_PARAM,
+                    "Tối đa 500 SKU mỗi lần tạo đơn mua hàng");
+        }
+
+        Map<UUID, CatalogSkuSummaryDto> skuMap = catalogApi.getSkuSummaries(uniqueVariantIds);
+        for (UUID variantId : uniqueVariantIds) {
+            if (!skuMap.containsKey(variantId)) {
+                throw new AppException(PurchasingErrorCode.SKU_NOT_FOUND, variantId);
+            }
+        }
+
+        Map<UUID, StockSummaryDto> stockMap = inventoryApi.getStockSummaries(uniqueVariantIds);
+        Map<UUID, BigDecimal> incomingMap = getIncomingStockQtyMap(uniqueVariantIds);
+
+        Set<UUID> productIds = uniqueVariantIds.stream()
+                .map(skuMap::get)
+                .map(CatalogSkuSummaryDto::productId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+
+        List<SupplierProduct> supplierProducts = productIds.isEmpty()
+                ? Collections.emptyList()
+                : supplierProductRepository.findByIdProductIdIn(productIds);
+
+        Set<UUID> linkedSupplierIds = supplierProducts.stream()
+                .map(sp -> sp.getId().getSupplierId())
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        Map<UUID, Supplier> activeSuppliersById = linkedSupplierIds.isEmpty()
+                ? Collections.emptyMap()
+                : supplierRepository.findAllById(linkedSupplierIds).stream()
+                        .filter(s -> s.getStatus() == SupplierStatus.ACTIVE)
+                        .collect(Collectors.toMap(Supplier::getSupplierId, Function.identity(), (a, b) -> a));
+
+        Map<UUID, List<SupplierProduct>> activeLinksByProductId = new HashMap<>();
+        for (SupplierProduct sp : supplierProducts) {
+            UUID sId = sp.getId().getSupplierId();
+            if (activeSuppliersById.containsKey(sId)) {
+                activeLinksByProductId
+                        .computeIfAbsent(sp.getId().getProductId(), k -> new ArrayList<>())
+                        .add(sp);
+            }
+        }
+
+        Comparator<SupplierProduct> supplierLinkComparator = Comparator
+                .comparing(SupplierProduct::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(sp -> {
+                    Supplier supp = activeSuppliersById.get(sp.getId().getSupplierId());
+                    return supp != null && supp.getSupplierCode() != null ? supp.getSupplierCode() : "";
+                }, String.CASE_INSENSITIVE_ORDER);
+
+        activeLinksByProductId.values().forEach(list -> list.sort(supplierLinkComparator));
+
+        Map<UUID, Integer> supplierMatchedSkuCounts = new HashMap<>();
+        Map<UUID, Instant> supplierLatestLinkTime = new HashMap<>();
+        for (UUID variantId : uniqueVariantIds) {
+            CatalogSkuSummaryDto sku = skuMap.get(variantId);
+            if (sku.productId() == null) {
+                continue;
+            }
+            List<SupplierProduct> links = activeLinksByProductId.getOrDefault(sku.productId(), Collections.emptyList());
+            for (SupplierProduct link : links) {
+                UUID sId = link.getId().getSupplierId();
+                supplierMatchedSkuCounts.merge(sId, 1, Integer::sum);
+                if (link.getCreatedAt() != null) {
+                    supplierLatestLinkTime.merge(sId, link.getCreatedAt(), (a, b) -> a.isAfter(b) ? a : b);
+                }
+            }
+        }
+
+        int totalSelected = uniqueVariantIds.size();
+        List<PurchaseOrderRestockPrefillResponse.CandidateSupplier> candidateSuppliers = supplierMatchedSkuCounts.entrySet().stream()
+                .sorted((e1, e2) -> {
+                    int byCount = Integer.compare(e2.getValue(), e1.getValue());
+                    if (byCount != 0) return byCount;
+                    Instant t1 = supplierLatestLinkTime.get(e1.getKey());
+                    Instant t2 = supplierLatestLinkTime.get(e2.getKey());
+                    int byTime = Comparator.<Instant>nullsLast(Comparator.reverseOrder()).compare(t1, t2);
+                    if (byTime != 0) return byTime;
+                    Supplier s1 = activeSuppliersById.get(e1.getKey());
+                    Supplier s2 = activeSuppliersById.get(e2.getKey());
+                    String c1 = s1 != null && s1.getSupplierCode() != null ? s1.getSupplierCode() : "";
+                    String c2 = s2 != null && s2.getSupplierCode() != null ? s2.getSupplierCode() : "";
+                    return c1.compareToIgnoreCase(c2);
+                })
+                .map(entry -> {
+                    Supplier supp = activeSuppliersById.get(entry.getKey());
+                    return PurchaseOrderRestockPrefillResponse.CandidateSupplier.builder()
+                            .supplierId(supp.getSupplierId())
+                            .supplierCode(supp.getSupplierCode())
+                            .supplierName(supp.getSupplierName())
+                            .matchedSkuCount(entry.getValue())
+                            .suppliesAllSelected(entry.getValue() == totalSelected)
+                            .build();
+                })
+                .toList();
+
+        UUID preferredSupplierId = resolvePreferredSupplierId(candidateSuppliers, totalSelected);
+
+        List<PurchaseOrderRestockPrefillResponse.PrefillItem> items = new ArrayList<>(totalSelected);
+        for (UUID variantId : uniqueVariantIds) {
+            CatalogSkuSummaryDto sku = skuMap.get(variantId);
+            StockSummaryDto stock = stockMap.get(variantId);
+
+            BigDecimal onHandQty = stock != null && stock.onHandQty() != null ? stock.onHandQty() : BigDecimal.ZERO;
+            BigDecimal reservedQty = stock != null && stock.reservedQty() != null ? stock.reservedQty() : BigDecimal.ZERO;
+            BigDecimal availableQty = stock != null && stock.availableQty() != null
+                    ? stock.availableQty()
+                    : onHandQty.subtract(reservedQty);
+            BigDecimal minimumQty = stock != null && stock.minimumQty() != null ? stock.minimumQty() : BigDecimal.ZERO;
+            BigDecimal maximumQty = stock != null ? stock.maximumQty() : null;
+            BigDecimal incomingQty = incomingMap.getOrDefault(variantId, BigDecimal.ZERO);
+
+            String unit = sku.unit() != null ? sku.unit() : "cái";
+            PrefillQtyResult qtyResult = computePrefillSuggestedQty(availableQty, minimumQty, maximumQty, incomingQty, unit);
+
+            List<SupplierProduct> links = sku.productId() != null
+                    ? activeLinksByProductId.getOrDefault(sku.productId(), Collections.emptyList())
+                    : Collections.emptyList();
+
+            List<PurchaseOrderRestockPrefillResponse.ItemSupplierOption> itemSuppliers = links.stream()
+                    .map(link -> {
+                        Supplier supp = activeSuppliersById.get(link.getId().getSupplierId());
+                        return PurchaseOrderRestockPrefillResponse.ItemSupplierOption.builder()
+                                .supplierId(supp.getSupplierId())
+                                .supplierCode(supp.getSupplierCode())
+                                .supplierName(supp.getSupplierName())
+                                .lastSupplyPrice(link.getLastSupplyPrice())
+                                .build();
+                    })
+                    .toList();
+
+            BigDecimal lastSupplyPrice = resolveLastSupplyPrice(itemSuppliers, preferredSupplierId);
+
+            items.add(PurchaseOrderRestockPrefillResponse.PrefillItem.builder()
+                    .variantId(sku.variantId())
+                    .sku(sku.sku())
+                    .productName(sku.productName() != null ? sku.productName() : sku.variantName())
+                    .unit(unit)
+                    .active("ACTIVE".equalsIgnoreCase(sku.status()))
+                    .onHandQty(onHandQty)
+                    .reservedQty(reservedQty)
+                    .availableQty(availableQty)
+                    .minimumQty(minimumQty)
+                    .maximumQty(maximumQty)
+                    .incomingQty(incomingQty)
+                    .suggestedQty(qtyResult.suggestedQty())
+                    .alreadyCoveredByIncoming(qtyResult.alreadyCoveredByIncoming())
+                    .lastSupplyPrice(lastSupplyPrice)
+                    .supplierOptions(itemSuppliers)
+                    .build());
+        }
+
+        return PurchaseOrderRestockPrefillResponse.builder()
+                .preferredSupplierId(preferredSupplierId)
+                .candidateSuppliers(candidateSuppliers)
+                .items(items)
+                .build();
+    }
+
+    private UUID resolvePreferredSupplierId(
+            List<PurchaseOrderRestockPrefillResponse.CandidateSupplier> candidateSuppliers,
+            int totalSelected) {
+        if (candidateSuppliers.isEmpty()) {
+            return null;
+        }
+        if (totalSelected == 1) {
+            return candidateSuppliers.get(0).getSupplierId();
+        }
+        return candidateSuppliers.stream()
+                .filter(PurchaseOrderRestockPrefillResponse.CandidateSupplier::isSuppliesAllSelected)
+                .map(PurchaseOrderRestockPrefillResponse.CandidateSupplier::getSupplierId)
+                .findFirst()
+                .orElse(null);
+    }
+
+    private BigDecimal resolveLastSupplyPrice(
+            List<PurchaseOrderRestockPrefillResponse.ItemSupplierOption> itemSuppliers,
+            UUID preferredSupplierId) {
+        if (itemSuppliers.isEmpty()) {
+            return null;
+        }
+        if (preferredSupplierId != null) {
+            for (PurchaseOrderRestockPrefillResponse.ItemSupplierOption option : itemSuppliers) {
+                if (preferredSupplierId.equals(option.getSupplierId())) {
+                    return option.getLastSupplyPrice();
+                }
+            }
+        }
+        return itemSuppliers.size() == 1 ? itemSuppliers.get(0).getLastSupplyPrice() : null;
+    }
+
+    private PrefillQtyResult computePrefillSuggestedQty(
+            BigDecimal availableQty,
+            BigDecimal minimumQty,
+            BigDecimal maximumQty,
+            BigDecimal incomingQty,
+            String unit) {
+        if (maximumQty != null && maximumQty.compareTo(BigDecimal.ZERO) > 0) {
+            BigDecimal rawNeeded = maximumQty.subtract(availableQty).subtract(incomingQty);
+            if (rawNeeded.compareTo(BigDecimal.ZERO) > 0) {
+                return new PrefillQtyResult(normalizeQuantityForUnit(rawNeeded, unit), false);
+            }
+            boolean coveredByIncoming = incomingQty.compareTo(BigDecimal.ZERO) > 0
+                    && maximumQty.subtract(availableQty).compareTo(BigDecimal.ZERO) > 0;
+            return new PrefillQtyResult(BigDecimal.ONE, coveredByIncoming);
+        }
+
+        if (minimumQty.compareTo(BigDecimal.ZERO) > 0) {
+            BigDecimal projected = availableQty.add(incomingQty);
+            BigDecimal deficit = minimumQty.subtract(projected);
+            if (deficit.compareTo(BigDecimal.ZERO) > 0) {
+                return new PrefillQtyResult(normalizeQuantityForUnit(deficit, unit), false);
+            }
+            boolean coveredByIncoming = incomingQty.compareTo(BigDecimal.ZERO) > 0
+                    && availableQty.compareTo(minimumQty) <= 0
+                    && projected.compareTo(minimumQty) > 0;
+            return new PrefillQtyResult(BigDecimal.ONE, coveredByIncoming);
+        }
+
+        // SKU chưa cài ngưỡng (minimumQty = 0), ví dụ OUT_OF_STOCK: vẫn giữ dòng SKU với gợi ý tối thiểu 1.
+        boolean coveredByIncoming = availableQty.compareTo(BigDecimal.ZERO) <= 0
+                && incomingQty.compareTo(BigDecimal.ZERO) > 0;
+        return new PrefillQtyResult(BigDecimal.ONE, coveredByIncoming);
+    }
+
+    private BigDecimal normalizeQuantityForUnit(BigDecimal qty, String unit) {
+        if (qty == null || qty.compareTo(BigDecimal.ZERO) <= 0) {
+            return BigDecimal.ONE;
+        }
+        if (calculator.isValidQuantity(qty, unit)) {
+            return qty;
+        }
+        BigDecimal rounded2 = qty.setScale(2, RoundingMode.CEILING);
+        if (calculator.isValidQuantity(rounded2, unit)) {
+            return rounded2;
+        }
+        BigDecimal roundedInt = qty.setScale(0, RoundingMode.CEILING);
+        return roundedInt.compareTo(BigDecimal.ZERO) > 0 ? roundedInt : BigDecimal.ONE;
+    }
+
+    private record PrefillQtyResult(BigDecimal suggestedQty, boolean alreadyCoveredByIncoming) {}
+
+    @Override
+    @Transactional(readOnly = true)
     public List<SupplierItemOptionResponse> getSupplierItems(UUID supplierId, boolean all) {
+        return getSupplierItems(supplierId, all, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<SupplierItemOptionResponse> getSupplierItems(UUID supplierId, boolean all, String keyword) {
         Supplier supplier = supplierRepository.findById(supplierId)
                 .orElseThrow(() -> new AppException(PurchasingErrorCode.SUPPLIER_NOT_FOUND, supplierId));
 
@@ -625,12 +895,17 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                 .map(sp -> sp.getId().getProductId())
                 .collect(Collectors.toSet());
 
+        String normalizedKeyword = keyword != null && !keyword.isBlank()
+                ? keyword.trim().toLowerCase(Locale.ROOT)
+                : null;
+
         if (!all) {
             if (suppliedProductIds.isEmpty()) {
                 return Collections.emptyList();
             }
             List<CatalogSkuSummaryDto> skus = catalogApi.getSkusByProductIds(suppliedProductIds);
             return skus.stream()
+                    .filter(sku -> matchesKeyword(sku, normalizedKeyword))
                     .map(sku -> SupplierItemOptionResponse.builder()
                             .variantId(sku.variantId())
                             .sku(sku.sku())
@@ -643,6 +918,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         } else {
             List<CatalogSkuSummaryDto> allSkus = catalogApi.getAllActiveSkus();
             return allSkus.stream()
+                    .filter(sku -> matchesKeyword(sku, normalizedKeyword))
                     .map(sku -> SupplierItemOptionResponse.builder()
                             .variantId(sku.variantId())
                             .sku(sku.sku())
@@ -653,6 +929,15 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                             .build())
                     .toList();
         }
+    }
+
+    private boolean matchesKeyword(CatalogSkuSummaryDto sku, String lowerKeyword) {
+        if (lowerKeyword == null) {
+            return true;
+        }
+        return (sku.sku() != null && sku.sku().toLowerCase(Locale.ROOT).contains(lowerKeyword))
+                || (sku.productName() != null && sku.productName().toLowerCase(Locale.ROOT).contains(lowerKeyword))
+                || (sku.variantName() != null && sku.variantName().toLowerCase(Locale.ROOT).contains(lowerKeyword));
     }
 
         @Override
