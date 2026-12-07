@@ -20,6 +20,7 @@ import com.aquasuite.ims.exception.purchasing.PurchasingErrorCode;
 import com.aquasuite.ims.dto.purchasing.request.*;
 import com.aquasuite.ims.dto.purchasing.response.LowStockSuggestionResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderResponse;
+import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderRestockPrefillResponse;
 import com.aquasuite.ims.dto.purchasing.response.SupplierItemOptionResponse;
 import com.aquasuite.ims.repository.purchasing.PurchaseOrderItemRepository;
 import com.aquasuite.ims.repository.purchasing.PurchaseOrderRepository;
@@ -37,6 +38,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.*;
 
@@ -566,5 +568,226 @@ class PurchaseOrderServiceTest {
         assertEquals(supplierId, captor.getValue().getId().getSupplierId());
         assertEquals(productId1, captor.getValue().getId().getProductId());
         assertEquals(new BigDecimal("850000.00"), captor.getValue().getLastSupplyPrice());
+    }
+
+    @Test
+    @DisplayName("Restock Prefill - Single low-stock SKU with single active supplier auto-selects supplier and computes suggestedQty")
+    void testGetRestockPrefill_SingleSku_SingleActiveSupplier() {
+        when(catalogApi.getSkuSummaries(List.of(variantId1))).thenReturn(Map.of(variantId1, skuDto1));
+        StockSummaryDto stock = StockSummaryDto.builder()
+                .variantId(variantId1)
+                .onHandQty(new BigDecimal("8"))
+                .reservedQty(new BigDecimal("3"))
+                .availableQty(new BigDecimal("5"))
+                .minimumQty(new BigDecimal("10"))
+                .maximumQty(new BigDecimal("30"))
+                .build();
+        when(inventoryApi.getStockSummaries(List.of(variantId1))).thenReturn(Map.of(variantId1, stock));
+
+        PurchaseOrderItem openItem = PurchaseOrderItem.builder()
+                .variantId(variantId1)
+                .quantityOrdered(new BigDecimal("10"))
+                .quantityReceived(BigDecimal.ZERO)
+                .build();
+        when(purchaseOrderItemRepository.findOpenItemsByVariantIds(eq(List.of(variantId1)), any()))
+                .thenReturn(List.of(openItem));
+
+        SupplierProduct sp = SupplierProduct.builder()
+                .id(SupplierProductId.builder().supplierId(supplierId).productId(productId1).build())
+                .lastSupplyPrice(new BigDecimal("900000.00"))
+                .createdAt(Instant.parse("2026-11-01T10:00:00Z"))
+                .build();
+        when(supplierProductRepository.findByIdProductIdIn(anyCollection())).thenReturn(List.of(sp));
+        when(supplierRepository.findAllById(Set.of(supplierId))).thenReturn(List.of(activeSupplier));
+
+        PurchaseOrderRestockPrefillResponse response = purchaseOrderService.getRestockPrefill(List.of(variantId1, variantId1));
+
+        assertEquals(supplierId, response.getPreferredSupplierId());
+        assertEquals(1, response.getCandidateSuppliers().size());
+        assertTrue(response.getCandidateSuppliers().get(0).isSuppliesAllSelected());
+        assertEquals(1, response.getCandidateSuppliers().get(0).getMatchedSkuCount());
+
+        assertEquals(1, response.getItems().size());
+        PurchaseOrderRestockPrefillResponse.PrefillItem item = response.getItems().get(0);
+        assertEquals(variantId1, item.getVariantId());
+        assertEquals("SKU-INAX-01", item.getSku());
+        assertEquals(new BigDecimal("15"), item.getSuggestedQty()); // 30 - 5 - 10
+        assertFalse(item.isAlreadyCoveredByIncoming());
+        assertEquals(new BigDecimal("900000.00"), item.getLastSupplyPrice());
+        assertEquals(1, item.getSupplierOptions().size());
+    }
+
+    @Test
+    @DisplayName("Restock Prefill - Out-of-stock SKU without threshold and without supplier still prefills SKU with suggestedQty=1")
+    void testGetRestockPrefill_OutOfStock_NoThreshold_NoSupplier() {
+        when(catalogApi.getSkuSummaries(List.of(variantId1))).thenReturn(Map.of(variantId1, skuDto1));
+        StockSummaryDto stock = StockSummaryDto.builder()
+                .variantId(variantId1)
+                .onHandQty(BigDecimal.ZERO)
+                .reservedQty(BigDecimal.ZERO)
+                .availableQty(BigDecimal.ZERO)
+                .minimumQty(BigDecimal.ZERO)
+                .maximumQty(null)
+                .build();
+        when(inventoryApi.getStockSummaries(List.of(variantId1))).thenReturn(Map.of(variantId1, stock));
+        when(purchaseOrderItemRepository.findOpenItemsByVariantIds(eq(List.of(variantId1)), any()))
+                .thenReturn(Collections.emptyList());
+        when(supplierProductRepository.findByIdProductIdIn(anyCollection())).thenReturn(Collections.emptyList());
+
+        PurchaseOrderRestockPrefillResponse response = purchaseOrderService.getRestockPrefill(List.of(variantId1));
+
+        assertNull(response.getPreferredSupplierId());
+        assertTrue(response.getCandidateSuppliers().isEmpty());
+        assertEquals(1, response.getItems().size());
+
+        PurchaseOrderRestockPrefillResponse.PrefillItem item = response.getItems().get(0);
+        assertEquals(variantId1, item.getVariantId());
+        assertEquals(BigDecimal.ONE, item.getSuggestedQty());
+        assertFalse(item.isAlreadyCoveredByIncoming());
+        assertNull(item.getLastSupplyPrice());
+        assertTrue(item.getSupplierOptions().isEmpty());
+    }
+
+    @Test
+    @DisplayName("Restock Prefill - Incoming PO covers max threshold flags alreadyCoveredByIncoming and keeps SKU with qty=1")
+    void testGetRestockPrefill_AlreadyCoveredByIncoming() {
+        when(catalogApi.getSkuSummaries(List.of(variantId1))).thenReturn(Map.of(variantId1, skuDto1));
+        StockSummaryDto stock = StockSummaryDto.builder()
+                .variantId(variantId1)
+                .onHandQty(new BigDecimal("5"))
+                .reservedQty(BigDecimal.ZERO)
+                .availableQty(new BigDecimal("5"))
+                .minimumQty(new BigDecimal("10"))
+                .maximumQty(new BigDecimal("20"))
+                .build();
+        when(inventoryApi.getStockSummaries(List.of(variantId1))).thenReturn(Map.of(variantId1, stock));
+        PurchaseOrderItem openItem = PurchaseOrderItem.builder()
+                .variantId(variantId1)
+                .quantityOrdered(new BigDecimal("15"))
+                .quantityReceived(BigDecimal.ZERO)
+                .build();
+        when(purchaseOrderItemRepository.findOpenItemsByVariantIds(eq(List.of(variantId1)), any()))
+                .thenReturn(List.of(openItem));
+        when(supplierProductRepository.findByIdProductIdIn(anyCollection())).thenReturn(Collections.emptyList());
+
+        PurchaseOrderRestockPrefillResponse response = purchaseOrderService.getRestockPrefill(List.of(variantId1));
+
+        PurchaseOrderRestockPrefillResponse.PrefillItem item = response.getItems().get(0);
+        assertTrue(item.isAlreadyCoveredByIncoming());
+        assertEquals(BigDecimal.ONE, item.getSuggestedQty());
+        assertEquals(new BigDecimal("15"), item.getIncomingQty());
+    }
+
+    @Test
+    @DisplayName("Restock Prefill - Discrete unit rounds fractional suggestedQty up to integer")
+    void testGetRestockPrefill_DiscreteUnit_RoundsUpToInteger() {
+        when(catalogApi.getSkuSummaries(List.of(variantId1))).thenReturn(Map.of(variantId1, skuDto1));
+        StockSummaryDto stock = StockSummaryDto.builder()
+                .variantId(variantId1)
+                .onHandQty(new BigDecimal("4.50"))
+                .reservedQty(BigDecimal.ZERO)
+                .availableQty(new BigDecimal("4.50"))
+                .minimumQty(new BigDecimal("5"))
+                .maximumQty(new BigDecimal("10"))
+                .build();
+        when(inventoryApi.getStockSummaries(List.of(variantId1))).thenReturn(Map.of(variantId1, stock));
+        when(purchaseOrderItemRepository.findOpenItemsByVariantIds(eq(List.of(variantId1)), any()))
+                .thenReturn(Collections.emptyList());
+        when(supplierProductRepository.findByIdProductIdIn(anyCollection())).thenReturn(Collections.emptyList());
+
+        PurchaseOrderRestockPrefillResponse response = purchaseOrderService.getRestockPrefill(List.of(variantId1));
+
+        assertEquals(new BigDecimal("6"), response.getItems().get(0).getSuggestedQty());
+    }
+
+    @Test
+    @DisplayName("Restock Prefill - Multiple SKUs from different suppliers leaves preferredSupplierId null and ignores INACTIVE suppliers")
+    void testGetRestockPrefill_MultipleSkus_DisjointSuppliersAndInactiveFiltered() {
+        UUID productId2 = UUID.randomUUID();
+        CatalogSkuSummaryDto skuOtherProduct = CatalogSkuSummaryDto.builder()
+                .variantId(variantId2)
+                .productId(productId2)
+                .sku("SKU-TOTO-02")
+                .productName("Bồn cầu TOTO")
+                .unit("cái")
+                .status("ACTIVE")
+                .build();
+
+        UUID supplierId2 = UUID.randomUUID();
+        UUID inactiveSupplierId = UUID.randomUUID();
+        Supplier supplier2 = Supplier.builder()
+                .supplierId(supplierId2)
+                .supplierCode("SUP-002")
+                .supplierName("TOTO Vietnam")
+                .status(SupplierStatus.ACTIVE)
+                .build();
+        Supplier inactiveSupplier = Supplier.builder()
+                .supplierId(inactiveSupplierId)
+                .supplierCode("SUP-OLD")
+                .supplierName("Inactive Supplier")
+                .status(SupplierStatus.INACTIVE)
+                .build();
+
+        when(catalogApi.getSkuSummaries(List.of(variantId1, variantId2)))
+                .thenReturn(Map.of(variantId1, skuDto1, variantId2, skuOtherProduct));
+        when(inventoryApi.getStockSummaries(List.of(variantId1, variantId2))).thenReturn(Collections.emptyMap());
+        when(purchaseOrderItemRepository.findOpenItemsByVariantIds(eq(List.of(variantId1, variantId2)), any()))
+                .thenReturn(Collections.emptyList());
+
+        SupplierProduct sp1 = SupplierProduct.builder()
+                .id(SupplierProductId.builder().supplierId(supplierId).productId(productId1).build())
+                .lastSupplyPrice(new BigDecimal("900000.00"))
+                .createdAt(Instant.parse("2026-11-01T10:00:00Z"))
+                .build();
+        SupplierProduct sp2 = SupplierProduct.builder()
+                .id(SupplierProductId.builder().supplierId(supplierId2).productId(productId2).build())
+                .lastSupplyPrice(new BigDecimal("2500000.00"))
+                .createdAt(Instant.parse("2026-11-02T10:00:00Z"))
+                .build();
+        SupplierProduct spInactive = SupplierProduct.builder()
+                .id(SupplierProductId.builder().supplierId(inactiveSupplierId).productId(productId1).build())
+                .lastSupplyPrice(new BigDecimal("800000.00"))
+                .createdAt(Instant.parse("2026-11-05T10:00:00Z"))
+                .build();
+
+        when(supplierProductRepository.findByIdProductIdIn(anyCollection())).thenReturn(List.of(sp1, sp2, spInactive));
+        when(supplierRepository.findAllById(Set.of(supplierId, supplierId2, inactiveSupplierId)))
+                .thenReturn(List.of(activeSupplier, supplier2, inactiveSupplier));
+
+        PurchaseOrderRestockPrefillResponse response = purchaseOrderService.getRestockPrefill(List.of(variantId1, variantId2));
+
+        assertNull(response.getPreferredSupplierId());
+        assertEquals(2, response.getCandidateSuppliers().size());
+        assertTrue(response.getCandidateSuppliers().stream().noneMatch(s -> s.getSupplierId().equals(inactiveSupplierId)));
+        assertTrue(response.getCandidateSuppliers().stream().noneMatch(PurchaseOrderRestockPrefillResponse.CandidateSupplier::isSuppliesAllSelected));
+        assertEquals(2, response.getItems().size());
+        assertEquals(new BigDecimal("900000.00"), response.getItems().get(0).getLastSupplyPrice());
+        assertEquals(new BigDecimal("2500000.00"), response.getItems().get(1).getLastSupplyPrice());
+    }
+
+    @Test
+    @DisplayName("Restock Prefill - Empty list or unknown SKU throws appropriate AppException")
+    void testGetRestockPrefill_ValidationErrors() {
+        AppException emptyEx = assertThrows(AppException.class,
+                () -> purchaseOrderService.getRestockPrefill(Collections.emptyList()));
+        assertEquals("SYS_002", emptyEx.getErrorCode().getCode());
+
+        when(catalogApi.getSkuSummaries(List.of(variantId1))).thenReturn(Collections.emptyMap());
+        AppException missingEx = assertThrows(AppException.class,
+                () -> purchaseOrderService.getRestockPrefill(List.of(variantId1)));
+        assertEquals(PurchasingErrorCode.SKU_NOT_FOUND.getCode(), missingEx.getErrorCode().getCode());
+    }
+
+    @Test
+    @DisplayName("Supplier Items - Optional keyword filters by SKU or product name case-insensitively")
+    void testGetSupplierItems_FiltersByKeyword() {
+        when(supplierRepository.findById(supplierId)).thenReturn(Optional.of(activeSupplier));
+        when(supplierProductRepository.findByIdSupplierId(supplierId)).thenReturn(Collections.emptyList());
+        when(catalogApi.getAllActiveSkus()).thenReturn(List.of(skuDto1, skuDto2));
+
+        List<SupplierItemOptionResponse> filtered = purchaseOrderService.getSupplierItems(supplierId, true, "inax");
+
+        assertEquals(1, filtered.size());
+        assertEquals("SKU-INAX-01", filtered.get(0).getSku());
     }
 }

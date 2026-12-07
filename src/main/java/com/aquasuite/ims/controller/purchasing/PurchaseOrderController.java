@@ -8,6 +8,7 @@ import com.aquasuite.ims.dto.purchasing.request.UpdatePurchaseOrderRequest;
 import com.aquasuite.ims.dto.purchasing.response.LowStockSuggestionResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderListItemResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderResponse;
+import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderRestockPrefillResponse;
 import com.aquasuite.ims.dto.purchasing.response.SupplierItemOptionResponse;
 import com.aquasuite.ims.service.purchasing.PurchaseOrderService;
 import com.aquasuite.ims.common.ApiResponse;
@@ -149,15 +150,29 @@ public class PurchaseOrderController {
     }
 
     /**
-     * 10. Danh sách SKU của nhà cung cấp hoặc toàn bộ để thêm dòng hàng
+     * 9b. Khởi tạo dữ liệu điền sẵn (auto-fill) khi điều hướng từ Tra cứu tồn kho (UC-17.1) sang Tạo PO
+     * theo một hoặc nhiều SKU (variantIds).
+     */
+    @GetMapping("/restock-prefill")
+    @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT', 'SALES_STAFF')")
+    public ResponseEntity<ApiResponse<PurchaseOrderRestockPrefillResponse>> getRestockPrefill(
+            @RequestParam List<UUID> variantIds) {
+        log.info("API: Get PO restock prefill for {} variant(s)", variantIds != null ? variantIds.size() : 0);
+        PurchaseOrderRestockPrefillResponse response = purchaseOrderService.getRestockPrefill(variantIds);
+        return ResponseEntity.ok(ApiResponse.ok(response, "Lấy dữ liệu khởi tạo đơn mua hàng thành công"));
+    }
+
+    /**
+     * 10. Danh sách SKU của nhà cung cấp hoặc toàn bộ để thêm dòng hàng (hỗ trợ lọc keyword theo mã/tên)
      */
     @GetMapping("/supplier-items")
     @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT','SALES_STAFF')")
     public ResponseEntity<ApiResponse<List<SupplierItemOptionResponse>>> getSupplierItems(
             @RequestParam UUID supplierId,
-            @RequestParam(defaultValue = "false") boolean all) {
-        log.info("API: Get supplier items for supplier: {}, all={}", supplierId, all);
-        List<SupplierItemOptionResponse> response = purchaseOrderService.getSupplierItems(supplierId, all);
+            @RequestParam(defaultValue = "false") boolean all,
+            @RequestParam(required = false) String keyword) {
+        log.info("API: Get supplier items for supplier: {}, all={}, keyword={}", supplierId, all, keyword);
+        List<SupplierItemOptionResponse> response = purchaseOrderService.getSupplierItems(supplierId, all, keyword);
         return ResponseEntity.ok(ApiResponse.ok(response, "Lấy danh sách sản phẩm thành công"));
     }
 
@@ -165,6 +180,7 @@ public class PurchaseOrderController {
      * 11. Danh sách nhà cung cấp đang hoạt động
      */
     @GetMapping("/suppliers")
+    @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT', 'SALES_STAFF')")
     public ResponseEntity<ApiResponse<List<com.aquasuite.ims.dto.purchasing.response.SupplierOptionResponse>>> getActiveSuppliers() {
         log.info("API: Get active suppliers list");
         List<com.aquasuite.ims.dto.purchasing.response.SupplierOptionResponse> response = purchaseOrderService.getActiveSuppliers();
