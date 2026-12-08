@@ -2,15 +2,19 @@ package com.aquasuite.ims.service.purchasing.impl;
 
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderBriefView;
 import com.aquasuite.ims.dto.purchasing.response.VariantPurchaseOrderLineView;
+import com.aquasuite.ims.dto.purchasing.response.VariantRfqSummaryView;
 import com.aquasuite.ims.entity.inventory.Supplier;
 import com.aquasuite.ims.entity.purchasing.PurchaseOrder;
 import com.aquasuite.ims.entity.purchasing.PurchaseOrderItem;
+import com.aquasuite.ims.entity.purchasing.QuotationRequestItem;
 import com.aquasuite.ims.enums.purchasing.PurchaseOrderStatus;
+import com.aquasuite.ims.enums.purchasing.RfqStatus;
 import com.aquasuite.ims.repository.inventory.SupplierRepository;
 import com.aquasuite.ims.repository.purchasing.PurchaseOrderItemRepository;
 import com.aquasuite.ims.repository.purchasing.PurchaseOrderRepository;
+import com.aquasuite.ims.repository.purchasing.QuotationRequestItemRepository;
 import com.aquasuite.ims.service.purchasing.PurchaseOrderTrackingQueryService;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,6 +22,8 @@ import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -27,7 +33,6 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service
-@RequiredArgsConstructor
 public class PurchaseOrderTrackingQueryServiceImpl implements PurchaseOrderTrackingQueryService {
 
     private static final List<PurchaseOrderStatus> OPEN_STATUSES = List.of(
@@ -44,6 +49,26 @@ public class PurchaseOrderTrackingQueryServiceImpl implements PurchaseOrderTrack
     private final PurchaseOrderItemRepository purchaseOrderItemRepository;
     private final PurchaseOrderRepository purchaseOrderRepository;
     private final SupplierRepository supplierRepository;
+    private final QuotationRequestItemRepository quotationRequestItemRepository;
+
+    public PurchaseOrderTrackingQueryServiceImpl(
+            PurchaseOrderItemRepository purchaseOrderItemRepository,
+            PurchaseOrderRepository purchaseOrderRepository,
+            SupplierRepository supplierRepository) {
+        this(purchaseOrderItemRepository, purchaseOrderRepository, supplierRepository, null);
+    }
+
+    @Autowired
+    public PurchaseOrderTrackingQueryServiceImpl(
+            PurchaseOrderItemRepository purchaseOrderItemRepository,
+            PurchaseOrderRepository purchaseOrderRepository,
+            SupplierRepository supplierRepository,
+            QuotationRequestItemRepository quotationRequestItemRepository) {
+        this.purchaseOrderItemRepository = purchaseOrderItemRepository;
+        this.purchaseOrderRepository = purchaseOrderRepository;
+        this.supplierRepository = supplierRepository;
+        this.quotationRequestItemRepository = quotationRequestItemRepository;
+    }
 
     @Override
     @Transactional(readOnly = true)
@@ -167,5 +192,47 @@ public class PurchaseOrderTrackingQueryServiceImpl implements PurchaseOrderTrack
             case COMPLETED -> "Hoàn thành";
             case CANCELLED -> "Đã hủy";
         };
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, VariantRfqSummaryView> findOpenRfqSummariesByVariantIds(Collection<UUID> variantIds) {
+        if (quotationRequestItemRepository == null || variantIds == null || variantIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<RfqStatus> openStatuses = List.of(RfqStatus.DRAFT, RfqStatus.SENT, RfqStatus.QUOTED);
+        List<QuotationRequestItem> items = quotationRequestItemRepository
+                .findByVariantIdInAndRequestStatusIn(variantIds, openStatuses);
+
+        Map<UUID, Set<UUID>> rfqIdsByVariant = new HashMap<>();
+        Map<UUID, BigDecimal> qtyByVariant = new HashMap<>();
+        Map<UUID, Boolean> hasQuotedByVariant = new HashMap<>();
+
+        for (QuotationRequestItem item : items) {
+            UUID vid = item.getVariantId();
+            rfqIdsByVariant.computeIfAbsent(vid, k -> new HashSet<>())
+                    .add(item.getQuotationRequest().getRfqId());
+            qtyByVariant.merge(vid, item.getQuantity() != null ? item.getQuantity() : BigDecimal.ZERO, BigDecimal::add);
+            if (item.getQuotationRequest().getStatus() == RfqStatus.QUOTED) {
+                hasQuotedByVariant.put(vid, Boolean.TRUE);
+            }
+        }
+
+        Map<UUID, VariantRfqSummaryView> summary = new HashMap<>();
+        for (UUID vid : variantIds) {
+            if (vid == null) continue;
+            int count = rfqIdsByVariant.getOrDefault(vid, Collections.emptySet()).size();
+            BigDecimal qty = qtyByVariant.getOrDefault(vid, BigDecimal.ZERO);
+            String state = count == 0
+                    ? "NONE"
+                    : (Boolean.TRUE.equals(hasQuotedByVariant.get(vid)) ? "QUOTED" : "WAITING_QUOTE");
+            summary.put(vid, VariantRfqSummaryView.builder()
+                    .variantId(vid)
+                    .openRfqCount(count)
+                    .pendingRfqQty(qty)
+                    .rfqState(state)
+                    .build());
+        }
+        return summary;
     }
 }

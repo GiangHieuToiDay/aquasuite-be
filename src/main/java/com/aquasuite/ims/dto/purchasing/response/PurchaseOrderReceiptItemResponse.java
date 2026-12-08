@@ -19,6 +19,7 @@ public class PurchaseOrderReceiptItemResponse {
     private String receiptCode;
     private String status;
     private LocalDate receiptDate;
+    private LocalDate paymentDueDate;
     private String supplierInvoiceNo;
     private BigDecimal totalAmount;
     private OffsetDateTime confirmedAt;

@@ -57,7 +57,7 @@ public class GoodsReceiptItem {
     @Column(name = "quantity", nullable = false, precision = 12, scale = 2)
     private BigDecimal quantity;
 
-    @Column(name = "unit_cost", nullable = false, precision = 15, scale = 2)
+    @Column(name = "unit_cost", nullable = false, precision = 19, scale = 4)
     private BigDecimal unitCost;
 
     @Column(name = "line_total", nullable = false, precision = 15, scale = 2)

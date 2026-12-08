@@ -45,7 +45,7 @@ public class IamQueryServiceImpl implements IamQueryService {
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, noRollbackFor = AppException.class)
     public UserSummaryDto getUserById(UUID userId) {
         User user = userRepository.findWithRolesAndPermissionsById(userId)
                 .orElseThrow(() -> new AppException(CommonErrorCode.UNAUTHORIZED));

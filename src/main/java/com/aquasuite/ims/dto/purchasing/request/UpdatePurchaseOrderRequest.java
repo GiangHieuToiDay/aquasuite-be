@@ -50,7 +50,7 @@ public class UpdatePurchaseOrderRequest {
         private BigDecimal quantity;
 
         @DecimalMin(value = "0.00", message = "Đơn giá nhập phải lớn hơn hoặc bằng 0")
-        @Digits(integer = 13, fraction = 2, message = "Đơn giá nhập tối đa 13 chữ số nguyên và 2 chữ số thập phân")
+        @Digits(integer = 11, fraction = 4, message = "Đơn giá nhập tối đa 11 chữ số nguyên và 4 chữ số thập phân")
         private BigDecimal unitCost;
     }
 }

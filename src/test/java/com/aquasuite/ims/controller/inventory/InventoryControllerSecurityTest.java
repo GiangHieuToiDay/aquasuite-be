@@ -79,7 +79,14 @@ class InventoryControllerSecurityTest {
 
     @Test
     @WithMockUser(roles = "SALES_STAFF")
-    void salesStaffCannotSearchInventory() throws Exception {
+    void salesStaffCanSearchInventory() throws Exception {
+        when(inventoryService.searchInventory(any(), any(), anyBoolean(), any())).thenReturn(Page.empty());
+        mockMvc.perform(get("/api/v1/inventory")).andExpect(status().isOk());
+    }
+
+    @Test
+    @WithMockUser(roles = "CUSTOMER")
+    void customerCannotSearchInventory() throws Exception {
         mockMvc.perform(get("/api/v1/inventory")).andExpect(status().isForbidden());
     }
 

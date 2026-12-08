@@ -38,6 +38,22 @@ public class PurchaseOrder {
     @Column(name = "supplier_id", nullable = false)
     private UUID supplierId;
 
+    @Column(name = "supplier_quotation_id")
+    private UUID supplierQuotationId;
+
+    @Column(name = "supplier_contract_id")
+    private UUID supplierContractId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "payment_type", length = 32)
+    private com.aquasuite.ims.enums.purchasing.ContractPaymentType paymentType;
+
+    @Column(name = "payment_days")
+    private Integer paymentDays;
+
+    @Column(name = "payment_due_date")
+    private LocalDate paymentDueDate;
+
     @Column(name = "warehouse_id")
     private UUID warehouseId;
 

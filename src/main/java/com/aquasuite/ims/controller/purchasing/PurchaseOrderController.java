@@ -28,7 +28,7 @@ import java.util.UUID;
 @Slf4j
 @RestController
 @RequestMapping({"/api/v1/purchasing/purchase-orders", "/api/v1/purchase-orders"})
-@PreAuthorize("hasRole('SHOP_OWNER')")
+@PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT')")
 @RequiredArgsConstructor
 public class PurchaseOrderController {
 
@@ -38,7 +38,6 @@ public class PurchaseOrderController {
      * 1. Tạo đơn mua hàng nháp (Create DRAFT PO - không nhập đơn giá, total_amount = 0)
      */
     @PostMapping
-    @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT', 'SALES_STAFF')")
     public ResponseEntity<ApiResponse<PurchaseOrderResponse>> createDraft(
             @Valid @RequestBody CreatePurchaseOrderRequest request) {
         log.info("API: Create draft purchase order for supplier {}", request.getSupplierId());
@@ -47,10 +46,45 @@ public class PurchaseOrderController {
     }
 
     /**
+     * 1b. Tạo đơn mua hàng nháp (DRAFT) trực tiếp từ Báo giá NCC đã chốt (ACCEPTED)
+     */
+    @PostMapping("/from-quotation")
+    public ResponseEntity<ApiResponse<com.aquasuite.ims.dto.purchasing.response.ApplyQuotationResultResponse>> createFromQuotation(
+            @Valid @RequestBody com.aquasuite.ims.dto.purchasing.request.CreatePoFromQuotationRequest request) {
+        log.info("API: Create draft PO from quotation {}", request.getSupplierQuotationId());
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok(purchaseOrderService.createDraftFromQuotation(request), "Tạo đơn mua hàng từ báo giá thành công"));
+    }
+
+    /**
+     * 1c. Áp giá từ Báo giá NCC đã chốt vào PO nháp (hỗ trợ áp một phần theo SKU khớp + MOQ)
+     */
+    @PostMapping("/{id}/apply-quotation")
+    public ResponseEntity<ApiResponse<com.aquasuite.ims.dto.purchasing.response.ApplyQuotationResultResponse>> applyQuotation(
+            @PathVariable UUID id,
+            @Valid @RequestBody com.aquasuite.ims.dto.purchasing.request.ApplyQuotationToPoRequest request) {
+        log.info("API: Apply quotation {} to draft PO {}", request.getSupplierQuotationId(), id);
+        return ResponseEntity.ok(ApiResponse.ok(
+                purchaseOrderService.applyQuotationToDraft(id, request), "Áp giá từ báo giá vào đơn mua hàng thành công"));
+    }
+
+    /**
+     * 1d. Tạo đơn mua hàng nháp (DRAFT) theo Hợp đồng nguyên tắc (khóa đơn giá + snapshot điều khoản thanh toán)
+     */
+    @PostMapping("/from-contract")
+    public ResponseEntity<ApiResponse<com.aquasuite.ims.dto.purchasing.response.ApplyContractResultResponse>> createFromContract(
+            @Valid @RequestBody com.aquasuite.ims.dto.purchasing.request.CreatePoFromContractRequest request) {
+        log.info("API: Create draft PO from contract {}", request.getSupplierContractId());
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok(
+                        purchaseOrderService.createDraftFromContract(request),
+                        "Tạo đơn mua hàng theo hợp đồng thành công"));
+    }
+
+    /**
      * 2. Xem chi tiết đơn mua hàng
      */
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT', 'SALES_STAFF')")
     public ResponseEntity<ApiResponse<PurchaseOrderResponse>> getDetail(@PathVariable UUID id) {
         log.info("API: Get purchase order detail: {}", id);
         PurchaseOrderResponse response = purchaseOrderService.getDetail(id);
@@ -61,7 +95,6 @@ public class PurchaseOrderController {
      * 3. Sửa đơn mua hàng nháp (nhập đơn giá, ngày giao dự kiến, điều khoản note)
      */
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT', 'SALES_STAFF')")
     public ResponseEntity<ApiResponse<PurchaseOrderResponse>> updateDraft(
             @PathVariable UUID id,
             @Valid @RequestBody UpdatePurchaseOrderRequest request) {
@@ -74,7 +107,6 @@ public class PurchaseOrderController {
      * 4. Danh sách và bộ lọc đơn mua hàng
      */
     @GetMapping
-    @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT', 'SALES_STAFF')")
     public ResponseEntity<ApiResponse<PageResponse<PurchaseOrderListItemResponse>>> listPurchaseOrders(
             @Valid PurchaseOrderFilterRequest filter) {
         log.info("API: List purchase orders with filter: {}", filter);
@@ -86,7 +118,6 @@ public class PurchaseOrderController {
      * 5. Xác nhận đơn mua hàng (DRAFT -> CONFIRMED, khóa danh sách hàng, yêu cầu đủ đơn giá)
      */
     @PostMapping("/{id}/confirm")
-    @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT')")
     public ResponseEntity<ApiResponse<PurchaseOrderResponse>> confirmPurchaseOrder(@PathVariable UUID id) {
         log.info("API: Confirm purchase order: {}", id);
         PurchaseOrderResponse response = purchaseOrderService.confirmPurchaseOrder(id);
@@ -123,7 +154,6 @@ public class PurchaseOrderController {
      * 8. Xuất file PDF đơn mua hàng
      */
     @GetMapping("/{id}/pdf")
-    @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT', 'SALES_STAFF')")
     public ResponseEntity<byte[]> exportPdf(@PathVariable UUID id) {
         log.info("API: Export purchase order PDF: {}", id);
         byte[] pdfBytes = purchaseOrderService.exportPdf(id);
@@ -140,7 +170,6 @@ public class PurchaseOrderController {
      * 9. Gợi ý hàng sắp hết cho nhà cung cấp (nút Auto-Fill)
      */
     @GetMapping("/low-stock-suggestions")
-    @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT', 'SALES_STAFF')")
     public ResponseEntity<ApiResponse<List<LowStockSuggestionResponse>>> getLowStockSuggestions(
             @RequestParam UUID supplierId) {
         log.info("API: Get low stock suggestions for supplier: {}", supplierId);
@@ -152,7 +181,6 @@ public class PurchaseOrderController {
      * 10. Danh sách SKU của nhà cung cấp hoặc toàn bộ để thêm dòng hàng
      */
     @GetMapping("/supplier-items")
-    @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT','SALES_STAFF')")
     public ResponseEntity<ApiResponse<List<SupplierItemOptionResponse>>> getSupplierItems(
             @RequestParam UUID supplierId,
             @RequestParam(defaultValue = "false") boolean all) {

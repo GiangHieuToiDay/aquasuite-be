@@ -255,6 +255,7 @@ public class InventoryServiceImpl implements InventoryService {
                         .purchaseOrderId(gr.getPurchaseOrderId())
                         .status(gr.getStatus())
                         .receiptDate(gr.getReceiptDate())
+                        .paymentDueDate(gr.getPaymentDueDate())
                         .supplierInvoiceNo(gr.getSupplierInvoiceNo())
                         .totalAmount(gr.getTotalAmount())
                         .note(gr.getNote())

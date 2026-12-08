@@ -59,8 +59,18 @@ class InventoryInboundTrackingControllerSecurityTest {
 
     @Test
     @WithMockUser(roles = "SALES_STAFF")
-    @DisplayName("AC-05: SALES_STAFF không được phép truy cập (403)")
-    void salesStaffForbidden() throws Exception {
+    @DisplayName("SALES_STAFF được phép xem Tồn kho / Đang về (dữ liệu giá bị mask ở Service)")
+    void salesStaffCanAccessTrackingReadEndpoints() throws Exception {
+        when(inboundTrackingService.getKpiOverview()).thenReturn(
+                InventoryInboundKpiResponse.builder().totalSkus(3).needOrderCount(1).totalIncomingQty(BigDecimal.TEN).build());
+        mockMvc.perform(get("/api/v1/inventory/inbound-tracking/kpi-overview"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @WithMockUser(roles = "CUSTOMER")
+    @DisplayName("CUSTOMER không được phép truy cập inbound-tracking (403)")
+    void customerForbidden() throws Exception {
         mockMvc.perform(get("/api/v1/inventory/inbound-tracking/kpi-overview"))
                 .andExpect(status().isForbidden());
     }

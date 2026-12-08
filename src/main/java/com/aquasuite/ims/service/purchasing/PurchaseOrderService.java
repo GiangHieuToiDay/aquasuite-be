@@ -26,6 +26,16 @@ public interface PurchaseOrderService {
 
     PurchaseOrderResponse confirmPurchaseOrder(UUID purchaseOrderId);
 
+    com.aquasuite.ims.dto.purchasing.response.ApplyQuotationResultResponse createDraftFromQuotation(
+            com.aquasuite.ims.dto.purchasing.request.CreatePoFromQuotationRequest request);
+
+    com.aquasuite.ims.dto.purchasing.response.ApplyQuotationResultResponse applyQuotationToDraft(
+            UUID purchaseOrderId,
+            com.aquasuite.ims.dto.purchasing.request.ApplyQuotationToPoRequest request);
+
+    com.aquasuite.ims.dto.purchasing.response.ApplyContractResultResponse createDraftFromContract(
+            com.aquasuite.ims.dto.purchasing.request.CreatePoFromContractRequest request);
+
     PurchaseOrderResponse cancelPurchaseOrder(UUID purchaseOrderId, CancelPurchaseOrderRequest request);
 
     PurchaseOrderResponse closePurchaseOrder(UUID purchaseOrderId, ClosePurchaseOrderRequest request);

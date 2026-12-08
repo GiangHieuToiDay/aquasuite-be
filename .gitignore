@@ -105,3 +105,6 @@ secrets.json
 # Workflow plans/reviews/handoffs must remain visible to Git (see AGENTS.md).
 .agent/
 /uploads/delivery-photos/
+/uploads/supplier-quotations/
+/uploads/supplier-contracts/
+/uploads/credit-profile-evidence/

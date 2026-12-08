@@ -25,4 +25,7 @@ public class PurchaseOrderItemResponse {
     private BigDecimal lineTotal;
     private Integer sortOrder;
     private BigDecimal lastSupplyPrice;
+    private UUID sourceQuotationItemId;
+    private UUID sourceContractItemId;
+    private com.aquasuite.ims.enums.purchasing.PoPriceSource priceSource;
 }

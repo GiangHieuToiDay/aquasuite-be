@@ -197,6 +197,17 @@ public class CatalogLookupServiceImpl implements CatalogLookupService {
                 .toList();
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, UUID> getProductCategoryIds(Collection<UUID> productIds) {
+        if (productIds == null || productIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return productRepository.findAllById(productIds).stream()
+                .filter(p -> p.getProductId() != null && p.getCategoryId() != null)
+                .collect(Collectors.toMap(Product::getProductId, Product::getCategoryId, (a, b) -> a));
+    }
+
     private CatalogBrandSummaryDto toBrandDto(Brand brand) {
         return CatalogBrandSummaryDto.builder().brandId(brand.getBrandId()).brandCode(brand.getBrandCode())
                 .brandName(brand.getBrandName()).status(brand.getStatus().name()).build();

@@ -370,4 +370,35 @@ class GoodsReceiptServiceTest {
         assertThrows(IllegalStateException.class, () -> service.createAndConfirm(request("2"), actorId));
         verify(purchasingApi, never()).applyGoodsReceipt(any(), anyMap());
     }
+
+    @Test
+    @DisplayName("PR 7: Nhập kho từ PO hợp đồng NET_DAYS tính đúng payment_due_date, PO thường để null")
+    void computesPaymentDueDateFromPoPaymentTerms() {
+        ReceivableItemView item = new ReceivableItemView(
+                poItemId, variantId, "SKU-A", "Bồn cầu", "cái", new BigDecimal("500000"),
+                ordered, BigDecimal.ZERO, ordered);
+        ReceivablePurchaseOrderView contractPoView = new ReceivablePurchaseOrderView(
+                poId, "PO-HD-01", "CONFIRMED", true, "WH_MAIN", UUID.randomUUID(),
+                List.of(item), com.aquasuite.ims.enums.purchasing.ContractPaymentType.NET_DAYS, 30, null);
+        when(purchasingApi.lockReceivablePurchaseOrder(poId)).thenReturn(Optional.of(contractPoView));
+
+        CreateGoodsReceiptRequest req = CreateGoodsReceiptRequest.builder()
+                .idempotencyKey(UUID.randomUUID())
+                .purchaseOrderId(poId)
+                .items(List.of(line(poItemId, "2")))
+                .build();
+
+        GoodsReceiptResponse res = service.createAndConfirm(req, actorId);
+        assertEquals(res.receiptDate().plusDays(30), res.paymentDueDate());
+
+        // PO thủ công không gắn điều khoản -> paymentDueDate = null
+        when(purchasingApi.lockReceivablePurchaseOrder(poId)).thenReturn(Optional.of(view()));
+        CreateGoodsReceiptRequest manualReq = CreateGoodsReceiptRequest.builder()
+                .idempotencyKey(UUID.randomUUID())
+                .purchaseOrderId(poId)
+                .items(List.of(line(poItemId, "2")))
+                .build();
+        GoodsReceiptResponse manualRes = service.createAndConfirm(manualReq, actorId);
+        assertNull(manualRes.paymentDueDate());
+    }
 }

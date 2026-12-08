@@ -53,11 +53,22 @@ public class PurchaseOrderItem {
     @Builder.Default
     private BigDecimal quantityReceived = BigDecimal.ZERO;
 
-    @Column(name = "unit_cost", precision = 15, scale = 2)
+    @Column(name = "unit_cost", precision = 19, scale = 4)
     private BigDecimal unitCost;
 
     @Column(name = "line_total", precision = 15, scale = 2)
     private BigDecimal lineTotal;
+
+    @Column(name = "source_quotation_item_id")
+    private UUID sourceQuotationItemId;
+
+    @Column(name = "source_contract_item_id")
+    private UUID sourceContractItemId;
+
+    @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
+    @Column(name = "price_source", nullable = false, length = 32)
+    @Builder.Default
+    private com.aquasuite.ims.enums.purchasing.PoPriceSource priceSource = com.aquasuite.ims.enums.purchasing.PoPriceSource.MANUAL;
 
     @Column(name = "sort_order", nullable = false)
     @Builder.Default

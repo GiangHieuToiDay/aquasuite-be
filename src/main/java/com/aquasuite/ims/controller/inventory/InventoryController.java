@@ -51,7 +51,7 @@ public class InventoryController {
      * @param lowStockOnly chỉ lấy SKU đang ở mức tồn thấp (mặc định false)
      */
     @GetMapping
-    @PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT')")
+    @PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT','SALES_STAFF')")
     public ResponseEntity<ApiResponse<Page<InventoryListItemResponse>>> searchInventory(
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String status,
@@ -65,7 +65,7 @@ public class InventoryController {
      * Danh sách các SKU đang ở mức tồn thấp trên toàn kho (phục vụ giám sát và cảnh báo).
      */
     @GetMapping("/low-stock")
-    @PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT')")
+    @PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT','SALES_STAFF')")
     public ResponseEntity<ApiResponse<Page<InventoryListItemResponse>>> getLowStock(
             @PageableDefault(size = 20, sort = "updatedAt", direction = Sort.Direction.DESC) Pageable pageable) {
         Page<InventoryListItemResponse> page = inventoryService.getLowStockItems(pageable);
@@ -76,7 +76,7 @@ public class InventoryController {
      * Xem thông tin tồn kho chi tiết của một biến thể (SKU).
      */
     @GetMapping("/{variantId}")
-    @PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT')")
+    @PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT','SALES_STAFF')")
     public ResponseEntity<ApiResponse<StockSummaryDto>> getStockSummary(@PathVariable UUID variantId) {
         StockSummaryDto summary = inventoryService.getInventoryByVariantId(variantId);
         return ResponseEntity.ok(ApiResponse.ok(summary));
@@ -86,7 +86,7 @@ public class InventoryController {
      * Xem lịch sử biến động thẻ kho (stock movements) của một biến thể.
      */
     @GetMapping("/{variantId}/movements")
-    @PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT')")
+    @PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT','SALES_STAFF')")
     public ResponseEntity<ApiResponse<Page<StockMovement>>> getStockMovements(
             @PathVariable UUID variantId,
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {

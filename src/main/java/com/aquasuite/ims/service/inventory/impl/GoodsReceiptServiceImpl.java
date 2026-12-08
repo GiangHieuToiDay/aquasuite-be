@@ -32,8 +32,10 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -68,6 +70,15 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
     private final StockMovementRepository stockMovementRepository;
     private final PurchaseOrderService purchasingApi;
     private final IamQueryService iamApi;
+    private Clock purchasingClock = Clock.system(ZoneId.of("Asia/Ho_Chi_Minh"));
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPurchasingClock(
+            @org.springframework.beans.factory.annotation.Qualifier("purchasingClock") Clock purchasingClock) {
+        if (purchasingClock != null) {
+            this.purchasingClock = purchasingClock;
+        }
+    }
 
     private static final String RECEIPT_STATUS_CONFIRMED = "CONFIRMED";
     private static final String REFERENCE_TYPE_GOODS_RECEIPT = "GOODS_RECEIPT";
@@ -122,13 +133,17 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
 
         // 3. Ghi phiếu nhập ở trạng thái CONFIRMED (Hướng B: tạo = xác nhận).
         OffsetDateTime now = OffsetDateTime.now();
+        LocalDate receiptDate = LocalDate.now(purchasingClock);
+        LocalDate paymentDueDate = com.aquasuite.ims.service.purchasing.helper.PaymentDueDateCalculator.calculate(
+                receiptDate, po.paymentType(), po.paymentDays(), po.paymentDueDate());
         GoodsReceipt receipt = GoodsReceipt.builder()
                 .idempotencyKey(idempotencyKey)
                 .requestHash(requestHash)
                 .receiptCode(generateReceiptCode())
                 .purchaseOrderId(purchaseOrderId)
                 .status(RECEIPT_STATUS_CONFIRMED)
-                .receiptDate(LocalDate.now())
+                .receiptDate(receiptDate)
+                .paymentDueDate(paymentDueDate)
                 .supplierInvoiceNo(request.supplierInvoiceNo())
                 .invoiceImageUrl(request.invoiceImageUrl())
                 .note(request.note())
@@ -149,7 +164,7 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
             ReceivableItemView poItem = poItemById.get(line.purchaseOrderItemId());
             BigDecimal qty = line.quantity();
             BigDecimal unitCost = poItem.unitCost() != null ? poItem.unitCost() : BigDecimal.ZERO;
-            BigDecimal lineTotal = unitCost.multiply(qty);
+            BigDecimal lineTotal = unitCost.multiply(qty).setScale(2, java.math.RoundingMode.HALF_UP);
             receiptTotal = receiptTotal.add(lineTotal);
 
             GoodsReceiptItem item = GoodsReceiptItem.builder()
@@ -330,6 +345,7 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
                 .purchaseOrderId(receipt.getPurchaseOrderId())
                 .status(receipt.getStatus())
                 .receiptDate(receipt.getReceiptDate())
+                .paymentDueDate(receipt.getPaymentDueDate())
                 .supplierInvoiceNo(receipt.getSupplierInvoiceNo())
                 .invoiceImageUrl(receipt.getInvoiceImageUrl())
                 .totalAmount(receipt.getTotalAmount())

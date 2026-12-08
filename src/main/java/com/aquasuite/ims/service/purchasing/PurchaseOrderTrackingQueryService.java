@@ -2,8 +2,10 @@ package com.aquasuite.ims.service.purchasing;
 
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderBriefView;
 import com.aquasuite.ims.dto.purchasing.response.VariantPurchaseOrderLineView;
+import com.aquasuite.ims.dto.purchasing.response.VariantRfqSummaryView;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -31,4 +33,11 @@ public interface PurchaseOrderTrackingQueryService {
      * Tra cứu thông tin tóm tắt đơn mua hàng theo danh sách ID.
      */
     Map<UUID, PurchaseOrderBriefView> findOrderBriefsByIds(Collection<UUID> purchaseOrderIds);
+
+    /**
+     * Tra cứu số lượng RFQ đang mở (DRAFT, SENT, QUOTED) theo danh sách SKU.
+     */
+    default Map<UUID, VariantRfqSummaryView> findOpenRfqSummariesByVariantIds(Collection<UUID> variantIds) {
+        return Collections.emptyMap();
+    }
 }

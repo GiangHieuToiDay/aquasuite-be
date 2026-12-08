@@ -32,7 +32,7 @@ import java.util.UUID;
  */
 @RestController
 @RequestMapping("/api/v1/inventory/inbound-tracking")
-@PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT')")
+@PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT','SALES_STAFF')")
 @RequiredArgsConstructor
 public class InventoryInboundTrackingController {
 

@@ -65,4 +65,9 @@ public interface CatalogLookupService {
 
     /** SKU variants that currently reference the supplied warranty-policy ID. */
     List<CatalogVariantWarrantyReferenceDto> getVariantsByWarrantyPolicyId(UUID warrantyPolicyId);
+
+    /** Batch-resolve productId -> categoryId for cross-module replenishment filtering. */
+    default Map<UUID, UUID> getProductCategoryIds(Collection<UUID> productIds) {
+        return java.util.Collections.emptyMap();
+    }
 }

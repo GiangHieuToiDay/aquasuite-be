@@ -20,28 +20,48 @@ import com.aquasuite.ims.entity.purchasing.PurchaseOrder;
 import com.aquasuite.ims.entity.purchasing.PurchaseOrderItem;
 import com.aquasuite.ims.enums.purchasing.PurchaseOrderStatus;
 import com.aquasuite.ims.exception.purchasing.PurchasingErrorCode;
+import com.aquasuite.ims.dto.purchasing.request.ApplyQuotationToPoRequest;
 import com.aquasuite.ims.dto.purchasing.request.CancelPurchaseOrderRequest;
 import com.aquasuite.ims.dto.purchasing.request.ClosePurchaseOrderRequest;
+import com.aquasuite.ims.dto.purchasing.request.CreatePoFromContractRequest;
+import com.aquasuite.ims.dto.purchasing.request.CreatePoFromQuotationRequest;
 import com.aquasuite.ims.dto.purchasing.request.CreatePurchaseOrderRequest;
 import com.aquasuite.ims.dto.purchasing.request.PurchaseOrderFilterRequest;
 import com.aquasuite.ims.dto.purchasing.request.UpdatePurchaseOrderRequest;
+import com.aquasuite.ims.dto.purchasing.response.ApplyContractResultResponse;
+import com.aquasuite.ims.dto.purchasing.response.ApplyQuotationResultResponse;
 import com.aquasuite.ims.dto.purchasing.response.LowStockSuggestionResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderItemResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderListItemResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderReceiptItemResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderResponse;
 import com.aquasuite.ims.dto.purchasing.response.SupplierItemOptionResponse;
+import com.aquasuite.ims.entity.purchasing.QuotationRequest;
+import com.aquasuite.ims.entity.purchasing.QuotationRequestItem;
+import com.aquasuite.ims.entity.purchasing.SupplierContract;
+import com.aquasuite.ims.entity.purchasing.SupplierContractItem;
+import com.aquasuite.ims.entity.purchasing.SupplierQuotation;
+import com.aquasuite.ims.entity.purchasing.SupplierQuotationItem;
+import com.aquasuite.ims.enums.purchasing.PoPriceSource;
+import com.aquasuite.ims.enums.purchasing.SupplierQuotationStatus;
 import com.aquasuite.ims.repository.purchasing.PurchaseOrderItemRepository;
 import com.aquasuite.ims.repository.purchasing.PurchaseOrderRepository;
+import com.aquasuite.ims.repository.purchasing.QuotationRequestRepository;
+import com.aquasuite.ims.repository.purchasing.SupplierContractRepository;
+import com.aquasuite.ims.repository.purchasing.SupplierQuotationRepository;
+import com.aquasuite.ims.service.purchasing.QuotationRequestService;
+import com.aquasuite.ims.service.purchasing.helper.ContractPriceResolver;
+import com.aquasuite.ims.service.purchasing.helper.ContractUsageQuery;
 import com.aquasuite.ims.service.purchasing.helper.PoCodeGenerator;
 import com.aquasuite.ims.service.purchasing.helper.PurchaseOrderCalculator;
 import com.aquasuite.ims.service.purchasing.helper.PurchaseOrderPdfService;
+import com.aquasuite.ims.service.purchasing.helper.QuotationPriceResolver;
 import com.aquasuite.ims.service.purchasing.PurchaseOrderService;
 import com.aquasuite.ims.common.PageResponse;
 import com.aquasuite.ims.exception.AppException;
 import jakarta.persistence.criteria.Predicate;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -52,16 +72,17 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class PurchaseOrderServiceImpl implements PurchaseOrderService {
 
     private final PurchaseOrderRepository purchaseOrderRepository;
@@ -74,6 +95,86 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
     private final PoCodeGenerator poCodeGenerator;
     private final PurchaseOrderCalculator calculator;
     private final PurchaseOrderPdfService pdfService;
+    private final SupplierQuotationRepository supplierQuotationRepository;
+    private final QuotationRequestRepository quotationRequestRepository;
+    private final QuotationRequestService rfqService;
+    private final QuotationPriceResolver quotationPriceResolver;
+    private Clock purchasingClock = Clock.system(ZoneId.of("Asia/Ho_Chi_Minh"));
+    private SupplierContractRepository supplierContractRepository;
+    private ContractPriceResolver contractPriceResolver;
+    private ContractUsageQuery contractUsageQuery;
+
+    @Autowired(required = false)
+    public void setPurchasingClock(
+            @org.springframework.beans.factory.annotation.Qualifier("purchasingClock") Clock purchasingClock) {
+        if (purchasingClock != null) {
+            this.purchasingClock = purchasingClock;
+        }
+    }
+
+    @Autowired(required = false)
+    public void setSupplierContractRepository(SupplierContractRepository supplierContractRepository) {
+        this.supplierContractRepository = supplierContractRepository;
+    }
+
+    @Autowired(required = false)
+    public void setContractPriceResolver(ContractPriceResolver contractPriceResolver) {
+        this.contractPriceResolver = contractPriceResolver;
+    }
+
+    @Autowired(required = false)
+    public void setContractUsageQuery(ContractUsageQuery contractUsageQuery) {
+        this.contractUsageQuery = contractUsageQuery;
+    }
+
+    public PurchaseOrderServiceImpl(
+            PurchaseOrderRepository purchaseOrderRepository,
+            PurchaseOrderItemRepository purchaseOrderItemRepository,
+            SupplierRepository supplierRepository,
+            SupplierProductRepository supplierProductRepository,
+            CatalogLookupService catalogApi,
+            InventoryService inventoryApi,
+            IamQueryService iamApi,
+            PoCodeGenerator poCodeGenerator,
+            PurchaseOrderCalculator calculator,
+            PurchaseOrderPdfService pdfService) {
+        this(purchaseOrderRepository, purchaseOrderItemRepository, supplierRepository,
+                supplierProductRepository, catalogApi, inventoryApi, iamApi,
+                poCodeGenerator, calculator, pdfService, null, null, null, new QuotationPriceResolver());
+    }
+
+    @Autowired
+    public PurchaseOrderServiceImpl(
+            PurchaseOrderRepository purchaseOrderRepository,
+            PurchaseOrderItemRepository purchaseOrderItemRepository,
+            SupplierRepository supplierRepository,
+            SupplierProductRepository supplierProductRepository,
+            CatalogLookupService catalogApi,
+            InventoryService inventoryApi,
+            IamQueryService iamApi,
+            PoCodeGenerator poCodeGenerator,
+            PurchaseOrderCalculator calculator,
+            PurchaseOrderPdfService pdfService,
+            SupplierQuotationRepository supplierQuotationRepository,
+            QuotationRequestRepository quotationRequestRepository,
+            QuotationRequestService rfqService,
+            QuotationPriceResolver quotationPriceResolver) {
+        this.purchaseOrderRepository = purchaseOrderRepository;
+        this.purchaseOrderItemRepository = purchaseOrderItemRepository;
+        this.supplierRepository = supplierRepository;
+        this.supplierProductRepository = supplierProductRepository;
+        this.catalogApi = catalogApi;
+        this.inventoryApi = inventoryApi;
+        this.iamApi = iamApi;
+        this.poCodeGenerator = poCodeGenerator;
+        this.calculator = calculator;
+        this.pdfService = pdfService;
+        this.supplierQuotationRepository = supplierQuotationRepository;
+        this.quotationRequestRepository = quotationRequestRepository;
+        this.rfqService = rfqService;
+        this.quotationPriceResolver = quotationPriceResolver != null ? quotationPriceResolver
+                : new QuotationPriceResolver();
+    }
 
     @Override
     @Transactional
@@ -87,7 +188,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
             throw new AppException(PurchasingErrorCode.SUPPLIER_NOT_ACTIVE, supplier.getSupplierName());
         }
 
-        if (request.getExpectedDate() != null && request.getExpectedDate().isBefore(LocalDate.now())) {
+        if (request.getExpectedDate() != null && request.getExpectedDate().isBefore(LocalDate.now(purchasingClock))) {
             throw new AppException(
                     com.aquasuite.ims.exception.CommonErrorCode.INVALID_REQUEST_PARAM,
                     "Ngày dự kiến nhận không được ở trong quá khứ");
@@ -114,9 +215,12 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                 .poCode(poCodeGenerator.generatePoCode())
                 .supplierId(supplier.getSupplierId())
                 .warehouseId(request.getWarehouseId())
-                .warehouseCode(request.getWarehouseCode() != null && !request.getWarehouseCode().isBlank() ? request.getWarehouseCode().trim() : "WH_MAIN")
+                .warehouseCode(request.getWarehouseCode() != null && !request.getWarehouseCode().isBlank()
+
+                        ? request.getWarehouseCode().trim()
+                        : "WH_MAIN")
                 .status(PurchaseOrderStatus.DRAFT)
-                .orderDate(LocalDate.now())
+                .orderDate(LocalDate.now(purchasingClock))
                 .expectedDate(request.getExpectedDate())
                 .note(request.getNote())
                 .totalAmount(BigDecimal.ZERO)
@@ -163,7 +267,14 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         PurchaseOrder po = purchaseOrderRepository.findById(purchaseOrderId)
                 .orElseThrow(() -> new AppException(PurchasingErrorCode.PO_NOT_FOUND));
         Supplier supplier = supplierRepository.findById(po.getSupplierId()).orElse(null);
-        return mapToDetailResponse(po, supplier);
+        List<String> warnings = Collections.emptyList();
+        if (po.getSupplierContractId() != null
+                && po.getStatus() == PurchaseOrderStatus.DRAFT
+                && supplierContractRepository != null) {
+            SupplierContract contract = supplierContractRepository.findById(po.getSupplierContractId()).orElse(null);
+            warnings = computeContractWarnings(contract, po, po.getTotalAmount());
+        }
+        return mapToDetailResponse(po, supplier, warnings);
     }
 
     @Override
@@ -192,6 +303,11 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         if (request.getItems() == null || request.getItems().isEmpty()) {
             throw new AppException(PurchasingErrorCode.PO_ITEMS_EMPTY);
         }
+
+        boolean isContractPo = po.getSupplierContractId() != null;
+        SupplierContract linkedContract = (isContractPo && supplierContractRepository != null)
+                ? supplierContractRepository.findById(po.getSupplierContractId()).orElse(null)
+                : null;
 
         // Duplicate SKU check
         Set<UUID> seenVariants = new HashSet<>();
@@ -229,6 +345,66 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                 throw new AppException(PurchasingErrorCode.INVALID_QUANTITY, skuDto.sku());
             }
 
+            PurchaseOrderItem existingItem = existingItemsByVariant.get(itemReq.getVariantId());
+
+            if (isContractPo) {
+                ContractPriceResolver.ResolvedContractMatch contractMatch = null;
+                if (linkedContract != null && contractPriceResolver != null) {
+                    ContractPriceResolver.ContractLineResolution resolution =
+                            contractPriceResolver.resolveForVariant(linkedContract, skuDto.variantId());
+                    if (resolution.match().isEmpty()) {
+                        throw new AppException(PurchasingErrorCode.PO_CONTRACT_SKU_NOT_ALLOWED, skuDto.sku());
+                    }
+                    contractMatch = resolution.match().get();
+                } else if (existingItem == null) {
+                    throw new AppException(PurchasingErrorCode.PO_CONTRACT_SKU_NOT_ALLOWED, skuDto.sku());
+                }
+
+                // Khóa đơn giá hợp đồng: bỏ qua mọi unitCost client gửi lên
+                BigDecimal lockedUnitCost = (existingItem != null && existingItem.getUnitCost() != null)
+                        ? existingItem.getUnitCost()
+                        : (contractMatch != null ? contractMatch.resolvedUnitCost() : null);
+                UUID sourceContractItemId = (existingItem != null && existingItem.getSourceContractItemId() != null)
+                        ? existingItem.getSourceContractItemId()
+                        : (contractMatch != null ? contractMatch.sourceItem().getSupplierContractItemId() : null);
+
+                BigDecimal lineTotal = lockedUnitCost != null
+                        ? calculator.calculateLineTotal(itemReq.getQuantity(), lockedUnitCost)
+                        : null;
+                if (lineTotal != null) {
+                    totalAmount = totalAmount.add(lineTotal);
+                }
+
+                if (existingItem != null) {
+                    existingItem.setPriceSource(PoPriceSource.CONTRACT);
+                    existingItem.setSourceContractItemId(sourceContractItemId);
+                    existingItem.setQuantityOrdered(itemReq.getQuantity());
+                    existingItem.setUnitCost(lockedUnitCost);
+                    existingItem.setLineTotal(lineTotal);
+                    existingItem.setSortOrder(sortOrder++);
+                    existingItem.setSku(skuDto.sku());
+                    existingItem.setProductName(skuDto.productName() != null ? skuDto.productName() : skuDto.variantName());
+                    existingItem.setUnit(skuDto.unit() != null ? skuDto.unit() : "cái");
+                } else {
+                    PurchaseOrderItem newItem = PurchaseOrderItem.builder()
+                            .variantId(skuDto.variantId())
+                            .sku(skuDto.sku())
+                            .productName(skuDto.productName() != null ? skuDto.productName() : skuDto.variantName())
+                            .unit(skuDto.unit() != null ? skuDto.unit() : "cái")
+                            .quantityOrdered(itemReq.getQuantity())
+                            .quantityReceived(BigDecimal.ZERO)
+                            .unitCost(lockedUnitCost)
+                            .lineTotal(lineTotal)
+                            .priceSource(PoPriceSource.CONTRACT)
+                            .sourceContractItemId(sourceContractItemId)
+                            .sortOrder(sortOrder++)
+                            .build();
+                    po.addItem(newItem);
+                }
+                updatedVariantIds.add(itemReq.getVariantId());
+                continue;
+            }
+
             BigDecimal unitCost = itemReq.getUnitCost();
             BigDecimal lineTotal = null;
             if (unitCost != null) {
@@ -239,8 +415,14 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                 totalAmount = totalAmount.add(lineTotal);
             }
 
-            PurchaseOrderItem existingItem = existingItemsByVariant.get(itemReq.getVariantId());
             if (existingItem != null) {
+                boolean unitCostChanged = existingItem.getUnitCost() == null
+                        ? unitCost != null
+                        : unitCost == null || existingItem.getUnitCost().compareTo(unitCost) != 0;
+                if (existingItem.getPriceSource() == PoPriceSource.QUOTATION && unitCostChanged) {
+                    existingItem.setPriceSource(PoPriceSource.MANUAL);
+                    existingItem.setSourceQuotationItemId(null);
+                }
                 existingItem.setQuantityOrdered(itemReq.getQuantity());
                 existingItem.setUnitCost(unitCost);
                 existingItem.setLineTotal(lineTotal);
@@ -275,7 +457,10 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
 
         PurchaseOrder updatedPo = purchaseOrderRepository.save(po);
         Supplier supplier = supplierRepository.findById(po.getSupplierId()).orElse(null);
-        return mapToDetailResponse(updatedPo, supplier);
+        List<String> warnings = isContractPo
+                ? computeContractWarnings(linkedContract, updatedPo, totalAmount)
+                : Collections.emptyList();
+        return mapToDetailResponse(updatedPo, supplier, warnings);
     }
 
     @Override
@@ -340,15 +525,14 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         Map<UUID, Supplier> supplierMap = supplierRepository.findAllById(supplierIds).stream()
                 .collect(Collectors.toMap(Supplier::getSupplierId, Function.identity(), (a, b) -> a));
 
-        Set<UUID> userIds = page.getContent().stream()
+        Set<UUID> createdByIds = page.getContent().stream()
                 .map(PurchaseOrder::getCreatedBy)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
         Map<UUID, String> userNameMap = new HashMap<>();
-        for (UUID uid : userIds) {
+        for (UUID uid : createdByIds) {
             userNameMap.put(uid, getUserNameSafely(uid));
         }
-
         return PageResponse.from(page, po -> {
             Supplier supp = supplierMap.get(po.getSupplierId());
             return PurchaseOrderListItemResponse.builder()
@@ -359,6 +543,9 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                     .supplierCode(supp != null ? supp.getSupplierCode() : null)
                     .warehouseCode(po.getWarehouseCode())
                     .status(po.getStatus())
+                    .supplierQuotationId(po.getSupplierQuotationId())
+                    .supplierContractId(po.getSupplierContractId())
+                    .paymentType(po.getPaymentType())
                     .orderDate(po.getOrderDate())
                     .expectedDate(po.getExpectedDate())
                     .totalAmount(po.getTotalAmount())
@@ -374,15 +561,39 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
     public PurchaseOrderResponse confirmPurchaseOrder(UUID purchaseOrderId) {
         log.info("Confirming PO: {}", purchaseOrderId);
 
-        PurchaseOrder po = purchaseOrderRepository.findById(purchaseOrderId)
+        PurchaseOrder initialPo = purchaseOrderRepository.findById(purchaseOrderId)
                 .orElseThrow(() -> new AppException(PurchasingErrorCode.PO_NOT_FOUND));
 
-        if (po.getStatus() != PurchaseOrderStatus.DRAFT) {
+        if (initialPo.getStatus() != PurchaseOrderStatus.DRAFT) {
             throw new AppException(PurchasingErrorCode.PO_CANNOT_CONFIRM_STATUS);
         }
 
-        Supplier supplier = supplierRepository.findById(po.getSupplierId())
-                .orElseThrow(() -> new AppException(PurchasingErrorCode.SUPPLIER_NOT_FOUND, po.getSupplierId()));
+        SupplierContract lockedContract = null;
+        final PurchaseOrder po;
+        if (initialPo.getSupplierContractId() != null) {
+            if (supplierContractRepository == null || contractPriceResolver == null || contractUsageQuery == null) {
+                throw new IllegalStateException("Contract dependencies are not configured");
+            }
+            // Thứ tự khóa cố định: PO trước -> Hợp đồng sau để tránh deadlock
+            po = purchaseOrderRepository.findByIdForUpdate(purchaseOrderId)
+                    .orElseThrow(() -> new AppException(PurchasingErrorCode.PO_NOT_FOUND));
+            if (po.getStatus() != PurchaseOrderStatus.DRAFT) {
+                throw new AppException(PurchasingErrorCode.PO_CANNOT_CONFIRM_STATUS);
+            }
+            final UUID contractId = po.getSupplierContractId();
+            lockedContract = supplierContractRepository.findByIdForUpdate(contractId)
+                    .orElseThrow(() -> new AppException(PurchasingErrorCode.SC_NOT_FOUND, contractId));
+            if (!Objects.equals(po.getSupplierId(), lockedContract.getSupplierId())) {
+                throw new AppException(PurchasingErrorCode.PO_CONTRACT_NOT_EFFECTIVE, "SUPPLIER_MISMATCH");
+            }
+            contractPriceResolver.assertContractUsableForPo(lockedContract, LocalDate.now(purchasingClock));
+        } else {
+            po = initialPo;
+        }
+
+        final UUID supplierId = po.getSupplierId();
+        Supplier supplier = supplierRepository.findById(supplierId)
+                .orElseThrow(() -> new AppException(PurchasingErrorCode.SUPPLIER_NOT_FOUND, supplierId));
 
         if (supplier.getStatus() != SupplierStatus.ACTIVE) {
             throw new AppException(PurchasingErrorCode.SUPPLIER_NOT_ACTIVE, supplier.getSupplierName());
@@ -394,6 +605,10 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
 
         List<UUID> variantIds = po.getItems().stream().map(PurchaseOrderItem::getVariantId).toList();
         Map<UUID, CatalogSkuSummaryDto> skuMap = catalogApi.getSkuSummaries(variantIds);
+
+        // Kiểm tra lại hiệu lực báo giá liên kết lúc Confirm (phòng báo giá hết hạn
+        // hoặc bị lưu trữ trong lúc PO còn nháp)
+        SupplierQuotation linkedQuotation = revalidateLinkedQuotationOnConfirm(po);
 
         BigDecimal totalAmount = BigDecimal.ZERO;
         for (PurchaseOrderItem item : po.getItems()) {
@@ -413,15 +628,521 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
             totalAmount = totalAmount.add(lineTotal);
         }
 
+        if (lockedContract != null) {
+            validateContractCapOnConfirm(lockedContract, po, totalAmount);
+        }
+
         po.setTotalAmount(totalAmount);
         po.setStatus(PurchaseOrderStatus.CONFIRMED);
+        //
         po.setConfirmedBy(iamApi.getCurrentUserId());
         po.setConfirmedAt(OffsetDateTime.now());
+        //
 
         PurchaseOrder confirmedPo = purchaseOrderRepository.save(po);
         syncSupplierProductsFromConfirmedPo(po.getSupplierId(), po.getItems(), skuMap);
+
+        if (linkedQuotation != null && linkedQuotation.getRfqId() != null && rfqService != null) {
+            rfqService.closeWhenPoConfirmed(linkedQuotation.getRfqId());
+        }
+
+        //
         log.info("PO confirmed successfully: {}", confirmedPo.getPoCode());
         return mapToDetailResponse(confirmedPo, supplier);
+        //
+
+    }
+
+    private SupplierQuotation revalidateLinkedQuotationOnConfirm(PurchaseOrder po) {
+        boolean hasQuotationSourcedItem = po.getItems().stream()
+                .anyMatch(
+                        it -> it.getPriceSource() == PoPriceSource.QUOTATION || it.getSourceQuotationItemId() != null);
+        if (po.getSupplierQuotationId() == null && !hasQuotationSourcedItem) {
+            return null;
+        }
+        if (supplierQuotationRepository == null || po.getSupplierQuotationId() == null) {
+            return null;
+        }
+        SupplierQuotation sq = supplierQuotationRepository.findById(po.getSupplierQuotationId())
+                .orElseThrow(() -> new AppException(PurchasingErrorCode.PO_QUOTATION_NO_LONGER_VALID));
+        if (sq.getStatus() != SupplierQuotationStatus.ACCEPTED
+                || (sq.getValidUntil() != null && sq.getValidUntil().isBefore(LocalDate.now(purchasingClock)))) {
+            throw new AppException(PurchasingErrorCode.PO_QUOTATION_NO_LONGER_VALID);
+        }
+        return sq;
+    }
+
+    @Override
+    @Transactional
+    public ApplyQuotationResultResponse createDraftFromQuotation(CreatePoFromQuotationRequest request) {
+        if (supplierQuotationRepository == null) {
+            throw new IllegalStateException("SupplierQuotationRepository is not configured");
+        }
+        SupplierQuotation sq = supplierQuotationRepository.findById(request.getSupplierQuotationId())
+                .orElseThrow(
+                        () -> new AppException(PurchasingErrorCode.SQ_NOT_FOUND, request.getSupplierQuotationId()));
+
+        quotationPriceResolver.assertQuotationUsableForPo(sq, LocalDate.now(purchasingClock));
+
+        if (purchaseOrderRepository.existsBySupplierQuotationIdAndStatusNot(
+                sq.getSupplierQuotationId(), PurchaseOrderStatus.CANCELLED)) {
+            throw new AppException(PurchasingErrorCode.PO_QUOTATION_ALREADY_LINKED);
+        }
+
+        Supplier supplier = supplierRepository.findById(sq.getSupplierId())
+                .orElseThrow(() -> new AppException(PurchasingErrorCode.SUPPLIER_NOT_FOUND, sq.getSupplierId()));
+        if (supplier.getStatus() != SupplierStatus.ACTIVE) {
+            throw new AppException(PurchasingErrorCode.SUPPLIER_NOT_ACTIVE, supplier.getSupplierName());
+        }
+
+        List<CreatePoFromQuotationRequest.PoQuotationLineRequest> lineRequests = (request.getItems() != null
+                && !request.getItems().isEmpty())
+                        ? request.getItems()
+                        : buildDefaultLinesFromQuotation(sq);
+
+        if (lineRequests.isEmpty()) {
+            throw new AppException(PurchasingErrorCode.PO_QUOTATION_NO_APPLICABLE_ITEMS);
+        }
+
+        Set<UUID> seenVariants = new HashSet<>();
+        List<UUID> requestedVariantIds = new ArrayList<>();
+        for (CreatePoFromQuotationRequest.PoQuotationLineRequest line : lineRequests) {
+            if (!seenVariants.add(line.getVariantId())) {
+                throw new AppException(PurchasingErrorCode.DUPLICATE_SKU_IN_PO, line.getVariantId());
+            }
+            requestedVariantIds.add(line.getVariantId());
+        }
+
+        Map<UUID, CatalogSkuSummaryDto> skuMap = catalogApi.getSkuSummaries(requestedVariantIds);
+        String warehouseCode = (request.getWarehouseCode() != null && !request.getWarehouseCode().isBlank())
+                ? request.getWarehouseCode().trim()
+                : "WH_MAIN";
+
+        PurchaseOrder po = PurchaseOrder.builder()
+                .purchaseOrderId(UUID.randomUUID())
+                .poCode(poCodeGenerator.generatePoCode())
+                .supplierId(supplier.getSupplierId())
+                .supplierQuotationId(sq.getSupplierQuotationId())
+                .warehouseCode(warehouseCode)
+                .status(PurchaseOrderStatus.DRAFT)
+                .orderDate(LocalDate.now(purchasingClock))
+                .expectedDate(request.getExpectedDate() != null
+                        ? request.getExpectedDate()
+                        : (sq.getLeadTimeDays() != null ? LocalDate.now(purchasingClock).plusDays(sq.getLeadTimeDays())
+                                : null))
+                .note(request.getNote() != null ? request.getNote().trim() : null)
+                .createdBy(iamApi.getCurrentUserId())
+                .build();
+
+        List<ApplyQuotationResultResponse.AppliedQuotationItemInfo> applied = new ArrayList<>();
+        List<ApplyQuotationResultResponse.SkippedQuotationItemInfo> skipped = new ArrayList<>();
+        BigDecimal totalAmount = BigDecimal.ZERO;
+        int sortOrder = 0;
+
+        for (CreatePoFromQuotationRequest.PoQuotationLineRequest line : lineRequests) {
+            CatalogSkuSummaryDto skuDto = skuMap.get(line.getVariantId());
+            if (skuDto == null) {
+                throw new AppException(PurchasingErrorCode.SKU_NOT_FOUND, line.getVariantId());
+            }
+            String unit = (skuDto.unit() != null && !skuDto.unit().isBlank()) ? skuDto.unit() : "cái";
+            if (!calculator.isValidQuantity(line.getQuantity(), unit)) {
+                throw new AppException(PurchasingErrorCode.INVALID_QUANTITY, skuDto.sku());
+            }
+
+            QuotationPriceResolver.LineResolution res = quotationPriceResolver.resolveForVariant(
+                    sq, skuDto.variantId(), line.getQuantity());
+            if (res.match().isEmpty()) {
+                skipped.add(ApplyQuotationResultResponse.SkippedQuotationItemInfo.builder()
+                        .variantId(skuDto.variantId())
+                        .sku(skuDto.sku())
+                        .reason(res.skipReason())
+                        .build());
+                continue;
+            }
+
+            QuotationPriceResolver.ResolvedMatch match = res.match().get();
+            BigDecimal lineTotal = calculator.calculateLineTotal(line.getQuantity(), match.resolvedUnitCost());
+            totalAmount = totalAmount.add(lineTotal);
+
+            po.addItem(PurchaseOrderItem.builder()
+                    .variantId(skuDto.variantId())
+                    .sku(skuDto.sku())
+                    .productName(skuDto.productName() != null ? skuDto.productName() : skuDto.variantName())
+                    .unit(unit)
+                    .quantityOrdered(line.getQuantity())
+                    .quantityReceived(BigDecimal.ZERO)
+                    .unitCost(match.resolvedUnitCost())
+                    .lineTotal(lineTotal)
+                    .sourceQuotationItemId(match.sourceItem().getSupplierQuotationItemId())
+                    .priceSource(PoPriceSource.QUOTATION)
+                    .sortOrder(sortOrder++)
+                    .build());
+
+            applied.add(ApplyQuotationResultResponse.AppliedQuotationItemInfo.builder()
+                    .variantId(skuDto.variantId())
+                    .sku(skuDto.sku())
+                    .sourceQuotationItemId(match.sourceItem().getSupplierQuotationItemId())
+                    .resolvedUnitCost(match.resolvedUnitCost())
+                    .appliedMinQty(match.sourceItem().getMinQty())
+                    .build());
+        }
+
+        if (applied.isEmpty()) {
+            throw new AppException(PurchasingErrorCode.PO_QUOTATION_NO_APPLICABLE_ITEMS);
+        }
+
+        po.setTotalAmount(totalAmount);
+        PurchaseOrder saved = purchaseOrderRepository.save(po);
+        return ApplyQuotationResultResponse.builder()
+                .purchaseOrder(mapToDetailResponse(saved, supplier))
+                .appliedItems(applied)
+                .skippedItems(skipped)
+                .build();
+    }
+
+    @Override
+    @Transactional
+    public ApplyContractResultResponse createDraftFromContract(CreatePoFromContractRequest request) {
+        if (supplierContractRepository == null || contractPriceResolver == null) {
+            throw new IllegalStateException("Contract dependencies are not configured");
+        }
+        SupplierContract contract = supplierContractRepository.findById(request.getSupplierContractId())
+                .orElseThrow(() -> new AppException(PurchasingErrorCode.SC_NOT_FOUND, request.getSupplierContractId()));
+        LocalDate today = LocalDate.now(purchasingClock);
+        contractPriceResolver.assertContractUsableForPo(contract, today);
+
+        Supplier supplier = supplierRepository.findById(contract.getSupplierId())
+                .orElseThrow(() -> new AppException(PurchasingErrorCode.SUPPLIER_NOT_FOUND, contract.getSupplierId()));
+        if (supplier.getStatus() != SupplierStatus.ACTIVE) {
+            throw new AppException(PurchasingErrorCode.SUPPLIER_NOT_ACTIVE, supplier.getSupplierName());
+        }
+
+        // Gộp dòng trùng variantId theo đúng rule tạo PO từ hợp đồng
+        Map<UUID, BigDecimal> mergedQtyByVariant = new LinkedHashMap<>();
+        for (CreatePoFromContractRequest.PoContractLineRequest line : request.getItems()) {
+            mergedQtyByVariant.merge(line.getVariantId(), line.getQuantity(), BigDecimal::add);
+        }
+        if (mergedQtyByVariant.isEmpty()) {
+            throw new AppException(PurchasingErrorCode.PO_ITEMS_EMPTY);
+        }
+
+        Map<UUID, CatalogSkuSummaryDto> skuMap = catalogApi.getSkuSummaries(new ArrayList<>(mergedQtyByVariant.keySet()));
+        String warehouseCode = (request.getWarehouseCode() != null && !request.getWarehouseCode().isBlank())
+                ? request.getWarehouseCode().trim()
+                : "WH_MAIN";
+
+        if (request.getExpectedDate() != null && request.getExpectedDate().isBefore(today)) {
+            throw new AppException(
+                    com.aquasuite.ims.exception.CommonErrorCode.INVALID_REQUEST_PARAM,
+                    "Ngày dự kiến nhận không được trước ngày đặt hàng");
+        }
+
+        PurchaseOrder po = PurchaseOrder.builder()
+                .purchaseOrderId(UUID.randomUUID())
+                .poCode(poCodeGenerator.generatePoCode())
+                .supplierId(supplier.getSupplierId())
+                .supplierContractId(contract.getSupplierContractId())
+                .paymentType(contract.getPaymentType())
+                .paymentDays(contract.getPaymentDays())
+                .paymentDueDate(contract.getPaymentDueDate())
+                .warehouseCode(warehouseCode)
+                .status(PurchaseOrderStatus.DRAFT)
+                .orderDate(today)
+                .expectedDate(request.getExpectedDate())
+                .note(request.getNote() != null ? request.getNote().trim() : null)
+                .createdBy(iamApi.getCurrentUserId())
+                .build();
+
+        List<ApplyContractResultResponse.AppliedContractItemInfo> applied = new ArrayList<>();
+        List<ApplyContractResultResponse.SkippedContractItemInfo> skipped = new ArrayList<>();
+        BigDecimal totalAmount = BigDecimal.ZERO;
+        int sortOrder = 0;
+
+        for (Map.Entry<UUID, BigDecimal> entry : mergedQtyByVariant.entrySet()) {
+            UUID variantId = entry.getKey();
+            BigDecimal qty = entry.getValue();
+            CatalogSkuSummaryDto skuDto = skuMap.get(variantId);
+            if (skuDto == null) {
+                throw new AppException(PurchasingErrorCode.SKU_NOT_FOUND, variantId);
+            }
+            if (!"ACTIVE".equalsIgnoreCase(skuDto.status())) {
+                throw new AppException(PurchasingErrorCode.SKU_NOT_ACTIVE, skuDto.sku());
+            }
+            String unit = (skuDto.unit() != null && !skuDto.unit().isBlank()) ? skuDto.unit() : "cái";
+            if (!calculator.isValidQuantity(qty, unit)) {
+                throw new AppException(PurchasingErrorCode.INVALID_QUANTITY, skuDto.sku());
+            }
+
+            ContractPriceResolver.ContractLineResolution resolution =
+                    contractPriceResolver.resolveForVariant(contract, skuDto.variantId());
+            if (resolution.match().isEmpty()) {
+                skipped.add(ApplyContractResultResponse.SkippedContractItemInfo.builder()
+                        .variantId(skuDto.variantId())
+                        .sku(skuDto.sku())
+                        .reason(resolution.skipReason())
+                        .build());
+                continue;
+            }
+
+            ContractPriceResolver.ResolvedContractMatch match = resolution.match().get();
+            BigDecimal lineTotal = calculator.calculateLineTotal(qty, match.resolvedUnitCost());
+            totalAmount = totalAmount.add(lineTotal);
+
+            po.addItem(PurchaseOrderItem.builder()
+                    .variantId(skuDto.variantId())
+                    .sku(skuDto.sku())
+                    .productName(skuDto.productName() != null ? skuDto.productName() : skuDto.variantName())
+                    .unit(unit)
+                    .quantityOrdered(qty)
+                    .quantityReceived(BigDecimal.ZERO)
+                    .unitCost(match.resolvedUnitCost())
+                    .lineTotal(lineTotal)
+                    .sourceContractItemId(match.sourceItem().getSupplierContractItemId())
+                    .priceSource(PoPriceSource.CONTRACT)
+                    .sortOrder(sortOrder++)
+                    .build());
+
+            applied.add(ApplyContractResultResponse.AppliedContractItemInfo.builder()
+                    .variantId(skuDto.variantId())
+                    .sku(skuDto.sku())
+                    .sourceContractItemId(match.sourceItem().getSupplierContractItemId())
+                    .resolvedUnitCost(match.resolvedUnitCost())
+                    .build());
+        }
+
+        if (applied.isEmpty()) {
+            String firstSku = skipped.isEmpty() ? "" : skipped.get(0).sku();
+            throw new AppException(PurchasingErrorCode.PO_CONTRACT_SKU_NOT_ALLOWED, firstSku);
+        }
+
+        po.setTotalAmount(totalAmount);
+        PurchaseOrder saved = purchaseOrderRepository.save(po);
+        List<String> warnings = computeContractWarnings(contract, saved, totalAmount);
+
+        return ApplyContractResultResponse.builder()
+                .purchaseOrder(mapToDetailResponse(saved, supplier, warnings))
+                .appliedItems(applied)
+                .skippedItems(skipped)
+                .warnings(warnings)
+                .build();
+    }
+
+    private void validateContractCapOnConfirm(
+            SupplierContract contract,
+            PurchaseOrder po,
+            BigDecimal totalAmount) {
+        Map<UUID, SupplierContractItem> contractItemByVariant = new HashMap<>();
+        if (contract.getItems() != null) {
+            for (SupplierContractItem ci : contract.getItems()) {
+                contractItemByVariant.put(ci.getVariantId(), ci);
+            }
+        }
+
+        Map<UUID, BigDecimal> poQtyByVariant = new LinkedHashMap<>();
+        Map<UUID, String> skuByVariant = new HashMap<>();
+        for (PurchaseOrderItem item : po.getItems()) {
+            if (!contractItemByVariant.containsKey(item.getVariantId())) {
+                throw new AppException(PurchasingErrorCode.PO_CONTRACT_SKU_NOT_ALLOWED, item.getSku());
+            }
+            poQtyByVariant.merge(item.getVariantId(), item.getQuantityOrdered(), BigDecimal::add);
+            skuByVariant.putIfAbsent(item.getVariantId(), item.getSku());
+        }
+
+        ContractUsageQuery.ContractConsumptionSnapshot snap = contractUsageQuery.computeConsumption(contract);
+        for (Map.Entry<UUID, BigDecimal> entry : poQtyByVariant.entrySet()) {
+            UUID variantId = entry.getKey();
+            BigDecimal requestedQty = entry.getValue();
+            SupplierContractItem ci = contractItemByVariant.get(variantId);
+            if (ci != null && ci.getContractQty() != null) {
+                BigDecimal alreadyConsumed = snap.consumedQtyByVariant().getOrDefault(variantId, BigDecimal.ZERO);
+                if (alreadyConsumed.add(requestedQty).compareTo(ci.getContractQty()) > 0) {
+                    BigDecimal remaining = ci.getContractQty().subtract(alreadyConsumed).max(BigDecimal.ZERO);
+                    throw new AppException(
+                            PurchasingErrorCode.PO_CONTRACT_CAP_EXCEEDED,
+                            String.format("SKU %s vượt số lượng hợp đồng (còn lại: %s)",
+                                    skuByVariant.get(variantId),
+                                    remaining.stripTrailingZeros().toPlainString()));
+                }
+            }
+        }
+
+        if (contract.getMaxTotalAmount() != null
+                && totalAmount != null
+                && snap.consumedAmount().add(totalAmount).compareTo(contract.getMaxTotalAmount()) > 0) {
+            BigDecimal remainingAmt = contract.getMaxTotalAmount().subtract(snap.consumedAmount()).max(BigDecimal.ZERO);
+            throw new AppException(
+                    PurchasingErrorCode.PO_CONTRACT_CAP_EXCEEDED,
+                    String.format("Tổng tiền đơn vượt hạn mức hợp đồng (còn lại: %s VND)",
+                            remainingAmt.stripTrailingZeros().toPlainString()));
+        }
+    }
+
+    private List<String> computeContractWarnings(
+            SupplierContract contract,
+            PurchaseOrder po,
+            BigDecimal totalAmount) {
+        if (contract == null || po == null || contractUsageQuery == null) {
+            return Collections.emptyList();
+        }
+        List<String> warnings = new ArrayList<>();
+        ContractUsageQuery.ContractConsumptionSnapshot snap = contractUsageQuery.computeConsumption(contract);
+
+        Map<UUID, SupplierContractItem> contractItemByVariant = new HashMap<>();
+        if (contract.getItems() != null) {
+            for (SupplierContractItem ci : contract.getItems()) {
+                contractItemByVariant.put(ci.getVariantId(), ci);
+            }
+        }
+
+        if (po.getItems() != null) {
+            Map<UUID, BigDecimal> draftQtyByVariant = new LinkedHashMap<>();
+            Map<UUID, String> skuByVariant = new HashMap<>();
+            for (PurchaseOrderItem item : po.getItems()) {
+                draftQtyByVariant.merge(item.getVariantId(), item.getQuantityOrdered(), BigDecimal::add);
+                skuByVariant.putIfAbsent(item.getVariantId(), item.getSku());
+            }
+            for (Map.Entry<UUID, BigDecimal> entry : draftQtyByVariant.entrySet()) {
+                SupplierContractItem ci = contractItemByVariant.get(entry.getKey());
+                if (ci != null && ci.getContractQty() != null) {
+                    BigDecimal consumed = snap.consumedQtyByVariant().getOrDefault(entry.getKey(), BigDecimal.ZERO);
+                    BigDecimal remaining = ci.getContractQty().subtract(consumed).max(BigDecimal.ZERO);
+                    if (consumed.add(entry.getValue()).compareTo(ci.getContractQty()) > 0) {
+                        warnings.add(String.format(
+                                "Cảnh báo: SKU %s đang đặt %s vượt số lượng còn lại trên hợp đồng (%s)",
+                                skuByVariant.get(entry.getKey()),
+                                entry.getValue().stripTrailingZeros().toPlainString(),
+                                remaining.stripTrailingZeros().toPlainString()));
+                    }
+                }
+            }
+        }
+
+        if (contract.getMaxTotalAmount() != null
+                && totalAmount != null
+                && snap.consumedAmount().add(totalAmount).compareTo(contract.getMaxTotalAmount()) > 0) {
+            BigDecimal remainingAmt = contract.getMaxTotalAmount().subtract(snap.consumedAmount()).max(BigDecimal.ZERO);
+            warnings.add(String.format(
+                    "Cảnh báo: Tổng tiền đơn (%s VND) vượt hạn mức giá trị còn lại của hợp đồng (%s VND)",
+                    totalAmount.stripTrailingZeros().toPlainString(),
+                    remainingAmt.stripTrailingZeros().toPlainString()));
+        }
+        return warnings;
+    }
+
+    @Override
+    @Transactional
+    public ApplyQuotationResultResponse applyQuotationToDraft(
+            UUID purchaseOrderId,
+            ApplyQuotationToPoRequest request) {
+        if (supplierQuotationRepository == null) {
+            throw new IllegalStateException("SupplierQuotationRepository is not configured");
+        }
+        PurchaseOrder po = purchaseOrderRepository.findById(purchaseOrderId)
+                .orElseThrow(() -> new AppException(PurchasingErrorCode.PO_NOT_FOUND));
+        if (po.getStatus() != PurchaseOrderStatus.DRAFT) {
+            throw new AppException(PurchasingErrorCode.PO_CANNOT_EDIT);
+        }
+        if (!Objects.equals(po.getVersion(), request.getVersion())) {
+            throw new AppException(PurchasingErrorCode.PO_VERSION_CONFLICT);
+        }
+        if (po.getSupplierContractId() != null) {
+            throw new AppException(PurchasingErrorCode.PO_CONTRACT_PRICE_LOCKED);
+        }
+
+        SupplierQuotation sq = supplierQuotationRepository.findById(request.getSupplierQuotationId())
+                .orElseThrow(
+                        () -> new AppException(PurchasingErrorCode.SQ_NOT_FOUND, request.getSupplierQuotationId()));
+        quotationPriceResolver.assertQuotationUsableForPo(sq, LocalDate.now(purchasingClock));
+
+        if (!Objects.equals(po.getSupplierId(), sq.getSupplierId())) {
+            throw new AppException(PurchasingErrorCode.PO_QUOTATION_SUPPLIER_MISMATCH);
+        }
+        if (po.getSupplierQuotationId() != null
+                && !Objects.equals(po.getSupplierQuotationId(), sq.getSupplierQuotationId())) {
+            throw new AppException(PurchasingErrorCode.PO_QUOTATION_ALREADY_LINKED);
+        }
+        if (po.getSupplierQuotationId() == null
+                && purchaseOrderRepository.existsBySupplierQuotationIdAndStatusNot(
+                        sq.getSupplierQuotationId(), PurchaseOrderStatus.CANCELLED)) {
+            throw new AppException(PurchasingErrorCode.PO_QUOTATION_ALREADY_LINKED);
+        }
+
+        List<ApplyQuotationResultResponse.AppliedQuotationItemInfo> applied = new ArrayList<>();
+        List<ApplyQuotationResultResponse.SkippedQuotationItemInfo> skipped = new ArrayList<>();
+        BigDecimal totalAmount = BigDecimal.ZERO;
+
+        for (PurchaseOrderItem item : po.getItems()) {
+            QuotationPriceResolver.LineResolution res = quotationPriceResolver.resolveForVariant(
+                    sq, item.getVariantId(), item.getQuantityOrdered());
+            if (res.match().isPresent()) {
+                QuotationPriceResolver.ResolvedMatch match = res.match().get();
+                item.setUnitCost(match.resolvedUnitCost());
+                BigDecimal lineTotal = calculator.calculateLineTotal(item.getQuantityOrdered(),
+                        match.resolvedUnitCost());
+                item.setLineTotal(lineTotal);
+                item.setSourceQuotationItemId(match.sourceItem().getSupplierQuotationItemId());
+                item.setPriceSource(PoPriceSource.QUOTATION);
+                applied.add(ApplyQuotationResultResponse.AppliedQuotationItemInfo.builder()
+                        .variantId(item.getVariantId())
+                        .sku(item.getSku())
+                        .sourceQuotationItemId(match.sourceItem().getSupplierQuotationItemId())
+                        .resolvedUnitCost(match.resolvedUnitCost())
+                        .appliedMinQty(match.sourceItem().getMinQty())
+                        .build());
+            } else {
+                skipped.add(ApplyQuotationResultResponse.SkippedQuotationItemInfo.builder()
+                        .variantId(item.getVariantId())
+                        .sku(item.getSku())
+                        .reason(res.skipReason())
+                        .build());
+            }
+            if (item.getLineTotal() != null) {
+                totalAmount = totalAmount.add(item.getLineTotal());
+            }
+        }
+
+        if (!applied.isEmpty()) {
+            po.setSupplierQuotationId(sq.getSupplierQuotationId());
+        }
+        po.setTotalAmount(totalAmount);
+        PurchaseOrder saved = purchaseOrderRepository.save(po);
+        Supplier supplier = supplierRepository.findById(saved.getSupplierId()).orElse(null);
+
+        return ApplyQuotationResultResponse.builder()
+                .purchaseOrder(mapToDetailResponse(saved, supplier))
+                .appliedItems(applied)
+                .skippedItems(skipped)
+                .build();
+    }
+
+    private List<CreatePoFromQuotationRequest.PoQuotationLineRequest> buildDefaultLinesFromQuotation(
+            SupplierQuotation sq) {
+        Map<UUID, BigDecimal> rfqQtyByItemId = new HashMap<>();
+        if (sq.getRfqId() != null && quotationRequestRepository != null) {
+            quotationRequestRepository.findById(sq.getRfqId()).ifPresent(rfq -> {
+                for (QuotationRequestItem ri : rfq.getItems()) {
+                    rfqQtyByItemId.put(ri.getRfqItemId(), ri.getQuantity());
+                }
+            });
+        }
+
+        Map<UUID, CreatePoFromQuotationRequest.PoQuotationLineRequest> byVariant = new java.util.LinkedHashMap<>();
+        for (SupplierQuotationItem item : sq.getItems()) {
+            if (item.getVariantId() == null || byVariant.containsKey(item.getVariantId())) {
+                continue;
+            }
+            BigDecimal defaultQty = item.getRfqItemId() != null ? rfqQtyByItemId.get(item.getRfqItemId()) : null;
+            if (defaultQty == null || defaultQty.compareTo(BigDecimal.ZERO) <= 0) {
+                BigDecimal conv = item.getConversionFactor() != null ? item.getConversionFactor() : BigDecimal.ONE;
+                BigDecimal minQ = item.getMinQty() != null ? item.getMinQty() : BigDecimal.ONE;
+                defaultQty = minQ.multiply(conv);
+            }
+            byVariant.put(item.getVariantId(), CreatePoFromQuotationRequest.PoQuotationLineRequest.builder()
+                    .variantId(item.getVariantId())
+                    .quantity(defaultQty)
+                    .build());
+        }
+        return new ArrayList<>(byVariant.values());
     }
 
     private void syncSupplierProductsFromConfirmedPo(
@@ -673,15 +1394,27 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
     }
 
     private PurchaseOrderResponse mapToDetailResponse(PurchaseOrder po, Supplier supplier) {
+        return mapToDetailResponse(po, supplier, Collections.emptyList());
+    }
+
+    private PurchaseOrderResponse mapToDetailResponse(
+            PurchaseOrder po,
+            Supplier supplier,
+            List<String> warnings) {
         List<UUID> variantIds = po.getItems() != null
                 ? po.getItems().stream().map(PurchaseOrderItem::getVariantId).toList()
                 : Collections.emptyList();
-        Map<UUID, CatalogSkuSummaryDto> skuMap = variantIds.isEmpty() ? Collections.emptyMap() : catalogApi.getSkuSummaries(variantIds);
+        Map<UUID, CatalogSkuSummaryDto> skuMap = variantIds.isEmpty()
+                ? Collections.emptyMap()
+                : catalogApi.getSkuSummaries(variantIds);
 
         List<SupplierProduct> supplierProducts = supplierProductRepository.findByIdSupplierId(po.getSupplierId());
         Map<UUID, BigDecimal> lastPriceMap = supplierProducts.stream()
                 .filter(sp -> sp.getLastSupplyPrice() != null)
-                .collect(Collectors.toMap(sp -> sp.getId().getProductId(), SupplierProduct::getLastSupplyPrice, (a, b) -> a));
+                .collect(Collectors.toMap(
+                        sp -> sp.getId().getProductId(),
+                        SupplierProduct::getLastSupplyPrice,
+                        (a, b) -> a));
 
         List<PurchaseOrderItemResponse> itemResponses = new ArrayList<>();
         if (po.getItems() != null) {
@@ -702,6 +1435,9 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                         .lineTotal(item.getLineTotal())
                         .sortOrder(item.getSortOrder())
                         .lastSupplyPrice(productId != null ? lastPriceMap.get(productId) : null)
+                        .sourceQuotationItemId(item.getSourceQuotationItemId())
+                        .sourceContractItemId(item.getSourceContractItemId())
+                        .priceSource(item.getPriceSource())
                         .build());
             }
         }
@@ -715,12 +1451,25 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                         .receiptCode(gr.receiptCode())
                         .status(gr.status())
                         .receiptDate(gr.receiptDate())
+                        .paymentDueDate(gr.paymentDueDate())
                         .supplierInvoiceNo(gr.supplierInvoiceNo())
                         .totalAmount(gr.totalAmount())
                         .confirmedAt(gr.confirmedAt())
                         .build());
             }
         }
+
+        String quotationCode = (po.getSupplierQuotationId() != null && supplierQuotationRepository != null)
+                ? supplierQuotationRepository.findById(po.getSupplierQuotationId())
+                        .map(SupplierQuotation::getQuotationCode)
+                        .orElse(null)
+                : null;
+
+        String contractCode = (po.getSupplierContractId() != null && supplierContractRepository != null)
+                ? supplierContractRepository.findById(po.getSupplierContractId())
+                        .map(SupplierContract::getContractCode)
+                        .orElse(null)
+                : null;
 
         return PurchaseOrderResponse.builder()
                 .purchaseOrderId(po.getPurchaseOrderId())
@@ -729,6 +1478,13 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                 .supplierName(supplier != null ? supplier.getSupplierName() : null)
                 .supplierCode(supplier != null ? supplier.getSupplierCode() : null)
                 .supplierPhone(supplier != null ? supplier.getPhone() : null)
+                .supplierQuotationId(po.getSupplierQuotationId())
+                .supplierQuotationCode(quotationCode)
+                .supplierContractId(po.getSupplierContractId())
+                .supplierContractCode(contractCode)
+                .paymentType(po.getPaymentType())
+                .paymentDays(po.getPaymentDays())
+                .paymentDueDate(po.getPaymentDueDate())
                 .warehouseId(po.getWarehouseId())
                 .warehouseCode(po.getWarehouseCode())
                 .status(po.getStatus())
@@ -754,9 +1510,9 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                 .updatedAt(po.getUpdatedAt())
                 .items(itemResponses)
                 .receipts(receiptResponses)
+                .warnings(warnings != null && !warnings.isEmpty() ? warnings : null)
                 .build();
     }
-
     private String getUserNameSafely(UUID userId) {
         if (userId == null) return null;
         try {
@@ -838,10 +1594,12 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                 receivable,
                 po.getWarehouseCode(),
                 po.getSupplierId(),
-                items
+                items,
+                po.getPaymentType(),
+                po.getPaymentDays(),
+                po.getPaymentDueDate()
         );
     }
-
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public String applyGoodsReceipt(UUID purchaseOrderId, Map<UUID, BigDecimal> receivedByPurchaseOrderItemId) {

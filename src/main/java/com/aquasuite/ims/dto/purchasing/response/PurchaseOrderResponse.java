@@ -23,6 +23,13 @@ public class PurchaseOrderResponse {
     private String supplierName;
     private String supplierCode;
     private String supplierPhone;
+    private UUID supplierQuotationId;
+    private String supplierQuotationCode;
+    private UUID supplierContractId;
+    private String supplierContractCode;
+    private com.aquasuite.ims.enums.purchasing.ContractPaymentType paymentType;
+    private Integer paymentDays;
+    private LocalDate paymentDueDate;
     private UUID warehouseId;
     private String warehouseCode;
     private PurchaseOrderStatus status;
@@ -48,4 +55,5 @@ public class PurchaseOrderResponse {
     private OffsetDateTime updatedAt;
     private List<PurchaseOrderItemResponse> items;
     private List<PurchaseOrderReceiptItemResponse> receipts;
+    private List<String> warnings;
 }

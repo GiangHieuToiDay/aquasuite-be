@@ -21,6 +21,8 @@ aquasuite:
   iam:
     dev-seed:
       enabled: false
+  storage:
+    local-fallback: ${AQUASUITE_STORAGE_LOCAL_FALLBACK:false}
   security:
     jwt:
       secret: ${JWT_SECRET:}

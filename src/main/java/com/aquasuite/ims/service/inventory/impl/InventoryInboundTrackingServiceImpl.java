@@ -9,6 +9,7 @@ import com.aquasuite.ims.dto.inventory.response.VariantInboundDetailResponse.Var
 import com.aquasuite.ims.dto.inventory.response.VariantInboundSummaryResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderBriefView;
 import com.aquasuite.ims.dto.purchasing.response.VariantPurchaseOrderLineView;
+import com.aquasuite.ims.dto.purchasing.response.VariantRfqSummaryView;
 import com.aquasuite.ims.entity.inventory.GoodsReceipt;
 import com.aquasuite.ims.entity.inventory.GoodsReceiptItem;
 import com.aquasuite.ims.entity.inventory.Inventory;
@@ -147,6 +148,9 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
                 .findByVariantIdInAndWarehouseCode(uniqueIds, MAIN_WAREHOUSE).stream()
                 .collect(Collectors.toMap(Inventory::getVariantId, Function.identity(), (a, b) -> a));
 
+        Map<UUID, VariantRfqSummaryView> rfqByVariant = poTrackingQueryService
+                .findOpenRfqSummariesByVariantIds(uniqueIds);
+
         List<VariantPurchaseOrderLineView> openLines = poTrackingQueryService.findLinesByVariantIds(uniqueIds, false);
         Map<UUID, List<VariantPurchaseOrderLineView>> linesByVariant = openLines.stream()
                 .collect(Collectors.groupingBy(VariantPurchaseOrderLineView::variantId));
@@ -182,6 +186,7 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
             Inventory inv = invByVariant.get(variantId);
             String hint = computeRestockHint(inv, incomingQty);
             BigDecimal suggestedQty = computeSuggestedOrderQty(inv, incomingQty, hint);
+            VariantRfqSummaryView rfqSummary = rfqByVariant.get(variantId);
 
             result.put(variantId, VariantInboundSummaryResponse.builder()
                     .variantId(variantId)
@@ -191,10 +196,25 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
                     .hasOverduePo(hasOverdue)
                     .suggestedOrderQty(suggestedQty)
                     .restockActionHint(hint)
+                    .openRfqCount(rfqSummary != null ? rfqSummary.openRfqCount() : 0)
+                    .pendingRfqQty(rfqSummary != null ? rfqSummary.pendingRfqQty() : BigDecimal.ZERO)
+                    .rfqState(rfqSummary != null ? rfqSummary.rfqState() : "NONE")
                     .build());
         }
 
         return result;
+    }
+
+    private boolean canViewPurchaseCosts() {
+        UserSummaryDto currentUser = iamApi.getCurrentUser();
+        if (currentUser == null || currentUser.roles() == null) {
+            return true;
+        }
+        return currentUser.roles().stream()
+                .filter(Objects::nonNull)
+                .map(r -> r.toUpperCase(Locale.ROOT))
+                .anyMatch(r -> r.equals("SHOP_OWNER") || r.equals("ROLE_SHOP_OWNER")
+                        || r.equals("ACCOUNTANT") || r.equals("ROLE_ACCOUNTANT"));
     }
 
     @Override
@@ -202,6 +222,8 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
     public VariantInboundDetailResponse getVariantPurchaseOrders(UUID variantId, boolean includeCompleted) {
         Inventory inv = inventoryRepository.findByVariantId(variantId)
                 .orElseThrow(() -> new AppException(InventoryErrorCode.INVENTORY_NOT_FOUND, variantId));
+
+        final boolean showCosts = canViewPurchaseCosts();
 
         List<VariantPurchaseOrderLineView> lines = poTrackingQueryService
                 .findLinesByVariantIds(List.of(variantId), includeCompleted);
@@ -290,7 +312,7 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
                     .orderedQty(ordered)
                     .receivedQty(received)
                     .remainingQty(remaining)
-                    .unitCost(line.unitCost())
+                    .unitCost(showCosts ? line.unitCost() : null)
                     .progressPercent(progressPercent)
                     .receipts(variantReceipts)
                     .build());
@@ -336,7 +358,8 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
 
         // 1. Batch tra cứu GoodsReceipt + PurchaseOrder cho các dòng GOODS_RECEIPT
         Set<String> receiptCodes = movements.stream()
-                .filter(m -> m.getMovementType() == MovementType.GOODS_RECEIPT && StringUtils.hasText(m.getReferenceId()))
+                .filter(m -> m.getMovementType() == MovementType.GOODS_RECEIPT
+                        && StringUtils.hasText(m.getReferenceId()))
                 .map(StockMovement::getReferenceId)
                 .collect(Collectors.toSet());
 
@@ -376,7 +399,8 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
                 .collect(Collectors.toSet());
         Map<UUID, String> userNames = resolveUserNames(actorIds);
 
-        return page.map(m -> toReadableMovement(m, grByCode, poBriefById, dispatchByMovementId, orderCodeById, userNames));
+        return page
+                .map(m -> toReadableMovement(m, grByCode, poBriefById, dispatchByMovementId, orderCodeById, userNames));
     }
 
     // =========================================================================
@@ -542,7 +566,8 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
     }
 
     public static String toVietnameseMovementType(MovementType type) {
-        if (type == null) return "Khác";
+        if (type == null)
+            return "Khác";
         return switch (type) {
             case INITIAL_IMPORT -> "Khởi tạo đầu kỳ";
             case GOODS_RECEIPT -> "Nhập mua hàng";
@@ -632,7 +657,8 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
     }
 
     private static UUID tryParseUuid(String raw) {
-        if (!StringUtils.hasText(raw)) return null;
+        if (!StringUtils.hasText(raw))
+            return null;
         try {
             return UUID.fromString(raw.trim());
         } catch (IllegalArgumentException ex) {
@@ -644,5 +670,6 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         return qty != null ? qty : BigDecimal.ZERO;
     }
 
-    private record ParsedDispatchPayload(UUID deliveryId, UUID orderId) {}
+    private record ParsedDispatchPayload(UUID deliveryId, UUID orderId) {
+    }
 }

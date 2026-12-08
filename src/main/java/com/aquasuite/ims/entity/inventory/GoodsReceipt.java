@@ -52,6 +52,9 @@ public class GoodsReceipt {
     @Column(name = "receipt_date", nullable = false)
     private LocalDate receiptDate;
 
+    @Column(name = "payment_due_date")
+    private LocalDate paymentDueDate;
+
     @Column(name = "supplier_invoice_no", length = 100)
     private String supplierInvoiceNo;
 

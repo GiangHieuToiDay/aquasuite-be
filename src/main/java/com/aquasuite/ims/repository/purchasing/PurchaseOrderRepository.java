@@ -30,6 +30,20 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, UU
 
     List<PurchaseOrder> findBySupplierIdAndStatusIn(UUID supplierId, Collection<PurchaseOrderStatus> statuses);
 
+    boolean existsBySupplierQuotationIdAndStatusIn(UUID supplierQuotationId, Collection<PurchaseOrderStatus> statuses);
+
+    boolean existsBySupplierQuotationIdAndStatusNot(UUID supplierQuotationId, PurchaseOrderStatus excludedStatus);
+
+    List<PurchaseOrder> findBySupplierContractIdOrderByCreatedAtDesc(UUID supplierContractId);
+
+    List<PurchaseOrder> findBySupplierContractIdIn(Collection<UUID> supplierContractIds);
+
+    List<PurchaseOrder> findBySupplierContractIdAndStatus(UUID supplierContractId, PurchaseOrderStatus status);
+
+    List<PurchaseOrder> findBySupplierContractIdAndStatusIn(UUID supplierContractId, Collection<PurchaseOrderStatus> statuses);
+
+    boolean existsBySupplierContractId(UUID supplierContractId);
+
     /**
      * Khóa dòng PO (SELECT ... FOR UPDATE) đến hết transaction. Dùng cho mọi thao tác đổi tiến độ
      * nhận hoặc trạng thái sau xác nhận (nhập kho, hủy, đóng thiếu) để chúng được tuần tự hóa.

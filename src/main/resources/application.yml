@@ -9,8 +9,8 @@ spring:
       - optional:file:./src/main/resources/application-local.yml
   servlet:
     multipart:
-      max-file-size: 6MB
-      max-request-size: 7MB
+      max-file-size: 12MB
+      max-request-size: 15MB
   application:
     name: aquasuite-be
 
@@ -72,6 +72,15 @@ aquasuite:
   config:
     environment: default
     auth-generation: 2
+  purchasing:
+    contract:
+      expiring-days: 30
+      committed-behind-days: 60
+      committed-behind-percent: 80
+      cap-near-percent: 80
+  storage:
+    local-fallback: ${AQUASUITE_STORAGE_LOCAL_FALLBACK:true}
+    local-directory: ${AQUASUITE_STORAGE_LOCAL_DIRECTORY:./uploads}
   iam:
     twilio:
       account-sid: ${TWILIO_ACCOUNT_SID:}

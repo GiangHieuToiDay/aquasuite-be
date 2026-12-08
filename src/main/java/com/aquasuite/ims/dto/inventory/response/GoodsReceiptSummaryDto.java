@@ -14,6 +14,7 @@ public record GoodsReceiptSummaryDto(
         UUID purchaseOrderId,
         String status,
         LocalDate receiptDate,
+        LocalDate paymentDueDate,
         String supplierInvoiceNo,
         BigDecimal totalAmount,
         String note,

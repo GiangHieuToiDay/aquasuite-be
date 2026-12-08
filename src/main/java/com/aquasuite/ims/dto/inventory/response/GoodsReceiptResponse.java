@@ -21,6 +21,7 @@ public record GoodsReceiptResponse(
         UUID purchaseOrderId,
         String status,
         LocalDate receiptDate,
+        LocalDate paymentDueDate,
         String supplierInvoiceNo,
         String invoiceImageUrl,
         BigDecimal totalAmount,

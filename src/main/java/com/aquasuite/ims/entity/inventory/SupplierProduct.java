@@ -20,7 +20,7 @@ public class SupplierProduct {
     @Column(name = "supplier_sku", length = 100)
     private String supplierSku;
 
-    @Column(name = "last_supply_price", precision = 15, scale = 2)
+    @Column(name = "last_supply_price", precision = 19, scale = 4)
     private BigDecimal lastSupplyPrice;
 
     @Column(name = "created_at", nullable = false, updatable = false)

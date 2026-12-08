@@ -23,6 +23,9 @@ public class PurchaseOrderListItemResponse {
     private String supplierCode;
     private String warehouseCode;
     private PurchaseOrderStatus status;
+    private UUID supplierQuotationId;
+    private UUID supplierContractId;
+    private com.aquasuite.ims.enums.purchasing.ContractPaymentType paymentType;
     private LocalDate orderDate;
     private LocalDate expectedDate;
     private BigDecimal totalAmount;
