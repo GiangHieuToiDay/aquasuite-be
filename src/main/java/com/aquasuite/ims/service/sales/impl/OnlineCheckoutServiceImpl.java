@@ -13,6 +13,7 @@ import com.aquasuite.ims.entity.sales.CartItem;
 import com.aquasuite.ims.entity.sales.OnlinePayosPayment;
 import com.aquasuite.ims.entity.sales.Order;
 import com.aquasuite.ims.entity.sales.OrderItem;
+import com.aquasuite.ims.enums.sales.FulfillmentMethod;
 import com.aquasuite.ims.enums.sales.OrderChannel;
 import com.aquasuite.ims.enums.sales.OrderStatus;
 import com.aquasuite.ims.enums.sales.OrderType;
@@ -199,6 +200,7 @@ public class OnlineCheckoutServiceImpl {
                 .customerId(customerId)
                 .orderType(OrderType.RETAIL.name())
                 .orderChannel(OrderChannel.ONLINE.name())
+                .fulfillmentMethod(FulfillmentMethod.SCHEDULED_DELIVERY.name())
                 .orderStatus(OrderStatus.PENDING_CONFIRMATION.name())
                 .paymentStatus(PaymentStatus.UNPAID.name())
                 .paymentMethod(request.getPaymentMethod().name())

@@ -46,6 +46,8 @@ public enum SalesErrorCode implements BaseErrorCode {
     ONLINE_ORDER_PAYOS_UNPAID("SALES_037", "Đơn hàng thanh toán trực tuyến qua PayOS chưa hoàn tất thanh toán. Vui lòng kiểm tra/đồng bộ thanh toán trước khi xác nhận đơn", HttpStatus.BAD_REQUEST),
     ORDER_REJECT_REASON_REQUIRED("SALES_038", "Vui lòng nhập lý do từ chối hoặc hủy đơn hàng", HttpStatus.BAD_REQUEST),
     ORDER_BLOCKED_BY_PENDING_MODIFICATION_REQUEST("SALES_039", "Đơn hàng có yêu cầu đổi/hủy đang chờ xử lý; hãy duyệt yêu cầu trước khi cập nhật trạng thái đơn", HttpStatus.CONFLICT),
+    ORDER_PICKUP_COMPLETION_ONLY("SALES_040", "Thao tác xác nhận bàn giao tại quầy chỉ áp dụng cho đơn nhận trực tiếp tại quầy (IN_STORE_PICKUP); đơn giao hàng tận nơi sẽ hoàn tất qua quy trình Giao vận", HttpStatus.BAD_REQUEST),
+    ORDER_HANDOVER_INVOICE_NOT_ISSUED("SALES_041", "Vui lòng phát hành hóa đơn bán hàng (ISSUED) trước khi xác nhận bàn giao hàng tại quầy", HttpStatus.CONFLICT),
     CUSTOMER_NOT_ACTIVE("QUOTATION_002", "Khách hàng không ở trạng thái hoạt động: {0}", HttpStatus.BAD_REQUEST),
     SKU_INACTIVE("QUOTATION_004", "Biến thể sản phẩm đã ngừng kinh doanh: {0}", HttpStatus.BAD_REQUEST),
     DUPLICATE_SKU_ITEM("QUOTATION_005", "Biến thể sản phẩm {0} chỉ được xuất hiện một lần trong danh sách dòng báo giá", HttpStatus.BAD_REQUEST),

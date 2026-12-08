@@ -355,7 +355,8 @@ public class SalesQueryServiceImpl implements SalesQueryService {
                 OrderModificationRequestStatus.PENDING_REVIEW, OrderModificationRequestStatus.PENDING_CANCEL));
         var lines = orderItemRepository.findByOrderId(o.getOrderId()).stream().map(i -> new Line(i.getOrderItemId(),
                 i.getVariantId(), i.getQuantity(), i.getSku(), i.getProductName())).toList();
-        return new Snapshot(o.getOrderId(), o.getOrderCode(), o.getOrderStatus(), o.getDeliveryAddress(), pending, lines, o.getTotalAmount());
+        return new Snapshot(o.getOrderId(), o.getOrderCode(), o.getOrderStatus(), o.getDeliveryAddress(),
+                pending, lines, o.getTotalAmount(), o.getFulfillmentMethod());
     }
 
     // ── Helper mappers ──────────────────────────────────────────────────────

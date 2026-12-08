@@ -161,6 +161,9 @@ public class OrderModificationRequestServiceImpl {
 
         // Validate per request type
         if (requestType == OrderModificationRequestType.ADDRESS_CHANGE) {
+            if ("IN_STORE_PICKUP".equalsIgnoreCase(order.getFulfillmentMethod())) {
+                throw new AppException(OrderModificationErrorCode.ORDER_NOT_ELIGIBLE);
+            }
             if (body.getRequestedDeliveryAddress() == null || body.getRequestedDeliveryAddress().isBlank()) {
                 throw new AppException(OrderModificationErrorCode.ADDRESS_REQUIRED);
             }
