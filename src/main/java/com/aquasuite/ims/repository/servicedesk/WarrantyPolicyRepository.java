@@ -15,20 +15,20 @@ import java.util.UUID;
 @Repository("servicedeskWarrantyPolicyRepository")
 public interface WarrantyPolicyRepository extends JpaRepository<WarrantyPolicy, UUID> {
 
-    @Query(value = "SELECT wp.* FROM warranty_policies wp " +
-            "JOIN brands b ON b.brand_id = wp.brand_id " +
-            "JOIN categories c ON c.category_id = wp.category_id " +
+    @Query(value = "SELECT * FROM (SELECT wp.* FROM warranty_policies wp " +
+            "LEFT JOIN brands b ON b.brand_id = wp.brand_id " +
+            "LEFT JOIN categories c ON c.category_id = wp.category_id " +
             "WHERE (:status IS NULL OR wp.status = CAST(:status AS varchar)) " +
             "AND (:keyword IS NULL OR lower(wp.policy_name) LIKE lower(concat('%', :keyword, '%')) " +
-            "OR lower(b.brand_name) LIKE lower(concat('%', :keyword, '%')) " +
-            "OR lower(c.category_name) LIKE lower(concat('%', :keyword, '%'))) ",
+            "OR lower(COALESCE(b.brand_name, '')) LIKE lower(concat('%', :keyword, '%')) " +
+            "OR lower(COALESCE(c.category_name, '')) LIKE lower(concat('%', :keyword, '%')))) wp_result ",
             countQuery = "SELECT count(*) FROM warranty_policies wp " +
-                    "JOIN brands b ON b.brand_id = wp.brand_id " +
-                    "JOIN categories c ON c.category_id = wp.category_id " +
+                    "LEFT JOIN brands b ON b.brand_id = wp.brand_id " +
+                    "LEFT JOIN categories c ON c.category_id = wp.category_id " +
                     "WHERE (:status IS NULL OR wp.status = CAST(:status AS varchar)) " +
                     "AND (:keyword IS NULL OR lower(wp.policy_name) LIKE lower(concat('%', :keyword, '%')) " +
-                    "OR lower(b.brand_name) LIKE lower(concat('%', :keyword, '%')) " +
-                    "OR lower(c.category_name) LIKE lower(concat('%', :keyword, '%'))) ", nativeQuery = true)
+                    "OR lower(COALESCE(b.brand_name, '')) LIKE lower(concat('%', :keyword, '%')) " +
+                    "OR lower(COALESCE(c.category_name, '')) LIKE lower(concat('%', :keyword, '%'))) ", nativeQuery = true)
     Page<WarrantyPolicy> search(@Param("keyword") String keyword,
                                 @Param("status") String status,
                                 Pageable pageable);
