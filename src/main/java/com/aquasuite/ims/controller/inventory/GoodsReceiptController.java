@@ -4,6 +4,7 @@ import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.dto.inventory.request.CreateGoodsReceiptRequest;
 import com.aquasuite.ims.dto.inventory.response.GoodsReceiptResponse;
 import com.aquasuite.ims.service.inventory.GoodsReceiptService;
+import com.aquasuite.ims.service.inventory.helper.GoodsReceiptPdfService;
 import com.aquasuite.ims.service.purchasing.PurchaseOrderService;
 import com.aquasuite.ims.dto.purchasing.response.ReceivablePurchaseOrderView;
 import com.aquasuite.ims.common.ApiResponse;
@@ -14,7 +15,11 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -36,6 +41,7 @@ import java.util.UUID;
 public class GoodsReceiptController {
 
     private final GoodsReceiptService goodsReceiptService;
+    private final GoodsReceiptPdfService goodsReceiptPdfService;
     private final PurchaseOrderService purchasingApi;
     private final IamQueryService iamApi;
 
@@ -72,6 +78,23 @@ public class GoodsReceiptController {
     public ResponseEntity<ApiResponse<GoodsReceiptResponse>> getDetail(@PathVariable UUID goodsReceiptId) {
         GoodsReceiptResponse response = goodsReceiptService.getDetail(goodsReceiptId);
         return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    /**
+     * Xuất file PDF Phiếu nhập kho (chỉ đọc, không thay đổi dữ liệu tồn kho hay chứng từ).
+     */
+    @GetMapping(value = "/{goodsReceiptId}/pdf", produces = MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> exportPdf(@PathVariable UUID goodsReceiptId) {
+        log.info("API: Export goods receipt PDF: {}", goodsReceiptId);
+        GoodsReceiptPdfService.GoodsReceiptPdfDocument pdf = goodsReceiptPdfService.generate(goodsReceiptId);
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .cacheControl(CacheControl.noStore())
+                .header("X-Content-Type-Options", "nosniff")
+                .header(
+                        HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename(pdf.filename()).build().toString())
+                .body(pdf.content());
     }
 
     /**

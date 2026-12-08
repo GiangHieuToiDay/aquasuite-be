@@ -1,11 +1,13 @@
 package com.aquasuite.ims.service.inventory.impl;
 
+import com.aquasuite.ims.dto.iam.response.UserSummaryDto;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.enums.inventory.MovementType;
 import com.aquasuite.ims.entity.inventory.GoodsReceipt;
 import com.aquasuite.ims.entity.inventory.GoodsReceiptItem;
 import com.aquasuite.ims.entity.inventory.Inventory;
 import com.aquasuite.ims.entity.inventory.StockMovement;
+import com.aquasuite.ims.entity.inventory.Supplier;
 import com.aquasuite.ims.exception.inventory.InventoryErrorCode;
 import com.aquasuite.ims.dto.inventory.request.CreateGoodsReceiptItemRequest;
 import com.aquasuite.ims.dto.inventory.request.CreateGoodsReceiptRequest;
@@ -15,6 +17,7 @@ import com.aquasuite.ims.repository.inventory.GoodsReceiptItemRepository;
 import com.aquasuite.ims.repository.inventory.GoodsReceiptRepository;
 import com.aquasuite.ims.repository.inventory.InventoryRepository;
 import com.aquasuite.ims.repository.inventory.StockMovementRepository;
+import com.aquasuite.ims.repository.inventory.SupplierRepository;
 import com.aquasuite.ims.service.inventory.GoodsReceiptService;
 import com.aquasuite.ims.service.purchasing.PurchaseOrderService;
 import com.aquasuite.ims.dto.purchasing.response.ReceivableItemView;
@@ -45,6 +48,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -66,6 +70,7 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
     private final GoodsReceiptItemRepository goodsReceiptItemRepository;
     private final InventoryRepository inventoryRepository;
     private final StockMovementRepository stockMovementRepository;
+    private final SupplierRepository supplierRepository;
     private final PurchaseOrderService purchasingApi;
     private final IamQueryService iamApi;
 
@@ -104,7 +109,7 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
                 throw new AppException(InventoryErrorCode.GOODS_RECEIPT_IDEMPOTENCY_CONFLICT, idempotencyKey);
             }
             log.info("Replay goods receipt {} for idempotency key {}", existing.getReceiptCode(), idempotencyKey);
-            return mapToResponse(existing, mapItems(existing.getGoodsReceiptId()));
+            return buildDetailedResponse(existing, null);
         }
 
         // 1. Khóa PO và đọc snapshot mới nhất qua public contract của Purchasing. Khóa giữ đến commit,
@@ -170,7 +175,10 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
                     .goodsReceiptItemId(item.getGoodsReceiptItemId())
                     .purchaseOrderItemId(item.getPurchaseOrderItemId())
                     .variantId(poItem.variantId())
+                    .sku(poItem.sku())
+                    .productName(poItem.productName())
                     .unit(item.getUnit())
+                    .orderedQty(poItem.quantityOrdered())
                     .quantity(item.getQuantity())
                     .unitCost(item.getUnitCost())
                     .lineTotal(item.getLineTotal())
@@ -186,7 +194,7 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
 
         log.info("Confirmed goods receipt {} for PO {} (PO now {}) by user {}",
                 receipt.getReceiptCode(), purchaseOrderId, poStatus, actorId);
-        return mapToResponse(receipt, itemResponses);
+        return mapToDetailedResponse(receipt, itemResponses, po);
     }
 
     @Override
@@ -195,7 +203,7 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
         GoodsReceipt receipt = goodsReceiptRepository.findById(goodsReceiptId)
                 .orElseThrow(() -> new AppException(InventoryErrorCode.GOODS_RECEIPT_NOT_FOUND, goodsReceiptId));
 
-        return mapToResponse(receipt, mapItems(goodsReceiptId));
+        return buildDetailedResponse(receipt, null);
     }
 
     @Override
@@ -307,22 +315,92 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
         stockMovementRepository.save(movement);
     }
 
-    /** Lấy và ánh xạ các dòng chi tiết của một phiếu nhập kho. */
-    private List<GoodsReceiptItemResponse> mapItems(UUID goodsReceiptId) {
+    /** Xây dựng response chi tiết đầy đủ cho một phiếu nhập (kèm PO, NCC, người lập/xác nhận và dòng hàng). */
+    private GoodsReceiptResponse buildDetailedResponse(GoodsReceipt receipt, ReceivablePurchaseOrderView preloadedPo) {
+        ReceivablePurchaseOrderView po = preloadedPo != null
+                ? preloadedPo
+                : (receipt.getPurchaseOrderId() != null
+                        ? purchasingApi.getReceivablePurchaseOrder(receipt.getPurchaseOrderId()).orElse(null)
+                        : null);
+        Map<UUID, ReceivableItemView> poItemById = po != null ? indexByPurchaseOrderItemId(po) : Collections.emptyMap();
+        List<GoodsReceiptItemResponse> items = mapItems(receipt.getGoodsReceiptId(), poItemById);
+        return mapToDetailedResponse(receipt, items, po);
+    }
+
+    /** Lấy và ánh xạ các dòng chi tiết của một phiếu nhập kho, bổ sung SKU/tên SP/SL đặt từ PO. */
+    private List<GoodsReceiptItemResponse> mapItems(UUID goodsReceiptId, Map<UUID, ReceivableItemView> poItemById) {
         return goodsReceiptItemRepository.findByGoodsReceiptId(goodsReceiptId).stream()
-                .map(item -> GoodsReceiptItemResponse.builder()
-                        .goodsReceiptItemId(item.getGoodsReceiptItemId())
-                        .purchaseOrderItemId(item.getPurchaseOrderItemId())
-                        .variantId(item.getVariantId())
-                        .unit(item.getUnit())
-                        .quantity(item.getQuantity())
-                        .unitCost(item.getUnitCost())
-                        .lineTotal(item.getLineTotal())
-                        .build())
+                .map(item -> {
+                    ReceivableItemView poItem = poItemById.get(item.getPurchaseOrderItemId());
+                    return GoodsReceiptItemResponse.builder()
+                            .goodsReceiptItemId(item.getGoodsReceiptItemId())
+                            .purchaseOrderItemId(item.getPurchaseOrderItemId())
+                            .variantId(item.getVariantId())
+                            .sku(poItem != null ? poItem.sku() : null)
+                            .productName(poItem != null ? poItem.productName() : null)
+                            .unit(item.getUnit())
+                            .orderedQty(poItem != null ? poItem.quantityOrdered() : null)
+                            .quantity(item.getQuantity())
+                            .unitCost(item.getUnitCost())
+                            .lineTotal(item.getLineTotal())
+                            .build();
+                })
                 .toList();
     }
 
-    /** Ánh xạ entity phiếu nhập sang response; {@code items} có thể null ở API danh sách. */
+    /** Ánh xạ chi tiết phiếu nhập kèm thông tin PO, Nhà cung cấp, người lập/xác nhận và tổng số lượng. */
+    private GoodsReceiptResponse mapToDetailedResponse(
+            GoodsReceipt receipt,
+            List<GoodsReceiptItemResponse> items,
+            ReceivablePurchaseOrderView po) {
+        Supplier supplier = (po != null && po.supplierId() != null)
+                ? supplierRepository.findById(po.supplierId()).orElse(null)
+                : null;
+
+        String createdByName = resolveUserNameSafely(receipt.getCreatedBy());
+        String confirmedByName = Objects.equals(receipt.getConfirmedBy(), receipt.getCreatedBy())
+                ? createdByName
+                : resolveUserNameSafely(receipt.getConfirmedBy());
+
+        BigDecimal totalQuantity = items == null
+                ? null
+                : items.stream()
+                        .map(GoodsReceiptItemResponse::quantity)
+                        .filter(Objects::nonNull)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+        Integer itemCount = items == null ? null : items.size();
+
+        return GoodsReceiptResponse.builder()
+                .goodsReceiptId(receipt.getGoodsReceiptId())
+                .receiptCode(receipt.getReceiptCode())
+                .purchaseOrderId(receipt.getPurchaseOrderId())
+                .poCode(po != null ? po.poCode() : null)
+                .warehouseCode(po != null ? po.warehouseCode() : null)
+                .supplierId(po != null ? po.supplierId() : null)
+                .supplierCode(supplier != null ? supplier.getSupplierCode() : null)
+                .supplierName(supplier != null ? supplier.getSupplierName() : null)
+                .supplierPhone(supplier != null ? supplier.getPhone() : null)
+                .supplierAddress(supplier != null ? supplier.getAddress() : null)
+                .supplierTaxCode(supplier != null ? supplier.getTaxCode() : null)
+                .status(receipt.getStatus())
+                .receiptDate(receipt.getReceiptDate())
+                .supplierInvoiceNo(receipt.getSupplierInvoiceNo())
+                .invoiceImageUrl(receipt.getInvoiceImageUrl())
+                .totalAmount(receipt.getTotalAmount())
+                .totalQuantity(totalQuantity)
+                .itemCount(itemCount)
+                .note(receipt.getNote())
+                .createdBy(receipt.getCreatedBy())
+                .createdByName(createdByName)
+                .confirmedBy(receipt.getConfirmedBy())
+                .confirmedByName(confirmedByName)
+                .confirmedAt(receipt.getConfirmedAt())
+                .createdAt(receipt.getCreatedAt())
+                .items(items)
+                .build();
+    }
+
+    /** Ánh xạ entity phiếu nhập sang response nhẹ dùng cho API danh sách. */
     private GoodsReceiptResponse mapToResponse(GoodsReceipt receipt, List<GoodsReceiptItemResponse> items) {
         return GoodsReceiptResponse.builder()
                 .goodsReceiptId(receipt.getGoodsReceiptId())
@@ -340,6 +418,19 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
                 .createdAt(receipt.getCreatedAt())
                 .items(items)
                 .build();
+    }
+
+    private String resolveUserNameSafely(UUID userId) {
+        if (userId == null) {
+            return null;
+        }
+        try {
+            UserSummaryDto user = iamApi.getUserById(userId);
+            return user != null ? user.fullName() : null;
+        } catch (Exception ex) {
+            log.debug("User {} not found in IAM", userId);
+            return null;
+        }
     }
 
     /**

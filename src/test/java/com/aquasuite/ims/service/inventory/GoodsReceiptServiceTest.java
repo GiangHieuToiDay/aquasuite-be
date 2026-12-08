@@ -1,5 +1,6 @@
 package com.aquasuite.ims.service.inventory;
 
+import com.aquasuite.ims.dto.iam.response.UserSummaryDto;
 import com.aquasuite.ims.dto.inventory.request.CreateGoodsReceiptItemRequest;
 import com.aquasuite.ims.dto.inventory.request.CreateGoodsReceiptRequest;
 import com.aquasuite.ims.dto.inventory.response.GoodsReceiptResponse;
@@ -9,6 +10,7 @@ import com.aquasuite.ims.entity.inventory.GoodsReceipt;
 import com.aquasuite.ims.entity.inventory.GoodsReceiptItem;
 import com.aquasuite.ims.entity.inventory.Inventory;
 import com.aquasuite.ims.entity.inventory.StockMovement;
+import com.aquasuite.ims.entity.inventory.Supplier;
 import com.aquasuite.ims.enums.inventory.MovementType;
 import com.aquasuite.ims.exception.AppException;
 import com.aquasuite.ims.exception.BaseErrorCode;
@@ -18,6 +20,7 @@ import com.aquasuite.ims.repository.inventory.GoodsReceiptItemRepository;
 import com.aquasuite.ims.repository.inventory.GoodsReceiptRepository;
 import com.aquasuite.ims.repository.inventory.InventoryRepository;
 import com.aquasuite.ims.repository.inventory.StockMovementRepository;
+import com.aquasuite.ims.repository.inventory.SupplierRepository;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.service.inventory.impl.GoodsReceiptServiceImpl;
 import com.aquasuite.ims.service.purchasing.PurchaseOrderService;
@@ -59,6 +62,7 @@ class GoodsReceiptServiceTest {
     @Mock private GoodsReceiptItemRepository goodsReceiptItemRepository;
     @Mock private InventoryRepository inventoryRepository;
     @Mock private StockMovementRepository stockMovementRepository;
+    @Mock private SupplierRepository supplierRepository;
     @Mock private PurchaseOrderService purchasingApi;
     @Mock private IamQueryService iamApi;
 
@@ -67,6 +71,7 @@ class GoodsReceiptServiceTest {
     private final UUID poId = UUID.randomUUID();
     private final UUID poItemId = UUID.randomUUID();
     private final UUID variantId = UUID.randomUUID();
+    private final UUID supplierId = UUID.randomUUID();
     private final UUID actorId = UUID.randomUUID();
 
     /** Trạng thái giả lập của PO: đặt 10, đã nhận theo dòng. */
@@ -82,7 +87,7 @@ class GoodsReceiptServiceTest {
     void setUp() {
         service = new GoodsReceiptServiceImpl(
                 goodsReceiptRepository, goodsReceiptItemRepository, inventoryRepository,
-                stockMovementRepository, purchasingApi, iamApi);
+                stockMovementRepository, supplierRepository, purchasingApi, iamApi);
         poStatus = "CONFIRMED";
         received = BigDecimal.ZERO;
         inventory = null;
@@ -128,7 +133,7 @@ class GoodsReceiptServiceTest {
                 ordered, received, ordered.subtract(received).max(BigDecimal.ZERO));
         boolean receivable = "CONFIRMED".equals(poStatus) || "PARTIALLY_RECEIVED".equals(poStatus);
         return new ReceivablePurchaseOrderView(poId, "PO-001", poStatus, receivable, "WH_MAIN",
-                UUID.randomUUID(), List.of(item));
+                supplierId, List.of(item));
     }
 
     private CreateGoodsReceiptRequest request(UUID key, CreateGoodsReceiptItemRequest... lines) {
@@ -369,5 +374,76 @@ class GoodsReceiptServiceTest {
 
         assertThrows(IllegalStateException.class, () -> service.createAndConfirm(request("2"), actorId));
         verify(purchasingApi, never()).applyGoodsReceipt(any(), anyMap());
+    }
+
+    // ---------------------------------------------------------------- detail enrichment
+
+    @Test
+    @DisplayName("Xem chi tiết phiếu nhập bổ sung đủ thông tin PO, Nhà cung cấp, nhân viên và dòng SKU")
+    void getDetailEnrichesSupplierPoAndItems() {
+        UUID grId = UUID.randomUUID();
+        GoodsReceipt entity = GoodsReceipt.builder()
+                .goodsReceiptId(grId)
+                .receiptCode("GRN26120815519733")
+                .purchaseOrderId(poId)
+                .status("CONFIRMED")
+                .receiptDate(java.time.LocalDate.of(2026, 12, 8))
+                .supplierInvoiceNo("HD-08122026")
+                .totalAmount(new BigDecimal("2850000"))
+                .note("Giao đợt 1")
+                .createdBy(actorId)
+                .confirmedBy(actorId)
+                .build();
+        GoodsReceiptItem itemEntity = GoodsReceiptItem.builder()
+                .goodsReceiptItemId(UUID.randomUUID())
+                .goodsReceiptId(grId)
+                .purchaseOrderItemId(poItemId)
+                .variantId(variantId)
+                .unit("cái")
+                .quantity(new BigDecimal("30"))
+                .unitCost(new BigDecimal("95000"))
+                .lineTotal(new BigDecimal("2850000"))
+                .build();
+        Supplier supplier = Supplier.builder()
+                .supplierId(supplierId)
+                .supplierCode("SUP-TOTO")
+                .supplierName("Công ty TNHH TOTO Việt Nam")
+                .phone("0901234567")
+                .address("KCN Thăng Long, Hà Nội")
+                .taxCode("0101234567")
+                .build();
+
+        when(goodsReceiptRepository.findById(grId)).thenReturn(Optional.of(entity));
+        when(goodsReceiptItemRepository.findByGoodsReceiptId(grId)).thenReturn(List.of(itemEntity));
+        when(purchasingApi.getReceivablePurchaseOrder(poId)).thenReturn(Optional.of(view()));
+        when(supplierRepository.findById(supplierId)).thenReturn(Optional.of(supplier));
+        when(iamApi.getUserById(actorId)).thenReturn(
+                UserSummaryDto.builder()
+                        .id(actorId)
+                        .username("haonq")
+                        .fullName("Nguyễn Quang Hào")
+                        .email("hao@aquasuite.vn")
+                        .phone("0900000000")
+                        .status("ACTIVE")
+                        .build());
+
+        GoodsReceiptResponse detail = service.getDetail(grId);
+
+        assertEquals("GRN26120815519733", detail.receiptCode());
+        assertEquals("PO-001", detail.poCode());
+        assertEquals("WH_MAIN", detail.warehouseCode());
+        assertEquals("SUP-TOTO", detail.supplierCode());
+        assertEquals("Công ty TNHH TOTO Việt Nam", detail.supplierName());
+        assertEquals("0901234567", detail.supplierPhone());
+        assertEquals("KCN Thăng Long, Hà Nội", detail.supplierAddress());
+        assertEquals("0101234567", detail.supplierTaxCode());
+        assertEquals("Nguyễn Quang Hào", detail.createdByName());
+        assertEquals("Nguyễn Quang Hào", detail.confirmedByName());
+        assertEquals(1, detail.itemCount());
+        assertEquals(0, detail.totalQuantity().compareTo(new BigDecimal("30")));
+        assertEquals("SKU-A", detail.items().get(0).sku());
+        assertEquals("Bồn cầu", detail.items().get(0).productName());
+        assertEquals(0, detail.items().get(0).orderedQty().compareTo(ordered));
+        verify(iamApi, times(1)).getUserById(actorId);
     }
 }
