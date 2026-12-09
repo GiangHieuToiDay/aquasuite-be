@@ -16,6 +16,13 @@ public class ReservationAllocationRecovery {
     private final ReservationAllocationStore jobs;
     private final ReservationAllocationRunner runner;
 
+    /**
+     * Thử lại tác vụ phân bổ của một đơn.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @param allocationId mã tác vụ phân bổ
+     * @return trạng thái giữ hàng của đơn
+     */
     public OrderStockReservationView retry(UUID orderId, UUID allocationId) {
         reservations.get(orderId); // Authorize the requesting staff before exposing a job or retrying.
         var job = jobs.find(allocationId).filter(j -> orderId.equals(j.orderId()))

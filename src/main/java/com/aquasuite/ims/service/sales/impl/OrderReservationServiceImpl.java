@@ -58,7 +58,13 @@ public class OrderReservationServiceImpl implements OrderReservationService {
     private final ReservationReleaseStore releases;
     private final ReservationActorNames actorNames;
 
-    /** Conversion already authorized the order; register its intent without touching money or stock. */
+    /**
+     * Đăng ký mục tiêu giữ theo các dòng đã lưu của đơn và kho WH_MAIN.
+     *
+     * @param order đơn hàng đã được tạo
+     * @param source các dòng và số lượng cần đăng ký
+     * @param actorId mã người thực hiện
+     */
     @Override
     @Transactional(propagation=Propagation.MANDATORY)
     public void registerConvertedOrder(Order order, List<OrderItem> source, UUID actorId) {
@@ -73,6 +79,12 @@ public class OrderReservationServiceImpl implements OrderReservationService {
         store.warehouse(order.getOrderId(), "WH_MAIN");
     }
 
+    /**
+     * Tổng hợp mức cọc và tiến độ giữ theo dòng.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @return trạng thái giữ hàng của đơn
+     */
     @Override
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public OrderStockReservationView get(UUID orderId) {
@@ -84,12 +96,26 @@ public class OrderReservationServiceImpl implements OrderReservationService {
         return view(order,selected,payment(order),scopeChanged,reviewRequired);
     }
 
+    /**
+     * Kiểm tra đơn đã có mục tiêu giữ hàng được lưu chưa.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @return true nếu đơn đã có mục tiêu giữ
+     */
     @Override
     @Transactional(readOnly=true)
     public boolean hasSelection(UUID orderId) {
         return orderId != null && store.selection(orderId).isPresent();
     }
 
+    /**
+     * Lưu hoặc đối chiếu mục tiêu giữ và phân bổ khi đơn đã đạt mức cọc.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @param request các dòng, kho và mã yêu cầu
+     * @param synchronize true để đồng bộ theo mục tiêu đã lưu
+     * @return trạng thái giữ hàng của đơn
+     */
     @Override
     @Transactional
     public OrderStockReservationView apply(UUID orderId, OrderStockReservationRequest request, boolean synchronize) {
@@ -129,6 +155,12 @@ public class OrderReservationServiceImpl implements OrderReservationService {
         return view(order,selected,payment);
     }
 
+    /**
+     * Đối chiếu mục tiêu giữ với số lượng dòng hiện tại của đơn.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @return trạng thái giữ hàng của đơn
+     */
     @Override
     @Transactional
     public OrderStockReservationView reconcile(UUID orderId) {
@@ -140,7 +172,12 @@ public class OrderReservationServiceImpl implements OrderReservationService {
         return get(orderId);
     }
 
-    /** Synchronizes stored UC29 selection/pricing and inventory holds after draft invoice edits. */
+    /**
+     * Đồng bộ số lượng, giá và phần tồn giữ sau khi thay đổi dòng đơn.
+     *
+     * @param order đơn hàng sau chỉnh sửa
+     * @param actorId mã người thực hiện
+     */
     @Override
     @Transactional(propagation=Propagation.MANDATORY)
     public void synchronizeAmendedOrder(Order order, UUID actorId) {
@@ -216,7 +253,12 @@ public class OrderReservationServiceImpl implements OrderReservationService {
         return normalize(retained, currentItems);
     }
 
-    /** Trusted internal worker only; authority and actor come from the saved staff confirmation. */
+    /**
+     * Đọc mục tiêu đã đăng ký và giữ hàng khi tiền đã xác minh đạt mức cọc.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @param operationId mã tác vụ dùng để nhận diện lần phân bổ
+     */
     @Override
     @Transactional(propagation=Propagation.MANDATORY)
     public void allocateAutomatically(UUID orderId, UUID operationId) {
@@ -234,6 +276,17 @@ public class OrderReservationServiceImpl implements OrderReservationService {
         store.clearFailures(orderId);
     }
 
+    /**
+     * Tạo lệnh giữ theo từng dòng và chọn nhánh kiểm tra tồn theo điều khoản của đơn.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @param source các dòng hiện tại của đơn
+     * @param lines mục tiêu giữ đã chuẩn hóa
+     * @param operationId mã thao tác phân bổ
+     * @param warehouse mã kho
+     * @param actorId mã người thực hiện
+     * @param deferred true để dùng nhánh giữ sau cọc có bảo toàn phần giữ legacy
+     */
     private void allocate(UUID orderId,List<OrderItem> source,List<Line> lines,UUID operationId,String warehouse,UUID actorId,boolean deferred) {
         // UC36: an approved reduction/cancellation invalidates the old immutable UC29 target.
         if (store.requiresReservationReview(orderId)) fail(RESERVATION_SELECTION_CONFLICT);
@@ -336,6 +389,12 @@ public class OrderReservationServiceImpl implements OrderReservationService {
         if (result.signum()<=0) fail(INVALID_REQUEST);
         return result;
     }
+    /**
+     * Đọc mức cọc và số tiền đã xác minh của đơn qua dịch vụ công nợ.
+     *
+     * @param order đơn hàng cần kiểm tra
+     * @return thông tin công nợ và kết quả đạt mức cọc
+     */
     private OrderReceivableView payment(Order order) {
         return finance.getOrderReceivable(order.getOrderId())
                 .orElseThrow(() -> new AppException(INTEGRATION_UNAVAILABLE));
@@ -402,6 +461,12 @@ public class OrderReservationServiceImpl implements OrderReservationService {
     }
     private void fail(ProjectDepositErrorCode code) { throw new AppException(code); }
 
+    /**
+     * Tổng hợp lịch sử giữ hàng và các quyết định nhả hàng của đơn.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @return dữ liệu lịch sử giữ hàng
+     */
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ReservationManagementView history(UUID orderId) {
@@ -433,6 +498,13 @@ public class OrderReservationServiceImpl implements OrderReservationService {
                 actorNames.resolve(actorIds));
     }
 
+    /**
+     * Áp dụng quyết định giảm hoặc hủy đã duyệt để giải phóng phần hàng còn giữ.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @param decisionId mã quyết định đã duyệt
+     * @return kết quả giải phóng theo từng dòng
+     */
     @Transactional
     public ReleaseResult release(UUID orderId, UUID decisionId) {
         var executor = actor(true);
@@ -526,6 +598,14 @@ public class OrderReservationServiceImpl implements OrderReservationService {
         return user != null && user.roles() != null && user.roles().contains(role);
     }
 
+    /**
+     * Chuyển yêu cầu giải phóng sang xử lý theo quyết định giảm hoặc hủy đã duyệt.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @param requestId mã quyết định đã duyệt
+     * @param reason lý do từ hợp đồng gọi, xử lý thực tế dùng thông tin quyết định
+     * @return kết quả giải phóng theo từng dòng
+     */
     @Override
     @Transactional
     public ReleaseResult release(UUID orderId, UUID requestId, String reason) {

@@ -14,7 +14,11 @@ public class ReservationAllocationRunner {
     private final ReservationAllocationProcessor processor;
     private final ReservationAllocationStore jobs;
 
-    /** Runs outside the payment transaction; allocation failure must not undo verified money. */
+    /**
+     * Chạy tác vụ phân bổ và ghi mã lỗi khi lần xử lý thất bại.
+     *
+     * @param id mã tác vụ phân bổ
+     */
     public void attempt(UUID id) {
         try {
             processor.process(id);

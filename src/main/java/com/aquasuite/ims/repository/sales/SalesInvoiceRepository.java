@@ -16,6 +16,32 @@ import java.util.UUID;
 
 /** Truy vấn hóa đơn bán hàng theo khách, đơn, đợt giao và khóa cập nhật. */
 public interface SalesInvoiceRepository extends JpaRepository<SalesInvoice, UUID>, JpaSpecificationExecutor<SalesInvoice> {
+    String DELIVERY_HEADER = """
+            select i.invoiceId as invoiceId, i.invoiceCode as invoiceCode, i.orderId as orderId,
+                   i.invoiceType as invoiceType, i.status as status from SalesInvoice i
+            """;
+
+    @Query(DELIVERY_HEADER + "where i.orderId = :orderId and i.status = 'ISSUED' order by i.invoiceCode, i.invoiceId")
+    List<DeliveryHeader> findIssuedDeliveryHeaders(@Param("orderId") UUID orderId);
+
+    @Query(DELIVERY_HEADER + "where i.invoiceId = :id")
+    Optional<DeliveryHeader> findDeliveryHeader(@Param("id") UUID id);
+
+    @Query(value = """
+            select invoice_id as "invoiceId", invoice_code as "invoiceCode", order_id as "orderId",
+                   invoice_type as "invoiceType", status
+            from public.sales_invoices where invoice_id = :id for update
+            """, nativeQuery = true)
+    Optional<DeliveryHeader> lockDeliveryHeader(@Param("id") UUID id);
+
+    interface DeliveryHeader {
+        UUID getInvoiceId();
+        String getInvoiceCode();
+        UUID getOrderId();
+        String getInvoiceType();
+        String getStatus();
+    }
+
     /**
      * Lấy hóa đơn của các khách được yêu cầu.
      * @param customerIds các mã khách hàng

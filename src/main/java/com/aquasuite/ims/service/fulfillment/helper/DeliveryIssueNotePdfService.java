@@ -22,7 +22,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
-/** Printable goods issue record; reading it never changes inventory or payment state. */
+/**
+ * Kết xuất chứng từ dùng khi xuất kho và bàn giao hàng.
+ */
 @Service
 @RequiredArgsConstructor
 public class DeliveryIssueNotePdfService {
@@ -36,6 +38,12 @@ public class DeliveryIssueNotePdfService {
     private static final Color BORDER = new Color(203, 213, 225);
     private static final Color MUTED = new Color(71, 85, 105);
 
+    /**
+     * Kết xuất phiếu xuất kho kiêm giao hàng từ đợt đã xác nhận và dữ liệu hóa đơn.
+     *
+     * @param id mã định danh đợt giao
+     * @return nội dung PDF dưới dạng mảng byte
+     */
     @Transactional(readOnly = true)
     public byte[] generate(UUID id) {
         // detail performs object-level authorization, including assigned-shipper ownership.

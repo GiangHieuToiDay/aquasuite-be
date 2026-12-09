@@ -16,6 +16,12 @@ import java.util.UUID;
 public class DeliveryProgressQueryImpl implements DeliveryProgressQuery {
     private final DeliveryItemRepository items;
 
+    /**
+     * Đọc tổng số lượng giao thành công từ repository để đối chiếu tiến độ từng dòng.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @return số lượng đã giao theo mã dòng đơn
+     */
     @Override
     @Transactional(readOnly = true)
     public Map<UUID, BigDecimal> deliveredQuantities(UUID orderId) {

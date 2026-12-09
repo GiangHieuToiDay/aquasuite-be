@@ -478,17 +478,17 @@ class DepositPaymentVerificationHttpIT extends PostgreSqlIntegrationTestSupport 
         assertThat(jdbc.queryForObject("SELECT reserved_qty FROM inventories WHERE variant_id=?", BigDecimal.class, variant2))
                 .isEqualByComparingTo("3");
 
-        // Reduce variant1 (6 -> 2) and remove variant2 -> excess holds are released cleanly
+        // Reduce variant1 to three units and remove variant2, leaving a total of 30 against 24 verified.
         String reduceBody = json.writeValueAsString(Map.of(
                 "batchName", "Đợt 1 (Giảm)",
                 "discountAmount", 0,
-                "items", List.of(Map.of("variantId", variant, "quantity", 2, "discountAmount", 0))));
+                "items", List.of(Map.of("variantId", variant, "quantity", 3, "discountAmount", 0))));
         http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                         .put("/api/v1/sales/invoices/" + invoiceId)
                         .with(user("sales").roles("SALES_STAFF"))
                         .contentType(MediaType.APPLICATION_JSON).content(reduceBody))
                 .andExpect(status().isOk());
-        assertThat(held()).isEqualByComparingTo("2");
+        assertThat(held()).isEqualByComparingTo("3");
         assertThat(jdbc.queryForObject("SELECT reserved_qty FROM inventories WHERE variant_id=?", BigDecimal.class, variant2))
                 .isZero();
         assertThat(reservation().path("status").asText()).isEqualTo("HELD");

@@ -22,6 +22,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -137,7 +138,8 @@ class ComboDepositDeliveryWorkflowHttpIT extends PostgreSqlIntegrationTestSuppor
         identity(accountant,"ACCOUNTANT");
         call(post("/api/v1/fulfillment/sales-invoices/" + invoiceId + "/deliveries"),
                 Map.of("deliveryId",deliveryId,"warehouseCode","WH_MAIN","recipientName","Workflow customer",
-                        "recipientPhone","0999999999","deliveryAddress","Workflow test address","codAmount",0,"items",lines),200);
+                        "recipientPhone","0999999999","deliveryAddress","Workflow test address",
+                        "scheduledDate",OffsetDateTime.now().plusDays(1).toString(),"codAmount",0,"items",lines),200);
         call(post("/api/v1/fulfillment/deliveries/" + deliveryId + "/confirm-issue"),null,200);
         call(put("/api/v1/fulfillment/delivery-assignments"),Map.of("shipperId",shipper,"deliveryIds",List.of(deliveryId)),200);
         identity(shipper,"SHIPPER");

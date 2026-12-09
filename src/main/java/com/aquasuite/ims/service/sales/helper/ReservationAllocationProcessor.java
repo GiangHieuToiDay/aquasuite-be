@@ -16,7 +16,11 @@ public class ReservationAllocationProcessor {
     private final OrderStockReservationStore selections;
     private final OrderReservationService reservations;
 
-    /** Lock order before job/stock, matching finance's order-first locking protocol. */
+    /**
+     * Khóa tác vụ, chạy kiểm tra cọc và phân bổ, rồi đánh dấu đã xử lý.
+     *
+     * @param id mã tác vụ phân bổ
+     */
     @Transactional(propagation=Propagation.REQUIRES_NEW)
     public void process(UUID id) {
         var first = jobs.find(id);

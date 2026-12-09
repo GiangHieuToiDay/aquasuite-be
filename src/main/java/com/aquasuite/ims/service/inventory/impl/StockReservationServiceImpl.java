@@ -28,24 +28,50 @@ public class StockReservationServiceImpl implements StockReservationService {
     private final ApplicationEventPublisher events;
     private static final BigDecimal MAX = new BigDecimal("9999999999.99");
 
+    /**
+     * Giữ hàng theo dòng và giới hạn số giữ tăng thêm bằng tồn khả dụng.
+     *
+     * @param c lệnh giữ hàng theo dòng đơn và kho
+     * @return trạng thái bản ghi giữ hàng
+     */
     @Override
     @Transactional
     public Reservation reserve(Reserve c) {
         return allocate(c,false,false);
     }
 
+    /**
+     * Giữ hàng cho đơn đủ cọc sau khi đối chiếu tổng tồn giữ với sổ theo dòng.
+     *
+     * @param c lệnh giữ hàng theo dòng đơn và kho
+     * @return trạng thái bản ghi giữ hàng
+     */
     @Override
     @Transactional
     public Reservation reserveForDeposit(Reserve c) {
         return allocate(c,true,false);
     }
 
+    /**
+     * Giữ sau cọc và bảo toàn phần tồn giữ legacy khi tổng giữ đủ bao phủ sổ theo dòng.
+     *
+     * @param c lệnh giữ hàng theo dòng đơn và kho
+     * @return trạng thái bản ghi giữ hàng
+     */
     @Override
     @Transactional
     public Reservation reserveDeferredDeposit(Reserve c) {
         return allocate(c,true,true);
     }
 
+    /**
+     * Tính phần còn cần giữ, khóa tồn và ghi số đã giữ cùng lịch sử thao tác.
+     *
+     * @param c lệnh giữ hàng theo dòng đơn và kho
+     * @param checked true để đối chiếu tồn giữ với sổ
+     * @param preserveLegacy true để bảo toàn phần giữ tổng hợp chưa gắn dòng
+     * @return trạng thái bản ghi giữ hàng
+     */
     private Reservation allocate(Reserve c, boolean checked, boolean preserveLegacy) {
         if (c == null || c.requestId() == null || c.orderId() == null || c.orderItemId() == null
                 || c.variantId() == null || c.actorId() == null || c.warehouseCode() == null
@@ -91,6 +117,12 @@ public class StockReservationServiceImpl implements StockReservationService {
         return result;
     }
 
+    /**
+     * Nhả phần hàng đang giữ về tồn khả dụng và ghi lịch sử RELEASE.
+     *
+     * @param c lệnh nhả hàng gồm mã bản ghi, số lượng và lý do
+     * @return bản ghi giữ hàng sau khi nhả
+     */
     @Override
     @Transactional
     public Reservation release(Release c) {
@@ -122,6 +154,17 @@ public class StockReservationServiceImpl implements StockReservationService {
         return result;
     }
 
+    /**
+     * Đồng bộ mục tiêu giữ của dòng đã chỉnh sửa và nhả phần đang giữ vượt mục tiêu.
+     *
+     * @param requestId mã thao tác đồng bộ
+     * @param orderId mã định danh đơn hàng
+     * @param orderItemId mã dòng đơn
+     * @param variantId mã biến thể hàng
+     * @param targetActiveQty mục tiêu gồm lượng đang giữ và đã xuất
+     * @param reason lý do đồng bộ
+     * @param actorId mã người thực hiện
+     */
     @Override
     @Transactional
     public void syncOrderLineTarget(UUID requestId, UUID orderId, UUID orderItemId, UUID variantId,
@@ -168,6 +211,12 @@ public class StockReservationServiceImpl implements StockReservationService {
         }
     }
 
+    /**
+     * Đọc tồn theo kho cho một biến thể.
+     *
+     * @param variantId mã biến thể hàng
+     * @return số lượng tồn và giữ theo kho
+     */
     @Override
     @Transactional(readOnly = true)
     public List<SkuReservationStock> stockByVariant(UUID variantId) {
@@ -175,6 +224,12 @@ public class StockReservationServiceImpl implements StockReservationService {
         return store.stockByVariant(variantId);
     }
 
+    /**
+     * Đọc các bản ghi giữ hàng của đơn.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @return danh sách bản ghi theo dòng và kho
+     */
     @Override
     @Transactional(readOnly = true)
     public List<Reservation> findByOrder(UUID orderId) {
@@ -182,6 +237,12 @@ public class StockReservationServiceImpl implements StockReservationService {
         return store.order(orderId);
     }
 
+    /**
+     * Đọc các thao tác đã ghi cho một bản ghi giữ hàng.
+     *
+     * @param reservationId mã bản ghi giữ hàng
+     * @return lịch sử thao tác
+     */
     @Override
     @Transactional(readOnly = true)
     public List<Activity> history(UUID reservationId) {

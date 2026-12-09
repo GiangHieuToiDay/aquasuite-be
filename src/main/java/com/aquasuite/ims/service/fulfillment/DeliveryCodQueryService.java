@@ -19,12 +19,23 @@ public class DeliveryCodQueryService  {
     private final DeliveryRepository deliveries;
     private final EntityManager entityManager;
 
+    /**
+     * Đọc dữ liệu đợt giao để đối chiếu khoản thu.
+     *
+     * @param id mã định danh đợt giao
+     * @return dữ liệu đợt giao nếu tìm thấy
+     */
     @Transactional(readOnly = true)
     public Optional<DeliveryCodSnapshot> find(UUID id) {
         return deliveries.findById(id).map(this::snapshot);
     }
 
-    /** Caller holds Sales order lock first; joined transaction retains delivery lock. */
+    /**
+     * Đọc lại đợt giao dưới khóa. Bên gọi giữ khóa đơn trước và duy trì khóa đợt trong cùng giao dịch.
+     *
+     * @param id mã định danh đợt giao
+     * @return dữ liệu đợt giao đã khóa nếu tìm thấy
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     public Optional<DeliveryCodSnapshot> lock(UUID id) {
         return deliveries.lockById(id).map(d -> {
@@ -34,11 +45,23 @@ public class DeliveryCodQueryService  {
         });
     }
 
+    /**
+     * Đọc trạng thái các đợt giao của một đơn.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @return danh sách thông tin đợt giao
+     */
     @Transactional(readOnly = true)
     public java.util.List<OrderDeliverySnapshot> findByOrderId(UUID orderId) {
         return deliveries.findByOrderIdOrderByCreatedAtAsc(orderId).stream().map(this::orderSnapshot).toList();
     }
 
+    /**
+     * Khóa và đọc các đợt của đơn khi kiểm tra điều kiện sửa hoặc hủy.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @return danh sách thông tin đợt giao đã khóa
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     public java.util.List<OrderDeliverySnapshot> lockByOrderId(UUID orderId) {
         return deliveries.lockByOrderId(orderId).stream().map(this::orderSnapshot).toList();

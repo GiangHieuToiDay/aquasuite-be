@@ -46,6 +46,12 @@ public class DeliveryIssueService {
     public record Result(UUID deliveryId, String deliveryCode, UUID orderId, Integer batchNo,
                          String deliveryStatus, OffsetDateTime confirmedAt, UUID salesInvoiceId) {}
 
+    /**
+     * Liệt kê hóa đơn đã phát hành để chọn nguồn lập đợt giao.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @return danh sách hóa đơn đã phát hành
+     */
     @Transactional(readOnly = true)
     public List<SalesQueryService.InvoiceSummary> issuedInvoices(UUID orderId) {
         actor();
@@ -53,18 +59,36 @@ public class DeliveryIssueService {
         return sales.issuedInvoices(orderId);
     }
 
+    /**
+     * Xác định hóa đơn nguồn từ đơn và tính các dòng còn có thể giao.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @return thông tin hóa đơn và số lượng có thể giao
+     */
     @Transactional
     public Candidates candidates(UUID orderId) {
         actor();
         return invoiceCandidatesView(sales.invoiceForOrder(orderId));
     }
 
+    /**
+     * Tính các dòng còn có thể giao từ hóa đơn được chọn.
+     *
+     * @param invoiceId mã định danh hóa đơn nguồn
+     * @return thông tin đợt giao dự kiến và các dòng có thể giao
+     */
     @Transactional
     public Candidates invoiceCandidates(UUID invoiceId) {
         actor();
         return invoiceCandidatesView(sales.invoice(invoiceId));
     }
 
+    /**
+     * Đối chiếu lượng đã xuất theo đơn và hóa đơn với hàng giữ và tồn khả dụng.
+     *
+     * @param invoice hóa đơn nguồn đã đọc
+     * @return dữ liệu đề xuất lập đợt giao
+     */
     private Candidates invoiceCandidatesView(SalesQueryService.Invoice invoice) {
         UUID orderId=invoice.orderId();
         var order = sales.lock(orderId);
@@ -91,18 +115,40 @@ public class DeliveryIssueService {
                         && !store.hasAmbiguousLegacy(orderId),lines,invoice.invoiceId(),invoice.invoiceCode(),finance.available(orderId,store.commitments(orderId)));
     }
 
+    /**
+     * Xác định hóa đơn nguồn theo đơn và lập đợt giao nháp.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @param request thông tin người nhận, lịch hẹn và các dòng giao
+     * @return đợt giao nháp đã lưu
+     */
     @Transactional
     public Result create(UUID orderId, DeliveryIssueRequest request) {
         actor();
         return createForInvoice(sales.invoiceForOrder(orderId).invoiceId(),orderId,request);
     }
 
+    /**
+     * Lập đợt giao nháp từ hóa đơn được chọn.
+     *
+     * @param invoiceId mã định danh hóa đơn nguồn
+     * @param request thông tin người nhận, lịch hẹn và các dòng giao
+     * @return đợt giao nháp đã lưu
+     */
     @Transactional
     public Result createFromInvoice(UUID invoiceId, DeliveryIssueRequest request) {
         actor();
         return createForInvoice(invoiceId,sales.invoice(invoiceId).orderId(),request);
     }
 
+    /**
+     * Khóa yêu cầu tạo đợt, kiểm tra nguồn và lưu đợt nháp cùng các dòng hàng.
+     *
+     * @param invoiceId mã định danh hóa đơn nguồn
+     * @param orderId mã định danh đơn hàng của hóa đơn
+     * @param request dữ liệu đợt giao, gồm mã đợt dùng để nhận diện yêu cầu gửi lại
+     * @return đợt vừa tạo hoặc kết quả đã lưu của cùng yêu cầu
+     */
     private Result createForInvoice(UUID invoiceId, UUID orderId, DeliveryIssueRequest request) {
         UUID actor = actor();
         store.lockRequest(request.deliveryId());
@@ -138,6 +184,9 @@ public class DeliveryIssueService {
         var out = store.issued(orderId);
         List<DeliveryItem> details = new ArrayList<>();
         for (var l : request.items()) {
+            if (l.quantity() == null || l.quantity().signum() <= 0) {
+                throw invalid();
+            }
             var source = ordered.get(l.orderItemId());
             if (!invoiceQty.containsKey(l.orderItemId()) || l.quantity().compareTo(invoiceQty.get(l.orderItemId())
                     .subtract(invoiceIssued.getOrDefault(l.orderItemId(),BigDecimal.ZERO)))>0) throw new AppException(FulfillmentErrorCode.INVALID_SOURCE_QUANTITY);
@@ -158,6 +207,13 @@ public class DeliveryIssueService {
             throw new AppException(FulfillmentErrorCode.COD_LIMIT_EXCEEDED);
     }
 
+    /**
+     * Cập nhật đợt giao nháp và kiểm tra lại các dòng với hóa đơn nguồn.
+     *
+     * @param id mã định danh đợt giao
+     * @param request dữ liệu nháp cần cập nhật
+     * @return đợt giao sau cập nhật
+     */
     @Transactional
     public Result update(UUID id, DeliveryIssueRequest request) {
         actor();
@@ -188,6 +244,13 @@ public class DeliveryIssueService {
         return result(d);
     }
 
+    /**
+     * Kiểm tra ngày hẹn, hóa đơn và số lượng còn được xuất, sau đó xuất kho trong cùng giao dịch.
+     *
+     * @param id mã định danh đợt giao
+     * @return kết quả xuất kho hoặc kết quả đã lưu khi cùng người xác nhận gửi lại
+     * @throws AppException nếu ngày hẹn, trạng thái, số lượng hoặc điều kiện xuất kho không hợp lệ
+     */
     @Transactional
     public Result confirm(UUID id) {
         UUID actor = actor();
@@ -242,6 +305,12 @@ public class DeliveryIssueService {
         return result(d);
     }
 
+    /**
+     * Hủy bản nháp của đợt giao trước khi xác nhận xuất kho.
+     *
+     * @param id mã định danh đợt giao
+     * @return đợt giao đã hủy
+     */
     @Transactional
     public Result cancel(UUID id) {
         actor();
@@ -259,7 +328,12 @@ public class DeliveryIssueService {
         if (a.roles()==null || Collections.disjoint(a.roles(),List.of("ACCOUNTANT","SHOP_OWNER"))) throw new AppException(CommonErrorCode.ACCESS_DENIED);
         return a.id();
     }
-    /** Diagnostic only: Inventory still validates and consumes stock under its own locks. */
+    /**
+     * Kiểm tra trước lượng giữ và tồn khả dụng để hướng dẫn xử lý khi thiếu hàng. Tầng kho tiếp tục kiểm tra và xuất hàng dưới khóa riêng.
+     *
+     * @param delivery đợt giao đang xác nhận
+     * @param line dòng hàng cần xuất
+     */
     private void checkReservationAvailability(Delivery delivery, DeliveryItem line) {
         var inventory = stock.getStockSummary(line.getVariantId())
                 .filter(s -> delivery.getWarehouseCode().equals(s.warehouseCode()));
@@ -285,6 +359,13 @@ public class DeliveryIssueService {
     }
     private Delivery locked(UUID id) { return deliveries.lockById(id).orElseThrow(() -> new AppException(CommonErrorCode.RESOURCE_NOT_FOUND)); }
     private Result result(Delivery d) { return new Result(d.getDeliveryId(),d.getDeliveryCode(),d.getOrderId(),d.getBatchNo(),d.getDeliveryStatus(),d.getConfirmedAt(),d.getSalesInvoiceId()); }
+    /**
+     * Kiểm tra hóa đơn đã phát hành và tổng hợp số lượng theo đúng dòng đơn.
+     *
+     * @param invoice hóa đơn nguồn
+     * @param order đơn hàng liên kết với hóa đơn
+     * @return số lượng trên hóa đơn theo mã dòng đơn
+     */
     private Map<UUID,BigDecimal> invoiceQuantities(SalesQueryService.Invoice invoice,SalesQueryService.Snapshot order) {
         if (!order.orderId().equals(invoice.orderId())
                 || !"ISSUED".equals(invoice.status()) || invoice.lines().isEmpty()) throw conflict();

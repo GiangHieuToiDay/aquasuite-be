@@ -36,10 +36,11 @@ public class OrderReceivableServiceImpl {
     private final SalesQueryService sales;
 
     /**
-     * Tính đã xác minh, đang chờ, còn phải trả và tình trạng cọc của một đơn trong ảnh chụp nhất quán.
+     * Tính số tiền đã xác minh, đang chờ và còn phải trả của đơn.
+     * Đơn đạt mức cọc khi mức cọc dương và tổng khoản thu đã xác minh đạt mức đó.
      *
      * @param orderId mã đơn cần xem
-     * @return thông tin thu tiền nếu đơn tồn tại; rỗng nếu không tìm thấy đơn
+     * @return thông tin thu tiền nếu tìm thấy đơn, hoặc kết quả rỗng
      * @throws AppException nếu khoản thu mang sai mã khách so với đơn (dữ liệu không nhất quán)
      */
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
@@ -70,10 +71,11 @@ public class OrderReceivableServiceImpl {
     }
 
     /**
-     * Xác định mức cọc cần đạt: ưu tiên deposit_amount của đơn, nếu không có thì lấy số tiền của mốc đầu tiên.
+     * Xác định mức cọc cần đạt từ deposit_amount của đơn nếu giá trị dương.
+     * Khi giá trị này thiếu hoặc không dương, dùng số tiền của mốc thanh toán đầu tiên.
      *
      * @param order thông tin đơn
-     * @return mức cọc cần đạt, 0 nếu đơn không có cọc và không có mốc
+     * @return mức cọc cần đạt, hoặc 0 nếu không đọc được mức cọc từ hai nguồn
      */
     private BigDecimal resolveDepositRequired(SalesOrderPaymentInfoDto order) {
         if (order.depositAmount() != null && order.depositAmount().signum() > 0) {

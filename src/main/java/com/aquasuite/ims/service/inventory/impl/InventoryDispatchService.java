@@ -15,7 +15,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 import java.math.BigDecimal;
@@ -27,11 +26,16 @@ public class InventoryDispatchService {
     private final InventoryRepository inventories;
     private final StockMovementRepository movements;
     private final StockReservationStore reservations;
-    private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final CatalogLookupService catalog;
     private final ApplicationEventPublisher events;
 
+    /**
+     * Xuất hàng trong giao dịch của bên gọi, ưu tiên phần giữ của đúng dòng đơn rồi dùng tồn khả dụng.
+     *
+     * @param c lệnh xuất gồm đợt giao, dòng đơn, kho, số lượng và mã thao tác
+     * @return mã tồn kho, số đã xuất và số lấy từ phần giữ
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     public StockDispatchResult issue(StockDispatchCommand c) {
         if (c == null || c.operationId() == null || c.deliveryId() == null || c.orderId() == null
@@ -92,8 +96,7 @@ public class InventoryDispatchService {
                     c.actorId(),"Delivery " + c.deliveryId());
         }
         if (own != null) {
-            jdbc.update("update public.stock_reservations set held_qty=held_qty-?, consumed_qty=consumed_qty+?,"
-                    + " updated_at=current_timestamp where reservation_id=?", consumed, c.quantity(), own.reservationId());
+            reservations.consume(own.reservationId(), consumed, c.quantity());
             var after = new Reservation(own.reservationId(), own.orderId(), own.orderItemId(), own.variantId(),
                     own.warehouseCode(), own.requestedQty(), own.heldQty().subtract(consumed),
                     own.consumedQty().add(c.quantity()), own.releasedQty(), own.waitingQty().subtract(c.quantity().subtract(consumed)).max(BigDecimal.ZERO));

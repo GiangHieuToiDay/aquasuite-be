@@ -71,6 +71,18 @@ public class DeliveryService {
         this.events = events;
     }
 
+    /**
+     * Tra cứu đợt giao theo bộ lọc nội bộ.
+     *
+     * @param status trạng thái đợt giao
+     * @param shipperId mã shipper
+     * @param orderId mã đơn hàng
+     * @param deliveryCode mã hiển thị đợt giao
+     * @param from ngày hẹn sớm nhất
+     * @param to ngày hẹn muộn nhất
+     * @param pageable thông tin phân trang và sắp xếp
+     * @return trang kết quả
+     */
     @Transactional(readOnly = true)
     public Page<DeliveryView.Summary> search(String status, UUID shipperId, UUID orderId, String deliveryCode,
             LocalDate from, LocalDate to, Pageable pageable) {
@@ -78,12 +90,28 @@ public class DeliveryService {
         return query(status, shipperId, orderId, deliveryCode, from, to, pageable);
     }
 
+    /**
+     * Liệt kê đợt giao của shipper hiện tại.
+     *
+     * @param status trạng thái đợt giao
+     * @param from ngày hẹn sớm nhất
+     * @param to ngày hẹn muộn nhất
+     * @param pageable thông tin phân trang và sắp xếp
+     * @return trang kết quả
+     */
     @Transactional(readOnly = true)
     public Page<DeliveryView.Summary> mine(String status, LocalDate from, LocalDate to, Pageable pageable) {
         UserSummaryDto user = requireRole("SHIPPER");
         return query(status, user.id(), null, null, from, to, pageable);
     }
 
+    /**
+     * Liệt kê đợt giao theo đơn hàng.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @param pageable thông tin phân trang và sắp xếp
+     * @return trang kết quả
+     */
     @Transactional(readOnly = true)
     public Page<DeliveryView.Summary> byOrder(UUID orderId, Pageable pageable) {
         requireRole("ACCOUNTANT");
@@ -114,6 +142,12 @@ public class DeliveryService {
         return deliveries.findAll(spec, PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), sort)).map(this::summary);
     }
 
+    /**
+     * Đọc chi tiết, dòng hàng và ảnh sau khi kiểm tra quyền xem.
+     *
+     * @param id mã định danh đợt giao
+     * @return chi tiết đợt giao
+     */
     @Transactional(readOnly = true)
     public DeliveryView.Detail detail(UUID id) {
         Delivery d = required(id);
@@ -121,6 +155,12 @@ public class DeliveryService {
         return view(d);
     }
 
+    /**
+     * Phân công shipper cho các đợt đủ điều kiện.
+     *
+     * @param request shipper và danh sách đợt cần phân công
+     * @return các đợt sau phân công
+     */
     public List<DeliveryView.Summary> assign(DeliveryRequests.Assign request) {
         UserSummaryDto accountant = requireRole("ACCOUNTANT");
         if (request == null || request.shipperId() == null || request.deliveryIds() == null
@@ -153,6 +193,12 @@ public class DeliveryService {
         });
     }
 
+    /**
+     * Gỡ phân công và đưa đợt đủ điều kiện về trạng thái đã xuất kho.
+     *
+     * @param id mã định danh đợt giao
+     * @return thông tin đợt giao sau thao tác
+     */
     public DeliveryView.Summary unassign(UUID id) {
         requireRole("ACCOUNTANT");
         return write(id, d -> {
@@ -162,6 +208,12 @@ public class DeliveryService {
         });
     }
 
+    /**
+     * Ghi nhận shipper được phân công bắt đầu giao hàng.
+     *
+     * @param id mã định danh đợt giao
+     * @return thông tin đợt giao sau thao tác
+     */
     public DeliveryView.Summary start(UUID id) {
         UUID shipper = requireRole("SHIPPER").id();
         return write(id, d -> {
@@ -178,6 +230,13 @@ public class DeliveryService {
         });
     }
 
+    /**
+     * Lưu lý do và lịch hẹn lại cho đợt đủ điều kiện.
+     *
+     * @param id mã định danh đợt giao
+     * @param request ngày hẹn lại và lý do
+     * @return thông tin đợt giao sau thao tác
+     */
     public DeliveryView.Summary reschedule(UUID id, DeliveryRequests.Reschedule request) {
         UUID shipper = requireRole("SHIPPER").id();
         if (request == null || request.reason() == null
@@ -201,6 +260,13 @@ public class DeliveryService {
         });
     }
 
+    /**
+     * Ghi nhận giao thất bại và lý do.
+     *
+     * @param id mã định danh đợt giao
+     * @param request thông tin giao thất bại
+     * @return thông tin đợt giao sau thao tác
+     */
     public DeliveryView.Summary fail(UUID id, DeliveryRequests.Fail request) {
         UUID shipper = requireRole("SHIPPER").id();
         if (request == null || !Boolean.TRUE.equals(request.customerCancellationConfirmed())
@@ -220,6 +286,13 @@ public class DeliveryService {
         });
     }
 
+    /**
+     * Xác thực ảnh bàn giao, chuyển đợt sang DELIVERED và phát sự kiện giao thành công.
+     *
+     * @param id mã định danh đợt giao
+     * @param photos ảnh bàn giao gửi kèm
+     * @return thông tin đợt giao sau thao tác
+     */
     public DeliveryView.Summary complete(UUID id, List<MultipartFile> photos) {
         UUID shipper = requireRole("SHIPPER").id();
         DeliveryView.Summary replay = transaction.execute(tx -> {
@@ -259,12 +332,24 @@ public class DeliveryService {
         return transaction.execute(tx -> { Delivery d = locked(id); own(d, shipper); return summary(d); });
     }
 
+    /**
+     * Đọc ảnh bàn giao sau khi kiểm tra quyền xem.
+     *
+     * @param id mã định danh đợt giao
+     * @param photoId mã ảnh bàn giao
+     * @return nội dung ảnh và kiểu dữ liệu
+     */
     @Transactional(readOnly = true)
     public DeliveryPhotoStorage.Content readPhoto(UUID id, UUID photoId) {
         Delivery d = required(id); authorizeRead(d);
         return readPhotoContent(d, photoId);
     }
 
+    /**
+     * Tra cứu đợt giao thuộc khách hàng hiện tại.
+     *
+     * @return danh sách đợt giao theo phạm vi khách hàng
+     */
     @Transactional(readOnly = true)
     public List<DeliveryView.CustomerTracking> myCustomerDeliveries() {
         CustomerSummaryDto customer = resolveCustomerProfile(false);
@@ -285,6 +370,13 @@ public class DeliveryService {
                 .toList();
     }
 
+    /**
+     * Đọc ảnh bàn giao thuộc đơn của khách hàng hiện tại.
+     *
+     * @param id mã định danh đợt giao
+     * @param photoId mã ảnh bàn giao
+     * @return nội dung ảnh và kiểu dữ liệu
+     */
     @Transactional(readOnly = true)
     public DeliveryPhotoStorage.Content readCustomerPhoto(UUID id, UUID photoId) {
         CustomerSummaryDto customer = resolveCustomerProfile(true);

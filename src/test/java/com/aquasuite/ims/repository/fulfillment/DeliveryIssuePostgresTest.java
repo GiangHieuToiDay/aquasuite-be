@@ -183,6 +183,20 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
         }
 
         @Test
+        void nonPositiveQuantitiesAreRejectedBeforeSavingDraft() {
+                UUID id = UUID.randomUUID();
+                UUID invoiceId = service.issuedInvoices(order).getFirst().invoiceId();
+                for (String quantity : List.of("0", "-1")) {
+                        assertThatThrownBy(() -> service.createFromInvoice(invoiceId, request(id, quantity, "0")))
+                                .isInstanceOfSatisfying(AppException.class, error ->
+                                        assertThat(error.getErrorCode()).isEqualTo(
+                                                com.aquasuite.ims.exception.CommonErrorCode.INVALID_REQUEST_PARAM));
+                }
+                assertThat(jdbc.queryForObject("select count(*) from deliveries where delivery_id=?",
+                                Integer.class, id)).isZero();
+        }
+
+        @Test
         void creationAndEditRespectCurrentCodCapacity() {
                 assertThat(service.candidates(order).maxCodAmount()).isEqualByComparingTo("100");
                 assertThatThrownBy(() -> draft("1", "101")).isInstanceOfSatisfying(AppException.class,

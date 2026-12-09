@@ -17,6 +17,12 @@ public interface DeliveryItemRepository extends JpaRepository<DeliveryItem, UUID
             WHERE d.order_id = :orderId AND d.delivery_status = 'DELIVERED'
             GROUP BY i.order_item_id
             """, nativeQuery = true)
+    /**
+     * Tổng hợp số lượng theo dòng đơn, chỉ tính các đợt ở trạng thái DELIVERED.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @return số lượng đã giao theo từng dòng đơn
+     */
     List<DeliveredQuantity> findDeliveredQuantities(@Param("orderId") UUID orderId);
 
     interface DeliveredQuantity {
