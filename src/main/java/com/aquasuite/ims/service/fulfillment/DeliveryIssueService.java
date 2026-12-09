@@ -199,6 +199,12 @@ public class DeliveryIssueService {
             return result(d);
         }
         if (!"DRAFT".equals(d.getDeliveryStatus()) || !"WH_MAIN".equals(d.getWarehouseCode())) throw conflict();
+        if (d.getScheduledDate() == null) {
+            throw new AppException(FulfillmentErrorCode.SCHEDULED_DATE_REQUIRED);
+        }
+        if (d.getScheduledDate().isBefore(OffsetDateTime.now())) {
+            throw new AppException(FulfillmentErrorCode.SCHEDULED_DATE_IN_PAST);
+        }
         eligible(order);
         UUID invoiceId=d.getSalesInvoiceId()!=null?d.getSalesInvoiceId():sales.invoiceForOrder(orderId).invoiceId();
         var invoice=sales.lockInvoice(invoiceId);

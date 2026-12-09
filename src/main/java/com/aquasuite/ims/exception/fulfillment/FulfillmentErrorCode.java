@@ -8,6 +8,8 @@ import org.springframework.http.HttpStatus;
 @Getter
 @RequiredArgsConstructor
 public enum FulfillmentErrorCode implements BaseErrorCode {
+    SCHEDULED_DATE_REQUIRED("FUL_011", "Vui lòng nhập ngày hẹn giao dự kiến trước khi xác nhận đợt giao.", HttpStatus.BAD_REQUEST),
+    SCHEDULED_DATE_IN_PAST("FUL_012", "Ngày hẹn giao dự kiến không được ở trong quá khứ.", HttpStatus.BAD_REQUEST),
     COD_LIMIT_EXCEEDED("FUL_007", "Tiền COD vượt số tiền còn được thu của đơn hàng. Tải lại số dư và nhập số tiền nhỏ hơn hoặc bằng hạn mức; đơn đã thanh toán đủ phải nhập COD bằng 0.", HttpStatus.CONFLICT),
     DRAFT_NOT_EDITABLE("FUL_008", "Chỉ được sửa đợt giao đang ở bản nháp và chưa xác nhận xuất kho.", HttpStatus.CONFLICT),
     INVALID_SOURCE_QUANTITY("FUL_009", "Dòng hàng hoặc số lượng giao không hợp lệ: không được vượt số lượng còn lại của đơn hàng và hóa đơn đã phát hành.", HttpStatus.CONFLICT),

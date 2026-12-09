@@ -28,6 +28,7 @@ import org.springframework.context.annotation.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.*;
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.*;
@@ -40,6 +41,8 @@ import static org.mockito.Mockito.*;
         StockReservationServiceImpl.class,InventoryServiceImpl.class,DeliveryIssuePostgresTest.Json.class})
 @Transactional(propagation=Propagation.NOT_SUPPORTED)
 class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
+    private final OffsetDateTime scheduledDate = OffsetDateTime.now().plusDays(1);
+
     @org.junit.jupiter.api.AfterEach
     void clearCommittedFixtures() {
         com.aquasuite.ims.testsupport.CommittedFixtureCleaner.clear(jdbc);
@@ -134,7 +137,7 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
         }
 
         DeliveryIssueRequest request(UUID id, String qty, String cod) {
-                return new DeliveryIssueRequest(id, "WH_MAIN", "Recipient", "0900000000", "Test address", null,
+                return new DeliveryIssueRequest(id, "WH_MAIN", "Recipient", "0900000000", "Test address", scheduledDate,
                                 new BigDecimal(cod), null,
                                 List.of(new DeliveryIssueRequest.Line(item, new BigDecimal(qty))));
         }
@@ -157,6 +160,26 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
         }
 
         @Test
+        void confirmationRequiresCurrentScheduledDateBeforeIssuingStock() {
+                UUID id = draft("2", "0");
+                jdbc.update("update deliveries set scheduled_date=null where delivery_id=?", id);
+                assertThatThrownBy(() -> service.confirm(id)).isInstanceOfSatisfying(AppException.class,
+                                e -> assertThat(e.getErrorCode().getCode()).isEqualTo("FUL_011"));
+
+                jdbc.update("update deliveries set scheduled_date=? where delivery_id=?",
+                                OffsetDateTime.now().minusDays(1), id);
+                assertThatThrownBy(() -> service.confirm(id)).isInstanceOfSatisfying(AppException.class,
+                                e -> assertThat(e.getErrorCode().getCode()).isEqualTo("FUL_012"));
+                assertThat(jdbc.queryForObject("select delivery_status from deliveries where delivery_id=?",
+                                String.class, id)).isEqualTo("DRAFT");
+                assertThat(number("on_hand_qty")).isEqualByComparingTo("20");
+                assertThat(movements()).isZero();
+
+                service.update(id, request(id, "2", "0"));
+                assertThat(service.confirm(id).deliveryStatus()).isEqualTo("DISPATCHED");
+        }
+
+        @Test
         void creationAndEditRespectCurrentCodCapacity() {
                 assertThat(service.candidates(order).maxCodAmount()).isEqualByComparingTo("100");
                 assertThatThrownBy(() -> draft("1", "101")).isInstanceOfSatisfying(AppException.class,
@@ -167,7 +190,7 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
                                 BigDecimal.class, id))
                                 .isEqualByComparingTo("2");
                 service.update(id, new DeliveryIssueRequest(id, "WH_MAIN", "New recipient", "0911111111", "New address",
-                                null, new BigDecimal("50"), "edited",
+                                scheduledDate, new BigDecimal("50"), "edited",
                                 List.of(new DeliveryIssueRequest.Line(item, new BigDecimal("3")))));
                 assertThat(jdbc.queryForObject("select recipient_name from deliveries where delivery_id=?",
                                 String.class, id))
@@ -482,7 +505,7 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
                                                 .build()));
                 UUID id = UUID.randomUUID();
                 service.create(order,
-                                new DeliveryIssueRequest(id, "WH_MAIN", "Recipient", "0900000000", "Address", null,
+                                new DeliveryIssueRequest(id, "WH_MAIN", "Recipient", "0900000000", "Address", scheduledDate,
                                                 BigDecimal.ZERO,
                                                 null,
                                                 List.of(new DeliveryIssueRequest.Line(item, new BigDecimal("5")),
