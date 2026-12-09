@@ -15,6 +15,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -157,5 +158,33 @@ class WarrantyAutoIssuanceServiceTest {
 
         assertThat(count).isEqualTo(1);
         verify(warrantyRecordService, times(2)).autoIssueIfEligible(any());
+    }
+
+    @Test
+    @DisplayName("syncEligibleRecords: sản phẩm không theo dõi serial có quantity = 3 -> gọi cấp đủ 3 thẻ")
+    void syncNonSerialQuantityIssuesMultipleWarranties() {
+        UUID d1 = UUID.randomUUID();
+        UUID oiDelivered = UUID.randomUUID();
+        UUID oiPickup = UUID.randomUUID();
+        UUID vNonSerial = UUID.randomUUID();
+        OffsetDateTime time = OffsetDateTime.parse("2026-11-11T09:00:00+07:00");
+
+        when(candidateReader.findDeliveredDeliveryCandidates(anyInt())).thenReturn(List.of(
+                new DeliveredItemCandidate(d1, oiDelivered, vNonSerial, time, time, List.of(), BigDecimal.valueOf(3))
+        ));
+        when(candidateReader.findCompletedOrderWithoutDeliveryCandidates(anyInt())).thenReturn(List.of(
+                new CompletedOrderItemCandidate(oiPickup, vNonSerial, time, time, BigDecimal.valueOf(3))
+        ));
+        when(catalogWarrantyApi.getWarrantyInfoByVariantId(vNonSerial)).thenReturn(Optional.of(
+                CatalogWarrantyPolicyDto.builder()
+                        .variantId(vNonSerial).warrantyPolicyId(UUID.randomUUID())
+                        .warrantyMonths(12).serialTracking(false).policyStatus("ACTIVE").build()
+        ));
+        when(warrantyRecordService.autoIssueIfEligible(any())).thenReturn(true);
+
+        int count = service.syncEligibleRecords();
+
+        assertThat(count).isEqualTo(6);
+        verify(warrantyRecordService, times(6)).autoIssueIfEligible(any());
     }
 }

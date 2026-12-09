@@ -288,6 +288,7 @@ public class QuotationServiceImpl implements QuotationService {
                 .orElseThrow(() -> new AppException(SalesErrorCode.QUOTATION_NOT_FOUND, quotationId));
 
         // Kiểm tra khóa trạng thái: Chỉ cho phép sửa khi DRAFT hoặc REJECTED
+        assertNoAcceptedRevision(quotation.getQuotationCode());
         if (quotation.getStatus() != QuotationStatus.DRAFT && quotation.getStatus() != QuotationStatus.REJECTED) {
             throw new AppException(SalesErrorCode.QUOTATION_STATE_LOCKED, quotation.getStatus());
         }
@@ -446,6 +447,8 @@ public class QuotationServiceImpl implements QuotationService {
         Quotation quotation = quotationRepository.findById(quotationId)
                 .orElseThrow(() -> new AppException(SalesErrorCode.QUOTATION_NOT_FOUND, quotationId));
 
+        assertNoAcceptedRevision(quotation.getQuotationCode());
+
         // Kiểm tra quyền sở hữu: chỉ người tạo hoặc Admin mới được trình duyệt
         UUID currentUserId = iamApi.getCurrentUserId();
         if (!quotation.getCreatedBy().equals(currentUserId) && !isShopOwner()) {
@@ -518,6 +521,8 @@ public class QuotationServiceImpl implements QuotationService {
         Quotation quotation = quotationRepository.findById(quotationId)
                 .orElseThrow(() -> new AppException(SalesErrorCode.QUOTATION_NOT_FOUND, quotationId));
 
+        assertNoAcceptedRevision(quotation.getQuotationCode());
+
         if (quotation.getStatus() != QuotationStatus.PENDING_APPROVAL && quotation.getStatus() != QuotationStatus.DRAFT) {
             throw new AppException(SalesErrorCode.INVALID_STATUS_TRANSITION, quotation.getStatus());
         }
@@ -576,6 +581,8 @@ public class QuotationServiceImpl implements QuotationService {
         Quotation quotation = quotationRepository.findById(quotationId)
                 .orElseThrow(() -> new AppException(SalesErrorCode.QUOTATION_NOT_FOUND, quotationId));
 
+        assertNoAcceptedRevision(quotation.getQuotationCode());
+
         if (quotation.getStatus() != QuotationStatus.PENDING_APPROVAL && quotation.getStatus() != QuotationStatus.DRAFT) {
             throw new AppException(SalesErrorCode.INVALID_STATUS_TRANSITION, quotation.getStatus());
         }
@@ -606,6 +613,8 @@ public class QuotationServiceImpl implements QuotationService {
 
         Quotation quotation = quotationRepository.findById(quotationId)
                 .orElseThrow(() -> new AppException(SalesErrorCode.QUOTATION_NOT_FOUND, quotationId));
+
+        assertNoAcceptedRevision(quotation.getQuotationCode());
 
         // Kiểm tra quyền sở hữu: chỉ người tạo hoặc Admin mới được gửi
         UUID currentUserId = iamApi.getCurrentUserId();
@@ -663,14 +672,16 @@ public class QuotationServiceImpl implements QuotationService {
             throw new AppException(SalesErrorCode.FORBIDDEN_QUOTATION_ACCESS);
         }
 
-        if (sourceQuotation.getStatus() != QuotationStatus.SENT && sourceQuotation.getStatus() != QuotationStatus.APPROVED && sourceQuotation.getStatus() != QuotationStatus.LOST) {
+        assertNoAcceptedRevision(sourceQuotation.getQuotationCode());
+
+        if (sourceQuotation.getStatus() != QuotationStatus.LOST) {
             throw new AppException(SalesErrorCode.QUOTATION_NOT_SENT, sourceQuotation.getStatus());
         }
 
-        // Kiểm tra xem đã có revision nào đang xử lý chưa
+        // Kiểm tra xem đã có revision nào đang xử lý hoặc đang gửi khách chưa
         boolean hasOpenRevision = quotationRepository.existsByQuotationCodeAndStatusIn(
                 sourceQuotation.getQuotationCode(),
-                List.of(QuotationStatus.DRAFT, QuotationStatus.PENDING_APPROVAL, QuotationStatus.APPROVED)
+                List.of(QuotationStatus.DRAFT, QuotationStatus.PENDING_APPROVAL, QuotationStatus.APPROVED, QuotationStatus.SENT)
         );
         if (hasOpenRevision) {
             throw new AppException(SalesErrorCode.REVISION_ALREADY_EXISTS, sourceQuotation.getQuotationCode());
@@ -826,6 +837,8 @@ public class QuotationServiceImpl implements QuotationService {
             throw new AppException(SalesErrorCode.FORBIDDEN_QUOTATION_ACCESS);
         }
 
+        assertNoAcceptedRevision(quotation.getQuotationCode());
+
         if (quotation.getStatus() != QuotationStatus.SENT && quotation.getStatus() != QuotationStatus.APPROVED) {
             throw new AppException(SalesErrorCode.QUOTATION_NOT_SENT, quotation.getStatus());
         }
@@ -840,10 +853,10 @@ public class QuotationServiceImpl implements QuotationService {
             quotation.setSignedFileUrl(request.getSignedFileUrl().trim());
         }
 
-        // Chuyển các bản ghi khác cùng mã sang SUPERSEDED
+        // Đóng toàn bộ các phiên bản khác cùng mã sang SUPERSEDED (bao gồm cả LOST để không tạo rev mới sau khi chốt đơn)
         List<Quotation> otherRevisions = quotationRepository.findByQuotationCodeAndQuotationIdNot(quotation.getQuotationCode(), quotationId);
         for (Quotation rev : otherRevisions) {
-            if (rev.getStatus() != QuotationStatus.ACCEPTED && rev.getStatus() != QuotationStatus.LOST) {
+            if (rev.getStatus() != QuotationStatus.ACCEPTED) {
                 rev.setStatus(QuotationStatus.SUPERSEDED);
             }
         }
@@ -870,6 +883,8 @@ public class QuotationServiceImpl implements QuotationService {
         if (!quotation.getCreatedBy().equals(currentUserId) && !isShopOwner()) {
             throw new AppException(SalesErrorCode.FORBIDDEN_QUOTATION_ACCESS);
         }
+
+        assertNoAcceptedRevision(quotation.getQuotationCode());
 
         if (quotation.getStatus() != QuotationStatus.SENT && quotation.getStatus() != QuotationStatus.APPROVED) {
             throw new AppException(SalesErrorCode.QUOTATION_NOT_SENT, quotation.getStatus());
@@ -1154,6 +1169,13 @@ public class QuotationServiceImpl implements QuotationService {
     // =========================================================================
     // PRIVATE HELPER METHODS
     // =========================================================================
+    private void assertNoAcceptedRevision(String quotationCode) {
+        if (quotationCode != null && quotationRepository.existsByQuotationCodeAndStatusIn(
+                quotationCode, List.of(QuotationStatus.ACCEPTED))) {
+            throw new AppException(SalesErrorCode.QUOTATION_STATE_LOCKED, QuotationStatus.ACCEPTED);
+        }
+    }
+
     private boolean isShopOwner() {
         UserSummaryDto user = iamApi.getCurrentUser();
         if (user == null || user.roles() == null) {

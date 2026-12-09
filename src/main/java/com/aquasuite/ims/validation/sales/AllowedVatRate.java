@@ -15,7 +15,7 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 public @interface AllowedVatRate {
 
-    String message() default "VAT rate must be one of: 0, 8, 10";
+    String message() default "VAT rate must be between 0 and 100";
 
     Class<?>[] groups() default {};
 

@@ -551,6 +551,13 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             throw new AppException(SalesErrorCode.QUOTATION_NOT_ACCEPTED_OR_APPROVED, quotation.getStatus());
         }
 
+        if (quotation.getStatus() != QuotationStatus.ACCEPTED
+                && quotation.getQuotationCode() != null
+                && quotationRepository.existsByQuotationCodeAndStatusIn(
+                        quotation.getQuotationCode(), List.of(QuotationStatus.ACCEPTED))) {
+            throw new AppException(SalesErrorCode.QUOTATION_STATE_LOCKED, QuotationStatus.ACCEPTED);
+        }
+
         // 3. Kiểm tra xem báo giá đã được chuyển đổi thành đơn hàng trước đó chưa
         Optional<Order> existingOrder = orderRepository.findByQuotationId(quotationId);
         if (existingOrder.isPresent()) {
@@ -896,13 +903,26 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             orderStockReservationService.registerConvertedOrder(savedOrder, savedItems, currentStaffId);
         }
 
-        // 11. Cập nhật báo giá sang ACCEPTED nếu trước đó đang là APPROVED
+        // 11. Cập nhật báo giá sang ACCEPTED nếu trước đó đang là APPROVED và đóng toàn bộ revision khác sang SUPERSEDED
         if (quotation.getStatus() == QuotationStatus.APPROVED) {
             quotation.setStatus(QuotationStatus.ACCEPTED);
             if (quotation.getAcceptedAt() == null) {
                 quotation.setAcceptedAt(now);
             }
             quotationRepository.save(quotation);
+
+            if (quotation.getQuotationCode() != null) {
+                List<Quotation> otherRevisions = quotationRepository.findByQuotationCodeAndQuotationIdNot(
+                        quotation.getQuotationCode(), quotationId);
+                for (Quotation rev : otherRevisions) {
+                    if (rev.getStatus() != QuotationStatus.ACCEPTED) {
+                        rev.setStatus(QuotationStatus.SUPERSEDED);
+                    }
+                }
+                if (!otherRevisions.isEmpty()) {
+                    quotationRepository.saveAll(otherRevisions);
+                }
+            }
         }
 
         log.info("Quotation {} converted to Project Order {} successfully (UC-28 / UC-073): totalAmount={}",

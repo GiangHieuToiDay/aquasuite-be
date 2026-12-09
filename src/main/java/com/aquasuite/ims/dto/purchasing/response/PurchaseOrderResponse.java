@@ -23,6 +23,9 @@ public class PurchaseOrderResponse {
     private String supplierName;
     private String supplierCode;
     private String supplierPhone;
+    private String supplierAddress;
+    private String supplierTaxCode;
+    private String supplierEmail;
     private UUID warehouseId;
     private String warehouseCode;
     private PurchaseOrderStatus status;
