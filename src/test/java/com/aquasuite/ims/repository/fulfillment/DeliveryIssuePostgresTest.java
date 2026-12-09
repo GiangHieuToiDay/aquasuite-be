@@ -29,6 +29,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.*;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.*;
@@ -41,7 +42,7 @@ import static org.mockito.Mockito.*;
         StockReservationServiceImpl.class,InventoryServiceImpl.class,DeliveryIssuePostgresTest.Json.class})
 @Transactional(propagation=Propagation.NOT_SUPPORTED)
 class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
-    private final OffsetDateTime scheduledDate = OffsetDateTime.now().plusDays(1);
+    private final OffsetDateTime scheduledDate = OffsetDateTime.now().plusDays(1).truncatedTo(ChronoUnit.MICROS);
 
     @org.junit.jupiter.api.AfterEach
     void clearCommittedFixtures() {
@@ -58,6 +59,8 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
 
         @Autowired
         DeliveryIssueService service;
+        @Autowired
+        DeliveryItemRepository deliveryItems;
         @Autowired
         com.aquasuite.ims.service.fulfillment.DeliveryService deliveryService;
         @Autowired
@@ -601,6 +604,7 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
         void issuedInvoiceCanFlowThroughPhotoCompletionWithoutPayingOrCompletingOrder() throws Exception {
                 UUID id = draft("4", "50");
                 service.confirm(id);
+                assertThat(deliveryItems.findDeliveredQuantities(order)).isEmpty();
                 assignToShipper(id);
                 deliveryService.start(id);
                 var image = new java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_RGB);
@@ -612,6 +616,10 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
                                 bytes.toByteArray());
                 var completed = deliveryService.complete(id, List.of(photo));
                 assertThat(completed.deliveryStatus()).isEqualTo("DELIVERED");
+                assertThat(deliveryItems.findDeliveredQuantities(order)).singleElement().satisfies(quantity -> {
+                        assertThat(quantity.getOrderItemId()).isEqualTo(item);
+                        assertThat(quantity.getDeliveredQty()).isEqualByComparingTo("4");
+                });
                 assertThat(completed.deliveredAt()).isNotNull();
                 assertThat(deliveryService.complete(id, List.of()).deliveredAt()).isEqualTo(completed.deliveredAt());
                 assertThat(serviceHistoryStatus()).isEqualTo("PROCESSING/UNPAID");
