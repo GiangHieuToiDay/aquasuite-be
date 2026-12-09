@@ -7,6 +7,16 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * Dòng tồn kho của một SKU tại một kho (bảng {@code inventories}); mỗi cặp (variant, kho) chỉ có một dòng.
+ *
+ *   - {@code onHandQty} — tồn thực tế đang nằm trong kho.
+ *   - {@code reservedQty} — số đang giữ cho đơn bán chưa xuất.
+ *   - {@code minimumQty} — ngưỡng tối thiểu (UC-17.2); 0 là không theo dõi sắp hết.
+ *   - {@code maximumQty} — ngưỡng tối đa (UC-17.2); null là không giới hạn.
+ *
+ * {@code variantId} là ID scalar sang module Catalog, không có liên kết JPA chéo domain.
+ */
 @Entity
 @Table(
         name = "inventories",

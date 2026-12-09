@@ -218,12 +218,12 @@ public class OrderPaymentServiceImpl {
     /**
      * Tính tiến độ thanh toán theo từng mốc của đơn trong một ảnh chụp dữ liệu nhất quán.
      *
-     * <p>Số liệu toàn đơn dùng lại cách tính của {@link #summary}: chỉ cộng khoản
+     * Số liệu toàn đơn dùng lại cách tính của {@link #summary}: chỉ cộng khoản
      * {@code VERIFIED} vào đã trả, {@code PENDING} hiển thị riêng. Tổng đã xác minh được
      * phân bổ lần lượt vào các mốc theo thứ tự thỏa thuận do Sales cung cấp; mỗi mốc nhận
      * tối đa phần còn thiếu của mốc, phần dư chảy sang mốc tiếp theo cùng đơn. Việc đọc đơn,
      * giao dịch và mốc đều nằm trong cùng transaction readonly để bảo đảm nhất quán; không
-     * tạo thêm giao dịch và không đếm trùng số tiền.</p>
+     * tạo thêm giao dịch và không đếm trùng số tiền.
      *
      * @param orderId mã đơn cần tính tiến độ
      * @return tổng quan toàn đơn kèm tiến độ từng mốc

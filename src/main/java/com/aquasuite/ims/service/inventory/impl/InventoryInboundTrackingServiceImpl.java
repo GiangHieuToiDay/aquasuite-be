@@ -54,30 +54,62 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+/**
+ * Triển khai theo dõi hàng đang về cho màn Quản lý Tồn kho (bổ trợ UC-17.1, cầu nối sang nhập kho UC-16.1).
+ *
+ * Toàn bộ method chỉ đọc. Dữ liệu được ghép từ:
+ *   - Tồn kho ({@code inventories}) và thẻ kho ({@code stock_movements}) của module Inventory.
+ *   - Dòng đơn mua còn mở qua {@link PurchaseOrderTrackingQueryService} (module Purchasing, không JOIN chéo domain).
+ *   - Phiếu nhập kho ({@code goods_receipts}, {@code goods_receipt_items}).
+ *   - Mã đơn bán (Sales) và tên người thao tác (IAM) để hiển thị cho dễ đọc.
+ *
+ * Khái niệm dùng chung:
+ *   - Hàng đang về = tổng số lượng còn chưa nhận của các dòng PO ở trạng thái CONFIRMED / PARTIALLY_RECEIVED.
+ *   - Dự kiến = khả dụng + hàng đang về.
+ *   - Gợi ý hành động ({@link #computeRestockHint}): NONE, NEED_ORDER, INCOMING_PARTIAL, INCOMING_COVERED.
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrackingService {
 
+    /** Số SKU tối đa mỗi lần gọi {@link #getInboundSummaries}, tránh FE gửi cả kho trong một request. */
     private static final int MAX_SUMMARY_BATCH_SIZE = 100;
+    /** Mã kho chính; hệ thống hiện chỉ có một kho. */
     private static final String MAIN_WAREHOUSE = "WH_MAIN";
 
+    /** Đọc dòng tồn kho. */
     private final InventoryRepository inventoryRepository;
+    /** Đọc phiếu nhập kho theo đơn mua hoặc theo mã phiếu. */
     private final GoodsReceiptRepository goodsReceiptRepository;
+    /** Đọc số lượng của SKU trong từng phiếu nhập. */
     private final GoodsReceiptItemRepository goodsReceiptItemRepository;
+    /** Đọc thẻ kho. */
     private final StockMovementRepository stockMovementRepository;
+    /** Hợp đồng truy vấn dòng PO và tóm tắt PO của module Purchasing. */
     private final PurchaseOrderTrackingQueryService poTrackingQueryService;
+    /** Lấy mã đơn bán để hiển thị trên dòng xuất kho. */
     private final SalesQueryService salesQueryService;
+    /** Lấy họ tên người thao tác. */
     private final IamQueryService iamApi;
+    /** Đọc ghi chú dạng JSON của dòng xuất kho. */
     private final ObjectMapper objectMapper;
 
+    /**
+     * Tính số liệu 4 thẻ KPI đầu trang trên toàn kho chính.
+     *
+     * @return tổng SKU, số SKU cần đặt (NEED_ORDER hoặc INCOMING_PARTIAL), số SKU/lượng đang về,
+     *         số PO mở và trễ hẹn, số SKU/lượng đang giữ
+     */
     @Override
     @Transactional(readOnly = true)
     public InventoryInboundKpiResponse getKpiOverview() {
+        // Bước 1: lấy mọi dòng tồn của kho chính.
         List<Inventory> allInventories = inventoryRepository.findAll().stream()
                 .filter(inv -> MAIN_WAREHOUSE.equals(inv.getWarehouseCode()))
                 .toList();
 
+        // Bước 2: lấy mọi dòng PO còn mở từ module Purchasing.
         List<VariantPurchaseOrderLineView> openLines = poTrackingQueryService.findAllOpenLines();
         LocalDate today = LocalDate.now();
 
@@ -85,6 +117,7 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         Set<UUID> openPoIds = new HashSet<>();
         Set<UUID> overduePoIds = new HashSet<>();
 
+        // Bước 3: cộng dồn hàng đang về theo SKU; đếm PO mở và PO quá ngày hẹn giao.
         for (VariantPurchaseOrderLineView line : openLines) {
             BigDecimal rem = safeQty(line.remainingQty());
             if (rem.compareTo(BigDecimal.ZERO) > 0) {
@@ -100,12 +133,14 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         long reservedSkuCount = 0;
         BigDecimal totalReservedQty = BigDecimal.ZERO;
 
+        // Bước 4: duyệt từng SKU để đếm SKU đang giữ hàng và SKU cần đặt thêm.
         for (Inventory inv : allInventories) {
             BigDecimal reserved = safeQty(inv.getReservedQty());
             if (reserved.compareTo(BigDecimal.ZERO) > 0) {
                 reservedSkuCount++;
                 totalReservedQty = totalReservedQty.add(reserved);
             }
+            // "Cần đặt" gồm SKU chưa có PO (NEED_ORDER) và SKU có PO nhưng vẫn thiếu (INCOMING_PARTIAL).
             BigDecimal incoming = incomingByVariant.getOrDefault(inv.getVariantId(), BigDecimal.ZERO);
             String hint = computeRestockHint(inv, incoming);
             if ("NEED_ORDER".equals(hint) || "INCOMING_PARTIAL".equals(hint)) {
@@ -113,9 +148,11 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
             }
         }
 
+        // Bước 5: tổng lượng hàng đang về của toàn kho.
         BigDecimal totalIncomingQty = incomingByVariant.values().stream()
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
+        // Bước 6: đóng gói kết quả cho 4 thẻ KPI.
         return InventoryInboundKpiResponse.builder()
                 .totalSkus(allInventories.size())
                 .needOrderCount(needOrderCount)
@@ -128,9 +165,18 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
                 .build();
     }
 
+    /**
+     * Tóm tắt hàng đang về và gợi ý hành động cho các SKU đang hiển thị trên bảng tồn kho
+     * (cột "Đang về (PO)", nhãn dưới cột Trạng thái, nút "Đặt mua"/"Theo dõi PO").
+     *
+     * @param variantIds các SKU của trang hiện tại, tối đa {@value #MAX_SUMMARY_BATCH_SIZE}
+     * @return map variantId → lượng đang về, số PO mở, ngày hẹn gần nhất, có trễ hẹn, gợi ý, số lượng còn thiếu
+     * @throws AppException INVALID_REQUEST_PARAM nếu gửi quá số SKU cho phép
+     */
     @Override
     @Transactional(readOnly = true)
     public Map<UUID, VariantInboundSummaryResponse> getInboundSummaries(Collection<UUID> variantIds) {
+        // Bước 1: bỏ null và trùng; danh sách rỗng thì trả map rỗng.
         if (variantIds == null || variantIds.isEmpty()) {
             return Collections.emptyMap();
         }
@@ -138,15 +184,18 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         if (uniqueIds.isEmpty()) {
             return Collections.emptyMap();
         }
+        // Bước 2: giới hạn số SKU mỗi lần gọi.
         if (uniqueIds.size() > MAX_SUMMARY_BATCH_SIZE) {
             throw new AppException(CommonErrorCode.INVALID_REQUEST_PARAM,
                     "Số lượng variantIds truy vấn mỗi lần không vượt quá " + MAX_SUMMARY_BATCH_SIZE);
         }
 
+        // Bước 3: lấy tồn kho chính của các SKU này (một truy vấn).
         Map<UUID, Inventory> invByVariant = inventoryRepository
                 .findByVariantIdInAndWarehouseCode(uniqueIds, MAIN_WAREHOUSE).stream()
                 .collect(Collectors.toMap(Inventory::getVariantId, Function.identity(), (a, b) -> a));
 
+        // Bước 4: lấy các dòng PO còn mở của các SKU này rồi nhóm theo SKU.
         List<VariantPurchaseOrderLineView> openLines = poTrackingQueryService.findLinesByVariantIds(uniqueIds, false);
         Map<UUID, List<VariantPurchaseOrderLineView>> linesByVariant = openLines.stream()
                 .collect(Collectors.groupingBy(VariantPurchaseOrderLineView::variantId));
@@ -154,6 +203,7 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         LocalDate today = LocalDate.now();
         Map<UUID, VariantInboundSummaryResponse> result = new LinkedHashMap<>();
 
+        // Bước 5: tính tóm tắt cho từng SKU.
         for (UUID variantId : uniqueIds) {
             List<VariantPurchaseOrderLineView> lines = linesByVariant.getOrDefault(variantId, Collections.emptyList());
             BigDecimal incomingQty = BigDecimal.ZERO;
@@ -161,6 +211,7 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
             LocalDate nearestExpected = null;
             boolean hasOverdue = false;
 
+            // 5a: cộng phần còn chưa nhận; tìm ngày hẹn gần nhất và đánh dấu nếu có PO quá hẹn.
             for (VariantPurchaseOrderLineView line : lines) {
                 BigDecimal rem = safeQty(line.remainingQty());
                 if (rem.compareTo(BigDecimal.ZERO) <= 0) {
@@ -179,10 +230,12 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
                 }
             }
 
+            // 5b: xếp loại gợi ý hành động và tính số lượng còn thiếu.
             Inventory inv = invByVariant.get(variantId);
             String hint = computeRestockHint(inv, incomingQty);
             BigDecimal suggestedQty = computeSuggestedOrderQty(inv, incomingQty, hint);
 
+            // 5c: đóng gói kết quả của SKU.
             result.put(variantId, VariantInboundSummaryResponse.builder()
                     .variantId(variantId)
                     .incomingQty(incomingQty)
@@ -197,20 +250,32 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         return result;
     }
 
+    /**
+     * Tiến độ các đơn mua (PO) và phiếu nhập kho (GRN) của một SKU — tab "Đơn mua" trong hộp Chi tiết.
+     *
+     * @param variantId        mã biến thể
+     * @param includeCompleted true để lấy cả PO đã nhận đủ; false chỉ lấy PO còn mở
+     * @return tồn hiện tại, hàng đang về, dự kiến, và từng PO kèm số đặt/đã nhận/còn thiếu, % tiến độ, các đợt nhập
+     * @throws AppException INV_001 nếu SKU chưa có dòng tồn kho
+     */
     @Override
     @Transactional(readOnly = true)
     public VariantInboundDetailResponse getVariantPurchaseOrders(UUID variantId, boolean includeCompleted) {
+        // Bước 1: SKU phải có dòng tồn kho.
         Inventory inv = inventoryRepository.findByVariantId(variantId)
                 .orElseThrow(() -> new AppException(InventoryErrorCode.INVENTORY_NOT_FOUND, variantId));
 
+        // Bước 2: lấy các dòng PO của SKU (chỉ PO mở, hoặc cả PO đã xong nếu được yêu cầu).
         List<VariantPurchaseOrderLineView> lines = poTrackingQueryService
                 .findLinesByVariantIds(List.of(variantId), includeCompleted);
 
+        // Bước 3: lấy các phiếu nhập kho của những PO đó.
         Set<UUID> poIds = lines.stream().map(VariantPurchaseOrderLineView::purchaseOrderId).collect(Collectors.toSet());
         List<GoodsReceipt> receipts = poIds.isEmpty()
                 ? Collections.emptyList()
                 : goodsReceiptRepository.findByPurchaseOrderIdInOrderByCreatedAtDesc(poIds);
 
+        // Bước 4: số lượng của đúng SKU này trong từng phiếu nhập (một phiếu có thể gồm nhiều SKU).
         Set<UUID> receiptIds = receipts.stream().map(GoodsReceipt::getGoodsReceiptId).collect(Collectors.toSet());
         Map<UUID, BigDecimal> variantQtyByReceiptId = receiptIds.isEmpty()
                 ? Collections.emptyMap()
@@ -220,6 +285,7 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
                                 item -> safeQty(item.getQuantity()),
                                 BigDecimal::add));
 
+        // Bước 5: lấy tên người nhập/xác nhận phiếu để hiển thị.
         Set<UUID> actorIds = receipts.stream()
                 .map(gr -> gr.getConfirmedBy() != null ? gr.getConfirmedBy() : gr.getCreatedBy())
                 .filter(Objects::nonNull)
@@ -235,14 +301,17 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         boolean hasOverdue = false;
         List<PurchaseOrderTrackingItem> poItems = new ArrayList<>(lines.size());
 
+        // Bước 6: dựng thông tin theo dõi cho từng dòng PO.
         for (VariantPurchaseOrderLineView line : lines) {
             BigDecimal ordered = safeQty(line.orderedQty());
             BigDecimal received = safeQty(line.receivedQty());
             BigDecimal remaining = safeQty(line.remainingQty());
+            // 6a: PO còn mở khi đã xác nhận hoặc mới nhận một phần; trễ hẹn khi còn thiếu và đã qua ngày hẹn.
             boolean isOpen = "CONFIRMED".equals(line.status()) || "PARTIALLY_RECEIVED".equals(line.status());
             boolean overdue = isOpen && remaining.compareTo(BigDecimal.ZERO) > 0
                     && line.expectedDate() != null && line.expectedDate().isBefore(today);
 
+            // 6b: chỉ PO còn mở và còn thiếu mới được tính vào hàng đang về.
             if (isOpen && remaining.compareTo(BigDecimal.ZERO) > 0) {
                 totalIncoming = totalIncoming.add(remaining);
                 openPoCount++;
@@ -251,6 +320,7 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
                 }
             }
 
+            // 6c: % tiến độ = đã nhận / đã đặt, làm tròn và tối đa 100.
             int progressPercent = ordered.compareTo(BigDecimal.ZERO) > 0
                     ? received.multiply(BigDecimal.valueOf(100))
                             .divide(ordered, 0, RoundingMode.HALF_UP)
@@ -258,6 +328,7 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
                             .intValue()
                     : 0;
 
+            // 6d: các đợt phiếu nhập của PO này có chứa SKU đang xem.
             List<VariantGoodsReceiptBrief> variantReceipts = receiptsByPoId
                     .getOrDefault(line.purchaseOrderId(), Collections.emptyList()).stream()
                     .filter(gr -> variantQtyByReceiptId.containsKey(gr.getGoodsReceiptId()))
@@ -296,6 +367,7 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
                     .build());
         }
 
+        // Bước 7: trả tồn hiện tại kèm dự kiến = khả dụng + hàng đang về.
         BigDecimal available = inv.getAvailableQty();
         return VariantInboundDetailResponse.builder()
                 .variantId(variantId)
@@ -312,29 +384,47 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
                 .build();
     }
 
+    /**
+     * Lịch sử thẻ kho dễ đọc của một SKU — tab "Lịch sử thẻ kho" trong hộp Chi tiết (UC-17.1 bước 6).
+     *
+     * So với API thô, mỗi dòng được: đổi loại biến động sang tiếng Việt, gắn mã chứng từ
+     * (mã phiếu nhập/PO/nhà cung cấp, mã đơn bán), bỏ ghi chú JSON kỹ thuật và gắn tên người thao tác.
+     * Các tra cứu phụ được gom theo lô cho cả trang để tránh N+1.
+     *
+     * @param variantId mã biến thể
+     * @param group     ALL | INBOUND | OUTBOUND | ADJUSTMENT
+     * @param pageable  trang và kích thước
+     * @return trang các biến động dạng dễ đọc
+     * @throws AppException INV_001 nếu SKU chưa có dòng tồn kho; INVALID_REQUEST_PARAM nếu nhóm không hợp lệ
+     */
     @Override
     @Transactional(readOnly = true)
     public Page<ReadableStockMovementResponse> getReadableMovements(UUID variantId, String group, Pageable pageable) {
+        // Bước 1: SKU phải có dòng tồn kho.
         if (inventoryRepository.findByVariantId(variantId).isEmpty()) {
             throw new AppException(InventoryErrorCode.INVENTORY_NOT_FOUND, variantId);
         }
 
+        // Bước 2: chỉ cho sort theo các cột trong whitelist.
         Pageable safePageable = PageableUtils.sanitizePageable(
                 pageable, Set.of("createdAt", "movementType", "quantity", "balanceAfter"));
 
+        // Bước 3: đổi nhóm (Nhập/Xuất/Điều chỉnh) thành danh sách loại biến động rồi truy vấn thẻ kho.
         List<MovementType> filterTypes = resolveMovementGroup(group);
         Page<StockMovement> page = filterTypes == null
                 ? stockMovementRepository.findByVariantIdOrderByCreatedAtDesc(variantId, safePageable)
                 : stockMovementRepository.findByVariantIdAndMovementTypeInOrderByCreatedAtDesc(
                         variantId, filterTypes, safePageable);
 
+        // Chưa có biến động → FE hiển thị "Chưa có biến động tồn kho nào."
         if (page.isEmpty()) {
             return Page.empty(safePageable);
         }
 
         List<StockMovement> movements = page.getContent();
 
-        // 1. Batch tra cứu GoodsReceipt + PurchaseOrder cho các dòng GOODS_RECEIPT
+        // Bước 4: tra cứu theo lô thông tin chứng từ cho cả trang.
+        // 4.1. Batch tra cứu GoodsReceipt + PurchaseOrder cho các dòng GOODS_RECEIPT
         Set<String> receiptCodes = movements.stream()
                 .filter(m -> m.getMovementType() == MovementType.GOODS_RECEIPT && StringUtils.hasText(m.getReferenceId()))
                 .map(StockMovement::getReferenceId)
@@ -353,7 +443,7 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
                 ? Collections.emptyMap()
                 : poTrackingQueryService.findOrderBriefsByIds(poIds);
 
-        // 2. Giải mã an toàn thông tin đơn bán / phiếu xuất cho các dòng STOCK_DISPATCH
+        // 4.2. Giải mã an toàn thông tin đơn bán / phiếu xuất cho các dòng STOCK_DISPATCH
         Map<UUID, ParsedDispatchPayload> dispatchByMovementId = new HashMap<>();
         Set<UUID> orderIds = new HashSet<>();
         for (StockMovement m : movements) {
@@ -369,13 +459,14 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
                 ? Collections.emptyMap()
                 : safeGetOrderCodes(orderIds);
 
-        // 3. Batch tra cứu tên người thực hiện từ IAM
+        // 4.3. Batch tra cứu tên người thực hiện từ IAM
         Set<UUID> actorIds = movements.stream()
                 .map(StockMovement::getCreatedBy)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
         Map<UUID, String> userNames = resolveUserNames(actorIds);
 
+        // Bước 5: chuyển từng dòng thẻ kho sang dạng dễ đọc.
         return page.map(m -> toReadableMovement(m, grByCode, poBriefById, dispatchByMovementId, orderCodeById, userNames));
     }
 
@@ -383,6 +474,19 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
     // Internal Helpers
     // =========================================================================
 
+    /**
+     * Chuyển một dòng thẻ kho sang dạng dễ đọc. Có 3 nhánh:
+     * nhập mua hàng (gắn phiếu nhập, PO, nhà cung cấp), xuất kho (gắn đơn bán / phiếu xuất),
+     * và các loại còn lại (làm sạch ghi chú, mã chứng từ chung).
+     *
+     * @param m                    dòng thẻ kho
+     * @param grByCode             phiếu nhập theo mã phiếu
+     * @param poBriefById          tóm tắt PO theo mã PO
+     * @param dispatchByMovementId thông tin xuất kho đã giải mã theo mã dòng thẻ kho
+     * @param orderCodeById        mã đơn bán theo id đơn
+     * @param userNames            tên người thao tác theo id
+     * @return dòng thẻ kho dạng dễ đọc
+     */
     private ReadableStockMovementResponse toReadableMovement(
             StockMovement m,
             Map<String, GoodsReceipt> grByCode,
@@ -394,6 +498,7 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         String actorName = m.getCreatedBy() != null ? userNames.get(m.getCreatedBy()) : null;
         MovementType type = m.getMovementType();
 
+        // Nhánh 1 — nhập mua hàng: chứng từ là mã phiếu nhập, kèm PO và nhà cung cấp.
         if (type == MovementType.GOODS_RECEIPT) {
             String receiptCode = m.getReferenceId();
             GoodsReceipt gr = receiptCode != null ? grByCode.get(receiptCode) : null;
@@ -420,6 +525,7 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
                     .build();
         }
 
+        // Nhánh 2 — xuất kho giao hàng: chứng từ là mã đơn bán, không có thì dùng mã phiếu xuất rút gọn.
         if (type == MovementType.STOCK_DISPATCH) {
             ParsedDispatchPayload dispatch = dispatchByMovementId.getOrDefault(
                     m.getMovementId(), new ParsedDispatchPayload(null, null));
@@ -451,6 +557,7 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
                     .build();
         }
 
+        // Nhánh 3 — các loại còn lại (đầu kỳ, điều chỉnh, kiểm kê, trả hàng): làm sạch ghi chú và mã chứng từ.
         String cleanNote = sanitizeRawNote(m.getNote(), type);
         String docCode = formatGenericDocumentCode(m.getReferenceType(), m.getReferenceId());
 
@@ -469,6 +576,15 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
                 .build();
     }
 
+    /**
+     * Dựng ghi chú cho dòng nhập mua hàng, ví dụ "Nhập kho từ NCC A (Đơn PO-001) — ghi chú phiếu".
+     *
+     * @param receiptCode  mã phiếu nhập
+     * @param gr           phiếu nhập, có thể null
+     * @param po           tóm tắt PO, có thể null
+     * @param fallbackNote ghi chú gốc của thẻ kho
+     * @return ghi chú hiển thị
+     */
     private static String buildGoodsReceiptNote(
             String receiptCode, GoodsReceipt gr, PurchaseOrderBriefView po, String fallbackNote) {
         if (po != null) {
@@ -490,6 +606,13 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         return sanitizeRawNote(fallbackNote, MovementType.GOODS_RECEIPT);
     }
 
+    /**
+     * Lấy deliveryId và orderId của dòng xuất kho: deliveryId từ {@code reference_id}, orderId từ ghi chú JSON.
+     * Ghi chú hỏng thì bỏ qua, không làm lỗi cả trang.
+     *
+     * @param m dòng thẻ kho loại STOCK_DISPATCH
+     * @return cặp (deliveryId, orderId), mỗi giá trị có thể null
+     */
     private ParsedDispatchPayload parseDispatchPayload(StockMovement m) {
         UUID deliveryId = tryParseUuid(m.getReferenceId());
         UUID orderId = null;
@@ -510,6 +633,13 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         return new ParsedDispatchPayload(deliveryId, orderId);
     }
 
+    /**
+     * Làm sạch ghi chú: rỗng hoặc là chuỗi JSON kỹ thuật thì thay bằng tên loại biến động tiếng Việt.
+     *
+     * @param rawNote ghi chú gốc
+     * @param type    loại biến động
+     * @return ghi chú hiển thị
+     */
     private static String sanitizeRawNote(String rawNote, MovementType type) {
         if (!StringUtils.hasText(rawNote)) {
             return toVietnameseMovementType(type);
@@ -521,6 +651,14 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         return trimmed;
     }
 
+    /**
+     * Dựng mã chứng từ cho các loại biến động khác: UUID được rút gọn "#xxxxxxxx",
+     * không có mã thì dùng nhãn theo loại chứng từ (ĐIỀU CHỈNH, KIỂM KÊ, NHẬP EXCEL).
+     *
+     * @param referenceType loại chứng từ
+     * @param referenceId   mã chứng từ
+     * @return mã chứng từ hiển thị
+     */
     private static String formatGenericDocumentCode(String referenceType, String referenceId) {
         if (StringUtils.hasText(referenceId)) {
             UUID asUuid = tryParseUuid(referenceId);
@@ -541,6 +679,12 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         return "—";
     }
 
+    /**
+     * Đổi loại biến động sang nhãn tiếng Việt hiển thị trên thẻ kho.
+     *
+     * @param type loại biến động
+     * @return nhãn tiếng Việt; null thì trả "Khác"
+     */
     public static String toVietnameseMovementType(MovementType type) {
         if (type == null) return "Khác";
         return switch (type) {
@@ -554,6 +698,14 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         };
     }
 
+    /**
+     * Đổi nhóm lọc thẻ kho thành danh sách loại biến động.
+     * INBOUND: nhập mua, đầu kỳ, khách trả; OUTBOUND: xuất kho, trả NCC; ADJUSTMENT: điều chỉnh tăng/giảm.
+     *
+     * @param group ALL | INBOUND | OUTBOUND | ADJUSTMENT
+     * @return danh sách loại biến động; null nghĩa là lấy tất cả
+     * @throws AppException INVALID_REQUEST_PARAM nếu nhóm không hợp lệ
+     */
     private static List<MovementType> resolveMovementGroup(String group) {
         if (!StringUtils.hasText(group) || "ALL".equalsIgnoreCase(group.trim())) {
             return null;
@@ -567,7 +719,20 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         };
     }
 
+    /**
+     * Xếp loại gợi ý hành động nhập hàng cho một SKU (logic cốt lõi của cột "Đang về" và thẻ KPI "Cần đặt").
+     *
+     *   - NONE — còn hàng (không hết, không sắp hết): không cần làm gì.
+     *   - NEED_ORDER — hết hoặc sắp hết và không có hàng đang về: cần đặt mua.
+     *   - INCOMING_PARTIAL — có hàng đang về nhưng dự kiến (khả dụng + đang về) vẫn ≤ 0 hoặc ≤ min: cần đặt thêm.
+     *   - INCOMING_COVERED — hàng đang về đủ đưa dự kiến lên trên min: chỉ cần theo dõi PO.
+     *
+     * @param inv        dòng tồn kho; null nếu SKU chưa có dòng tồn ở kho chính
+     * @param incomingQty tổng hàng đang về
+     * @return mã gợi ý
+     */
     private static String computeRestockHint(Inventory inv, BigDecimal incomingQty) {
+        // SKU chưa có dòng tồn: chỉ phân biệt có hàng đang về hay không.
         if (inv == null) {
             return incomingQty.compareTo(BigDecimal.ZERO) > 0 ? "INCOMING_COVERED" : "NONE";
         }
@@ -576,33 +741,54 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         boolean outOfStock = available.compareTo(BigDecimal.ZERO) <= 0;
         boolean lowStock = inv.isLowStock();
 
+        // Bước 1: còn hàng → không cần hành động.
         if (!outOfStock && !lowStock) {
             return "NONE";
         }
+        // Bước 2: hết/sắp hết mà không có PO nào đang về → cần đặt.
         if (incomingQty.compareTo(BigDecimal.ZERO) <= 0) {
             return "NEED_ORDER";
         }
+        // Bước 3: có hàng đang về → xét dự kiến sau khi hàng về có thoát mức hết/sắp hết không.
         BigDecimal projected = available.add(incomingQty);
         boolean stillOutOrLow = projected.compareTo(BigDecimal.ZERO) <= 0
                 || (min.compareTo(BigDecimal.ZERO) > 0 && projected.compareTo(min) <= 0);
         return stillOutOrLow ? "INCOMING_PARTIAL" : "INCOMING_COVERED";
     }
 
+    /**
+     * Tính số lượng còn thiếu để hiển thị "Thiếu X" trên bảng tồn kho.
+     * Mục tiêu là ngưỡng max nếu có (> 0), không thì ngưỡng min.
+     *
+     * @param inv         dòng tồn kho
+     * @param incomingQty tổng hàng đang về
+     * @param hint        gợi ý đã tính bởi {@link #computeRestockHint}
+     * @return số lượng còn thiếu; 0 nếu không cần đặt; tối thiểu 1 nếu hết hàng mà chưa cài ngưỡng
+     */
     private static BigDecimal computeSuggestedOrderQty(Inventory inv, BigDecimal incomingQty, String hint) {
+        // Không cần đặt thêm thì không gợi ý số lượng.
         if (inv == null || "NONE".equals(hint) || "INCOMING_COVERED".equals(hint)) {
             return BigDecimal.ZERO;
         }
         BigDecimal available = inv.getAvailableQty();
         BigDecimal min = safeQty(inv.getMinimumQty());
         BigDecimal max = inv.getMaximumQty();
+        // Còn thiếu = mục tiêu − khả dụng − hàng đang về.
         BigDecimal target = (max != null && max.compareTo(BigDecimal.ZERO) > 0) ? max : min;
         BigDecimal deficit = target.subtract(available).subtract(incomingQty);
         if (deficit.compareTo(BigDecimal.ZERO) > 0) {
             return deficit;
         }
+        // Chưa cài ngưỡng nhưng hết hàng (kể cả khi tính cả hàng đang về) → gợi ý tối thiểu 1.
         return available.add(incomingQty).compareTo(BigDecimal.ZERO) <= 0 ? BigDecimal.ONE : BigDecimal.ZERO;
     }
 
+    /**
+     * Lấy họ tên người dùng theo id; người không tìm thấy thì bỏ qua.
+     *
+     * @param userIds các id người dùng
+     * @return map id → họ tên
+     */
     private Map<UUID, String> resolveUserNames(Set<UUID> userIds) {
         if (userIds == null || userIds.isEmpty()) {
             return Collections.emptyMap();
@@ -621,6 +807,12 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         return map;
     }
 
+    /**
+     * Lấy mã đơn bán theo id qua module Sales; lỗi thì trả map rỗng để không làm hỏng cả trang thẻ kho.
+     *
+     * @param orderIds các id đơn bán
+     * @return map id → mã đơn
+     */
     private Map<UUID, String> safeGetOrderCodes(Set<UUID> orderIds) {
         try {
             Map<UUID, String> res = salesQueryService.getOrderCodesByIds(orderIds);
@@ -631,6 +823,12 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         }
     }
 
+    /**
+     * Đọc UUID từ chuỗi, trả null nếu chuỗi rỗng hoặc không phải UUID.
+     *
+     * @param raw chuỗi cần đọc
+     * @return UUID hoặc null
+     */
     private static UUID tryParseUuid(String raw) {
         if (!StringUtils.hasText(raw)) return null;
         try {
@@ -640,9 +838,21 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
         }
     }
 
+    /**
+     * Đổi số lượng null thành 0 để cộng trừ an toàn.
+     *
+     * @param qty số lượng
+     * @return số lượng hoặc 0
+     */
     private static BigDecimal safeQty(BigDecimal qty) {
         return qty != null ? qty : BigDecimal.ZERO;
     }
 
+    /**
+     * Thông tin giải mã từ dòng xuất kho.
+     *
+     * @param deliveryId mã phiếu giao/xuất
+     * @param orderId    mã đơn bán
+     */
     private record ParsedDispatchPayload(UUID deliveryId, UUID orderId) {}
 }

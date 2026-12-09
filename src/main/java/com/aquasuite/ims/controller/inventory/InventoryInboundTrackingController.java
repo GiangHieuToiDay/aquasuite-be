@@ -24,11 +24,18 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * API chỉ đọc bổ trợ cho màn Quản lý Tồn kho: theo dõi lượng hàng đang chờ về từ Đơn mua (PO),
- * tiến độ Phiếu nhập kho (GRN), các thẻ KPI hành động và lịch sử thẻ kho tường minh.
+ * API chỉ đọc bổ trợ cho màn Quản lý Tồn kho (UC-17.1): trả lời câu hỏi "sắp có thêm bao nhiêu hàng
+ * và có cần đặt mua không".
  *
- * <p>Tách độc lập với {@link InventoryController} để bảo toàn nguyên vẹn hợp đồng API,
- * Sequence Diagram và Class Diagram của UC-17.1 / UC-17.2 / UC-16.1.</p>
+ * Ghép dữ liệu tồn kho với đơn mua (PO) và phiếu nhập kho (GRN) để cung cấp:
+ *   - 4 thẻ KPI đầu trang (cần đặt, đang về, PO trễ hẹn, đang giữ).
+ *   - Cột "Đang về (PO)" và gợi ý hành động trên từng dòng SKU.
+ *   - Tab tiến độ đơn mua và tab lịch sử thẻ kho dễ đọc trong hộp Chi tiết.
+ *
+ * Tách khỏi {@link InventoryController} để phần tồn kho lõi (UC-17.1/17.2) không phụ thuộc vào
+ * module mua hàng; dữ liệu PO được lấy qua hợp đồng truy vấn của Purchasing, không JOIN chéo domain.
+ *
+ * Quyền đặt ở mức class: Chủ cửa hàng và Kế toán. Mọi endpoint đều chỉ đọc.
  */
 @RestController
 @RequestMapping("/api/v1/inventory/inbound-tracking")
@@ -36,10 +43,13 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class InventoryInboundTrackingController {
 
+    /** Nghiệp vụ theo dõi hàng đang về và lịch sử thẻ kho dễ đọc. */
     private final InventoryInboundTrackingService inboundTrackingService;
 
     /**
-     * Lấy số liệu 4 thẻ KPI tổng hợp nhanh ở đầu trang Quản lý Tồn kho.
+     * Lấy số liệu 4 thẻ KPI ở đầu trang Quản lý Tồn kho, tính trên toàn kho chính.
+     *
+     * @return tổng SKU, số SKU cần đặt, số SKU/lượng đang về, số PO mở và trễ hẹn, số SKU/lượng đang giữ
      */
     @GetMapping("/kpi-overview")
     public ResponseEntity<ApiResponse<InventoryInboundKpiResponse>> getKpiOverview() {
@@ -48,7 +58,11 @@ public class InventoryInboundTrackingController {
     }
 
     /**
-     * Lấy tóm tắt lượng hàng đang chờ về từ PO theo danh sách SKU đang hiển thị trên bảng tồn kho.
+     * Lấy tóm tắt hàng đang về và gợi ý hành động cho các SKU đang hiển thị trên bảng tồn kho.
+     * FE gửi danh sách variantId của trang hiện tại (tối đa 100) thay vì tính cho toàn kho.
+     *
+     * @param variantIds các mã biến thể đang hiển thị
+     * @return map variantId → lượng đang về, số PO mở, ngày hẹn gần nhất, gợi ý hành động, số lượng còn thiếu
      */
     @GetMapping("/summaries")
     public ResponseEntity<ApiResponse<Map<UUID, VariantInboundSummaryResponse>>> getInboundSummaries(
@@ -58,7 +72,11 @@ public class InventoryInboundTrackingController {
     }
 
     /**
-     * Xem tiến độ các Đơn mua hàng (PO) và các đợt Phiếu nhập kho (GRN) của một SKU.
+     * Xem tiến độ các đơn mua (PO) và các đợt phiếu nhập kho (GRN) của một SKU — tab "Đơn mua" trong hộp Chi tiết.
+     *
+     * @param variantId        mã biến thể
+     * @param includeCompleted true để xem cả PO đã nhận đủ; mặc định chỉ PO còn mở
+     * @return tồn hiện tại của SKU và danh sách PO kèm số đã đặt, đã nhận, còn thiếu, trễ hẹn
      */
     @GetMapping("/variants/{variantId}/purchase-orders")
     public ResponseEntity<ApiResponse<VariantInboundDetailResponse>> getVariantPurchaseOrders(
@@ -70,9 +88,14 @@ public class InventoryInboundTrackingController {
     }
 
     /**
-     * Xem lịch sử thẻ kho đã làm sạch chuỗi JSON kỹ thuật và gắn liên kết chứng từ PO / GRN / Đơn bán.
+     * Xem lịch sử thẻ kho dễ đọc của một SKU — tab "Lịch sử thẻ kho" trong hộp Chi tiết.
+     * Loại biến động được đổi sang tiếng Việt, ghi chú được làm sạch JSON kỹ thuật và gắn mã chứng từ
+     * (PO / GRN / đơn bán).
      *
-     * @param group nhóm lọc tùy chọn: ALL (mặc định) | INBOUND | OUTBOUND | ADJUSTMENT
+     * @param variantId mã biến thể
+     * @param group     nhóm lọc tùy chọn: ALL (mặc định) | INBOUND | OUTBOUND | ADJUSTMENT
+     * @param pageable  trang và kích thước; mặc định 20 dòng mới nhất trước
+     * @return trang các biến động đã chuyển sang dạng dễ đọc
      */
     @GetMapping("/variants/{variantId}/movements")
     public ResponseEntity<ApiResponse<Page<ReadableStockMovementResponse>>> getReadableMovements(
