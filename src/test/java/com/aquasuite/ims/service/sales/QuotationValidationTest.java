@@ -79,7 +79,7 @@ class QuotationValidationTest {
     }
 
     @Test
-    @DisplayName("5.3 - VAT tr?n 100% b? t? ch?i b?i @AllowedVatRate")
+    @DisplayName("5.3 - VAT trên 100% bị từ chối bởi @AllowedVatRate")
     void testInvalidVatRateRejected() {
         QuotationUpsertRequest request = QuotationUpsertRequest.builder()
                 .customerId(UUID.randomUUID())
