@@ -1,25 +1,21 @@
-package com.aquasuite.ims.repository.sales.store;
+package com.aquasuite.ims.repository.sales;
 
 import com.aquasuite.ims.entity.sales.Order;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-interface ReservationJpaRepository extends Repository<Order, UUID> {
-    @Query(value = """
-            select exists(select 1 from public.order_modification_requests
-            where order_id = :orderId and request_status in ('PENDING_CANCEL','APPROVED')
-            and request_type in ('FULL_CANCELLATION','ITEM_CHANGE'))
-            """, nativeQuery = true)
-    boolean requiresReview(@Param("orderId") UUID orderId);
-
+public interface ReservationRepository extends Repository<Order, UUID> {
     @Query(value = """
             select 1 from (select pg_advisory_xact_lock(hashtextextended(:key, 0))) as locked
             """, nativeQuery = true)
@@ -118,21 +114,23 @@ interface ReservationJpaRepository extends Repository<Order, UUID> {
             """, nativeQuery = true)
     void completeAllocation(@Param("id") UUID id);
 
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     @Modifying
     @Query(value = """
             update public.sales_reservation_allocations
             set status='FAILED',attempts=attempts+1,error_code=:errorCode,
-                next_attempt_at=now()+interval '30 seconds',updated_at=now()
+                next_attempt_at=now() + make_interval(secs => :delaySeconds),updated_at=now()
             where allocation_id=:id and status <> 'DONE'
             """, nativeQuery = true)
-    void failAllocation(@Param("id") UUID id, @Param("errorCode") String errorCode);
+    void failAllocation(@Param("id") UUID id, @Param("errorCode") String errorCode,
+                        @Param("delaySeconds") int delaySeconds);
 
     @Query(value = """
             select allocation_id from public.sales_reservation_allocations
-            where status in ('PENDING','FAILED') and next_attempt_at<=now()
-            order by next_attempt_at,allocation_id limit 50
+            where status in (:statuses) and next_attempt_at<=now()
+            order by next_attempt_at,allocation_id limit :batchSize
             """, nativeQuery = true)
-    List<UUID> dueAllocations();
+    List<UUID> dueAllocations(@Param("statuses") Collection<String> statuses, @Param("batchSize") int batchSize);
 
     interface SelectionRow {
         String getLines();

@@ -14,7 +14,7 @@ public interface DeliveryItemRepository extends JpaRepository<DeliveryItem, UUID
     @Query(value = """
             SELECT i.order_item_id AS "orderItemId", sum(i.quantity) AS "deliveredQty"
             FROM public.delivery_items i JOIN public.deliveries d USING (delivery_id)
-            WHERE d.order_id = :orderId AND d.delivery_status = 'DELIVERED'
+            WHERE d.order_id = :orderId AND d.delivery_status = :status
             GROUP BY i.order_item_id
             """, nativeQuery = true)
     /**
@@ -23,7 +23,7 @@ public interface DeliveryItemRepository extends JpaRepository<DeliveryItem, UUID
      * @param orderId mã định danh đơn hàng
      * @return số lượng đã giao theo từng dòng đơn
      */
-    List<DeliveredQuantity> findDeliveredQuantities(@Param("orderId") UUID orderId);
+    List<DeliveredQuantity> sumQuantitiesByOrderAndStatus(@Param("orderId") UUID orderId, @Param("status") String status);
 
     interface DeliveredQuantity {
         UUID getOrderItemId();

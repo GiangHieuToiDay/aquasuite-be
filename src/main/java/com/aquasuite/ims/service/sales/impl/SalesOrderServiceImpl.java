@@ -964,7 +964,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         Specification<Order> spec = buildFilterSpecification(filter);
         var payments = new java.util.HashMap<UUID, com.aquasuite.ims.dto.finance.response.OrderReceivableView>();
         if (filter != null && filter.isDepositReservationOnly()) {
-            spec = spec.and(com.aquasuite.ims.repository.sales.spec.DepositReservationOrderSpecification.eligible());
+            spec = spec.and(depositReservationCandidates());
             // shortcut: per-order Finance reads; introduce a batch public query if
             // candidate volume grows large.
             for (Order candidate : orderRepository.findAll(spec)) {
@@ -1603,6 +1603,19 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     }
 
     /** Tạo điều kiện truy vấn đơn hàng từ các trường lọc được cung cấp. */
+    static Specification<Order> depositReservationCandidates() {
+        return (order, query, cb) -> {
+            var milestones = query.subquery(UUID.class);
+            var milestone = milestones.from(OrderPaymentMilestone.class);
+            milestones.select(milestone.get("orderId"))
+                    .where(cb.equal(milestone.get("orderId"), order.get("orderId")));
+
+            return cb.and(order.get("orderStatus").in("CONFIRMED", "PROCESSING"),
+                    cb.or(cb.gt(order.get("depositPercent"), BigDecimal.ZERO),
+                            cb.gt(order.get("depositAmount"), BigDecimal.ZERO), cb.exists(milestones)));
+        };
+    }
+
     private Specification<Order> buildFilterSpecification(SalesOrderFilterRequest filter) {
         return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
@@ -1802,7 +1815,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public Optional<SalesOrderPaymentInfoDto> lockOrderPaymentInfo(UUID orderId) {
-        return orderRepository.findForPaymentUpdate(orderId).map(this::toPaymentInfo);
+        return orderRepository.findByIdForUpdate(orderId).map(this::toPaymentInfo);
     }
 
     private SalesOrderPaymentInfoDto toPaymentInfo(Order order) {
@@ -1841,7 +1854,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             throw new AppException(SalesErrorCode.INVALID_PAYMENT_STATUS, paymentStatus);
         }
 
-        Order order = orderRepository.findForPaymentUpdate(orderId)
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new AppException(SalesErrorCode.ORDER_NOT_FOUND));
 
         order.setPaymentStatus(resolvedStatus.name());

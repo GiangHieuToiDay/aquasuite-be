@@ -68,7 +68,7 @@ public class SalesQueryServiceImpl implements SalesQueryService {
         if (orderId == null) {
             return Optional.empty();
         }
-        return orderRepository.findForPaymentUpdate(orderId).map(this::toPaymentInfo);
+        return orderRepository.findByIdForUpdate(orderId).map(this::toPaymentInfo);
     }
 
     @Override
@@ -172,7 +172,7 @@ public class SalesQueryServiceImpl implements SalesQueryService {
             throw new AppException(SalesErrorCode.INVALID_PAYMENT_STATUS, paymentStatus);
         }
 
-        Order order = orderRepository.findForPaymentUpdate(orderId)
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new AppException(SalesErrorCode.ORDER_NOT_FOUND));
 
         order.setPaymentStatus(resolvedStatus.name());

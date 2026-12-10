@@ -26,7 +26,7 @@ public class DeliveryProgressQueryImpl implements DeliveryProgressQuery {
     @Transactional(readOnly = true)
     public Map<UUID, BigDecimal> deliveredQuantities(UUID orderId) {
         Map<UUID, BigDecimal> quantities = new HashMap<>();
-        for (var item : items.findDeliveredQuantities(orderId)) {
+        for (var item : items.sumQuantitiesByOrderAndStatus(orderId, "DELIVERED")) {
             quantities.put(item.getOrderItemId(), item.getDeliveredQty());
         }
         return quantities;

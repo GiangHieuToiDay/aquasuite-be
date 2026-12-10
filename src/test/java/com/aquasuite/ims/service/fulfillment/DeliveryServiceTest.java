@@ -1,5 +1,7 @@
 package com.aquasuite.ims.service.fulfillment;
 
+import com.aquasuite.ims.service.fulfillment.impl.DeliveryServiceImpl;
+
 import com.aquasuite.ims.entity.fulfillment.Delivery;
 import com.aquasuite.ims.exception.fulfillment.FulfillmentErrorCode;
 import com.aquasuite.ims.dto.fulfillment.request.DeliveryRequests;
@@ -41,7 +43,7 @@ class DeliveryServiceTest {
         actor = mock(IamQueryService.class); iam = actor; catalog = mock(CatalogLookupService.class);
         storage = mock(DeliveryPhotoStorage.class); manager = mock(PlatformTransactionManager.class);
         when(manager.getTransaction(any())).thenAnswer(x -> new SimpleTransactionStatus());
-        service = new DeliveryService(repo, items, iam, catalog, storage, manager);
+        service = new DeliveryServiceImpl(repo, items, iam, catalog, storage, manager);
         d = Delivery.builder().deliveryId(UUID.randomUUID()).orderId(UUID.randomUUID())
             .shipperId(shipper).deliveryStatus("IN_TRANSIT").note("Keep this note")
             .confirmedAt(OffsetDateTime.now()).build();
@@ -216,7 +218,7 @@ class DeliveryServiceTest {
         login(userId, "CUSTOMER");
         var crm = mock(com.aquasuite.ims.service.crm.CustomerService.class);
         var salesQuery = mock(com.aquasuite.ims.service.sales.SalesQueryService.class);
-        var customerService = new DeliveryService(repo, items, iam, catalog, storage, manager, crm, salesQuery);
+        var customerService = new DeliveryServiceImpl(repo, items, iam, catalog, storage, manager, crm, salesQuery);
 
         when(crm.getCustomerByUserId(userId)).thenReturn(Optional.of(
                 com.aquasuite.ims.dto.crm.response.CustomerSummaryDto.builder()
@@ -248,7 +250,7 @@ class DeliveryServiceTest {
         login(userId, "CUSTOMER");
         var crm = mock(com.aquasuite.ims.service.crm.CustomerService.class);
         var salesQuery = mock(com.aquasuite.ims.service.sales.SalesQueryService.class);
-        var customerService = new DeliveryService(repo, items, iam, catalog, storage, manager, crm, salesQuery);
+        var customerService = new DeliveryServiceImpl(repo, items, iam, catalog, storage, manager, crm, salesQuery);
 
         when(crm.getCustomerByUserId(userId)).thenReturn(Optional.of(
                 com.aquasuite.ims.dto.crm.response.CustomerSummaryDto.builder()

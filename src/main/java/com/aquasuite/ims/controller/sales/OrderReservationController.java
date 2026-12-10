@@ -10,7 +10,7 @@ import com.aquasuite.ims.dto.sales.response.ReservationManagementView.ReleaseRes
 import com.aquasuite.ims.exception.AppException;
 import com.aquasuite.ims.exception.CommonErrorCode;
 import com.aquasuite.ims.service.sales.OrderReservationService;
-import com.aquasuite.ims.service.sales.impl.ProjectDepositService;
+import com.aquasuite.ims.service.sales.ProjectDepositService;
 import com.aquasuite.ims.service.sales.helper.ReservationAllocationRecovery;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -87,7 +87,7 @@ public class OrderReservationController {
     @PostMapping("/api/v1/sales/orders/{orderId}/stock-reservations/releases/{decisionId}")
     public ApiResponse<ReleaseResult> releaseStockReservation(
             @PathVariable UUID orderId, @PathVariable UUID decisionId) {
-        return ApiResponse.ok(orderReservationService.release(orderId, decisionId, null));
+        return ApiResponse.ok(orderReservationService.release(orderId, decisionId));
     }
 
     // ── Project Deposit endpoints (/api/v1/sales/orders/{orderId}/deposits-reservations) ─

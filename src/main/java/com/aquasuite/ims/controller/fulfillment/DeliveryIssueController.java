@@ -2,7 +2,7 @@ package com.aquasuite.ims.controller.fulfillment;
 
 import com.aquasuite.ims.dto.fulfillment.request.DeliveryIssueRequest;
 import com.aquasuite.ims.service.fulfillment.DeliveryIssueService;
-import com.aquasuite.ims.service.fulfillment.helper.DeliveryIssueNotePdfService;
+import com.aquasuite.ims.service.fulfillment.DeliveryIssueNotePdfService;
 import com.aquasuite.ims.service.sales.SalesQueryService.InvoiceSummary;
 import com.aquasuite.ims.common.ApiResponse;
 import jakarta.validation.Valid;
@@ -43,7 +43,7 @@ public class DeliveryIssueController {
     @PostMapping("/sales-invoices/{invoiceId}/deliveries")
     public ApiResponse<DeliveryIssueService.Result> createFromInvoice(@PathVariable UUID invoiceId,
             @Valid @RequestBody DeliveryIssueRequest request) {
-        return ApiResponse.ok(service.createFromInvoice(invoiceId, request));
+        return ApiResponse.ok(service.create(invoiceId, DeliveryIssueService.DraftSource.INVOICE, request));
     }
 
     @GetMapping("/orders/{orderId}/delivery-candidates")
@@ -54,7 +54,7 @@ public class DeliveryIssueController {
     @PostMapping("/orders/{orderId}/deliveries")
     public ApiResponse<DeliveryIssueService.Result> create(@PathVariable UUID orderId,
             @Valid @RequestBody DeliveryIssueRequest request) {
-        return ApiResponse.ok(service.create(orderId, request));
+        return ApiResponse.ok(service.create(orderId, DeliveryIssueService.DraftSource.ORDER, request));
     }
 
     @PostMapping("/deliveries/{id}/confirm-issue")

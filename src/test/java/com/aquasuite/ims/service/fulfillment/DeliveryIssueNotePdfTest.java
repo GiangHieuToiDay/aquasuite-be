@@ -1,5 +1,7 @@
 package com.aquasuite.ims.service.fulfillment;
-import com.aquasuite.ims.service.fulfillment.helper.DeliveryIssueNotePdfService;
+
+import com.aquasuite.ims.service.fulfillment.impl.DeliveryIssueNotePdfServiceImpl;
+import com.aquasuite.ims.service.fulfillment.DeliveryIssueNotePdfService;
 
 import com.aquasuite.ims.dto.fulfillment.response.DeliveryView;
 import com.aquasuite.ims.service.fulfillment.*;
@@ -18,7 +20,7 @@ import static org.mockito.Mockito.*;
 class DeliveryIssueNotePdfTest {
     DeliveryService deliveries = mock(DeliveryService.class);
     SalesQueryService orders = mock(SalesQueryService.class);
-    DeliveryIssueNotePdfService pdf = new DeliveryIssueNotePdfService(deliveries, orders);
+    DeliveryIssueNotePdfService pdf = new DeliveryIssueNotePdfServiceImpl(deliveries, orders);
     UUID id = UUID.randomUUID(), orderId = UUID.randomUUID(), invoiceId = UUID.randomUUID();
 
     DeliveryView.Detail detail(boolean confirmed, int count) {

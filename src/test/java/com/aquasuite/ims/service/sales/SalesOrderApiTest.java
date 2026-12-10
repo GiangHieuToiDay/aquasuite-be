@@ -96,7 +96,7 @@ class SalesOrderApiTest {
     @Test
     @DisplayName("Contract UC-23 (Bước 4): Cập nhật trạng thái thanh toán của đơn sang PARTIALLY_PAID hoặc PAID")
     void updatePaymentStatus_Success() {
-        when(orderRepository.findForPaymentUpdate(orderId)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         // 1. Khi khách trả 3 triệu tiền mặt + 7 triệu chuyển khoản Pending -> UC-23 cập nhật PARTIALLY_PAID
@@ -123,7 +123,7 @@ class SalesOrderApiTest {
     @Test
     @DisplayName("Contract UC-23: Ném lỗi khi đơn hàng không tồn tại")
     void updatePaymentStatus_OrderNotFound_ThrowsAppException() {
-        when(orderRepository.findForPaymentUpdate(orderId)).thenReturn(Optional.empty());
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> salesOrderApi.updatePaymentStatus(orderId, "PAID"))
                 .isInstanceOf(AppException.class)

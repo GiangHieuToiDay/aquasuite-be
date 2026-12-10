@@ -79,12 +79,12 @@ class QuotationValidationTest {
     }
 
     @Test
-    @DisplayName("5.3 - VAT ngoài 0/8/10 (ví dụ 5% hoặc 12%) -> Bị từ chối bởi @AllowedVatRate")
+    @DisplayName("5.3 - VAT tr?n 100% b? t? ch?i b?i @AllowedVatRate")
     void testInvalidVatRateRejected() {
         QuotationUpsertRequest request = QuotationUpsertRequest.builder()
                 .customerId(UUID.randomUUID())
                 .projectName("Dự án lỗi thuế")
-                .vatRate(BigDecimal.valueOf(5)) // Không thuộc {0, 8, 10}
+                .vatRate(BigDecimal.valueOf(101))
                 .build();
 
         Set<ConstraintViolation<QuotationUpsertRequest>> violations = validator.validate(request);

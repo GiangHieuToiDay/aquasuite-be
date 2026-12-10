@@ -1,4 +1,4 @@
-package com.aquasuite.ims.repository.inventory.store;
+package com.aquasuite.ims.repository.inventory;
 
 import com.aquasuite.ims.entity.inventory.Inventory;
 import org.springframework.data.jpa.repository.Modifying;
@@ -12,19 +12,22 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-interface StockReservationJpaRepository extends Repository<Inventory, UUID> {
+public interface StockReservationRepository extends Repository<Inventory, UUID> {
     String BALANCES = """
             select reservation_id as "reservationId", source_id as "orderId", source_line_id as "orderItemId",
                    variant_id as "variantId", warehouse_code as "warehouseCode", requested_qty as "requestedQty",
                    held_qty as "heldQty", consumed_qty as "consumedQty", released_qty as "releasedQty",
-                   greatest(requested_qty - sum(held_qty + consumed_qty + released_qty)
-                     over(partition by source_type, source_id, source_line_id), 0) as "waitingQty"
+                   sum(held_qty) over source_line as "lineHeldQty",
+                   sum(consumed_qty) over source_line as "lineConsumedQty",
+                   sum(released_qty) over source_line as "lineReleasedQty"
             from public.stock_reservations
             """;
 
+    String LINE_WINDOW = " window source_line as (partition by source_type, source_id, source_line_id) ";
+
     @Query(value = """
             select variant_id as "variantId", warehouse_code as "warehouseCode", on_hand_qty as "onHandQty",
-                   reserved_qty as "reservedQty", greatest(on_hand_qty-reserved_qty,0) as "availableQty"
+                   reserved_qty as "reservedQty"
             from public.inventories where variant_id=:variantId order by warehouse_code
             """, nativeQuery = true)
     List<StockRow> stockByVariant(@Param("variantId") UUID variantId);
@@ -36,21 +39,13 @@ interface StockReservationJpaRepository extends Repository<Inventory, UUID> {
     List<UUID> lockInventories(@Param("variantId") UUID variantId);
 
     @Query(value = """
-            select not exists (
-              select 1 from public.inventories i where i.variant_id=:variantId and i.reserved_qty <>
-                (select coalesce(sum(r.held_qty),0) from public.stock_reservations r where r.inventory_id=i.inventory_id)
-            )
+            select i.reserved_qty as "reservedQty", sum(r.held_qty) as "recordedHeldQty"
+            from public.inventories i
+            left join public.stock_reservations r on r.inventory_id = i.inventory_id
+            where i.variant_id = :variantId
+            group by i.inventory_id, i.reserved_qty
             """, nativeQuery = true)
-    boolean reconciled(@Param("variantId") UUID variantId);
-
-    @Query(value = """
-            select not exists (
-              select 1 from public.inventories i where i.variant_id=:variantId and (i.reserved_qty < 0 or
-                i.reserved_qty < (select coalesce(sum(r.held_qty),0)
-                    from public.stock_reservations r where r.inventory_id=i.inventory_id))
-            )
-            """, nativeQuery = true)
-    boolean coversRecordedHolds(@Param("variantId") UUID variantId);
+    List<HeldQuantityRow> heldQuantities(@Param("variantId") UUID variantId);
 
     @Query(value = """
             select 1 from (select pg_advisory_xact_lock(hashtextextended(:key,0))) as locked
@@ -64,16 +59,16 @@ interface StockReservationJpaRepository extends Repository<Inventory, UUID> {
     Optional<OperationRow> operation(@Param("id") UUID id);
 
     @Query(value = BALANCES + """
-            where source_type='ORDER' and source_id=:orderId and source_line_id=:itemId order by reservation_id
-            """, nativeQuery = true)
+            where source_type='ORDER' and source_id=:orderId and source_line_id=:itemId
+            """ + LINE_WINDOW + " order by reservation_id", nativeQuery = true)
     List<ReservationRow> line(@Param("orderId") UUID orderId, @Param("itemId") UUID itemId);
 
-    @Query(value = "select * from (" + BALANCES + ") balances where \"reservationId\"=:id", nativeQuery = true)
+    @Query(value = "select * from (" + BALANCES + LINE_WINDOW + ") balances where \"reservationId\"=:id", nativeQuery = true)
     Optional<ReservationRow> reservation(@Param("id") UUID id);
 
     @Query(value = BALANCES + """
-            where source_type='ORDER' and source_id=:id order by source_line_id, warehouse_code
-            """, nativeQuery = true)
+            where source_type='ORDER' and source_id=:id
+            """ + LINE_WINDOW + " order by source_line_id, warehouse_code", nativeQuery = true)
     List<ReservationRow> order(@Param("id") UUID id);
 
     @Modifying
@@ -97,10 +92,11 @@ interface StockReservationJpaRepository extends Repository<Inventory, UUID> {
     @Modifying
     @Query(value = """
             update public.stock_reservations
-            set held_qty=held_qty-:fromHold,consumed_qty=consumed_qty+:issued,updated_at=current_timestamp
+            set held_qty=:held,consumed_qty=:consumed,updated_at=current_timestamp
             where reservation_id=:id
             """, nativeQuery = true)
-    void consume(@Param("id") UUID id, @Param("fromHold") BigDecimal fromHold, @Param("issued") BigDecimal issued);
+    void updateConsumedQuantities(@Param("id") UUID id, @Param("held") BigDecimal held,
+                                  @Param("consumed") BigDecimal consumed);
 
     @Modifying
     @Query(value = """
@@ -132,7 +128,11 @@ interface StockReservationJpaRepository extends Repository<Inventory, UUID> {
         String getWarehouseCode();
         BigDecimal getOnHandQty();
         BigDecimal getReservedQty();
-        BigDecimal getAvailableQty();
+    }
+
+    interface HeldQuantityRow {
+        BigDecimal getReservedQty();
+        BigDecimal getRecordedHeldQty();
     }
 
     interface ReservationRow {
@@ -145,7 +145,9 @@ interface StockReservationJpaRepository extends Repository<Inventory, UUID> {
         BigDecimal getHeldQty();
         BigDecimal getConsumedQty();
         BigDecimal getReleasedQty();
-        BigDecimal getWaitingQty();
+        BigDecimal getLineHeldQty();
+        BigDecimal getLineConsumedQty();
+        BigDecimal getLineReleasedQty();
     }
 
     interface OperationRow {

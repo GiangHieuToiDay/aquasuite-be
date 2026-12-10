@@ -1,5 +1,7 @@
 package com.aquasuite.ims.service.sales;
 
+import com.aquasuite.ims.service.sales.impl.ProjectDepositServiceImpl;
+
 import com.aquasuite.ims.config.finance.dev.*;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.service.catalog.CatalogLookupService;
@@ -9,7 +11,7 @@ import com.aquasuite.ims.config.inventory.dev.*;
 import com.aquasuite.ims.controller.sales.OrderReservationController;
 import com.aquasuite.ims.config.sales.dev.ProjectDepositDemoConfiguration;
 import com.aquasuite.ims.repository.sales.*;
-import com.aquasuite.ims.service.sales.impl.ProjectDepositService;
+import com.aquasuite.ims.service.sales.ProjectDepositService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -20,7 +22,7 @@ import static org.mockito.Mockito.*;
 class ProjectDepositProfileTest {
     private ApplicationContextRunner context() {
         return new ApplicationContextRunner().withUserConfiguration(ProjectDepositDemoConfiguration.class,
-                ProjectDepositService.class, OrderReservationController.class, DemoProjectReservationOrderFactory.class, DemoProjectDepositPaymentService.class,
+                ProjectDepositServiceImpl.class, OrderReservationController.class, DemoProjectReservationOrderFactory.class, DemoProjectDepositPaymentService.class,
                 DemoProjectDepositController.class, DemoProjectReservationService.class, DemoProjectStockController.class)
                 .withBean(com.aquasuite.ims.service.sales.OrderReservationService.class, () -> mock(com.aquasuite.ims.service.sales.OrderReservationService.class))
                 .withBean(com.aquasuite.ims.service.sales.helper.ReservationAllocationRecovery.class, () -> mock(com.aquasuite.ims.service.sales.helper.ReservationAllocationRecovery.class))

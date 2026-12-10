@@ -1,4 +1,6 @@
-package com.aquasuite.ims.service.fulfillment.helper;
+package com.aquasuite.ims.service.fulfillment.impl;
+
+import com.aquasuite.ims.service.fulfillment.DeliveryIssueNotePdfService;
 import com.aquasuite.ims.service.fulfillment.DeliveryService;
 import com.aquasuite.ims.util.StoreDocumentProfile;
 
@@ -27,7 +29,7 @@ import java.util.UUID;
  */
 @Service
 @RequiredArgsConstructor
-public class DeliveryIssueNotePdfService {
+public class DeliveryIssueNotePdfServiceImpl implements DeliveryIssueNotePdfService {
     private final DeliveryService deliveries;
     private final SalesQueryService orders;
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
@@ -45,6 +47,7 @@ public class DeliveryIssueNotePdfService {
      * @return nội dung PDF dưới dạng mảng byte
      */
     @Transactional(readOnly = true)
+    @Override
     public byte[] generate(UUID id) {
         // detail performs object-level authorization, including assigned-shipper ownership.
         var detail = deliveries.detail(id);

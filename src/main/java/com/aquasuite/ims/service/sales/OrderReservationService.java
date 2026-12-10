@@ -80,5 +80,5 @@ public interface OrderReservationService {
      * @param reason lý do từ hợp đồng gọi, xử lý thực tế dùng thông tin quyết định
      * @return kết quả giải phóng theo từng dòng
      */
-    ReservationManagementView.ReleaseResult release(UUID orderId, UUID requestId, String reason);
+    ReservationManagementView.ReleaseResult release(UUID orderId, UUID decisionId);
 }

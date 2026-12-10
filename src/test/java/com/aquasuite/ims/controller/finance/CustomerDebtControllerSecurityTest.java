@@ -31,6 +31,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -175,7 +176,7 @@ class CustomerDebtControllerSecurityTest {
 
         mockMvc.perform(post("/api/v1/finance/customer-debts/{customerId}/reminder-calls", CUSTOMER_ID)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"callResult\":\"PROMISED_TO_PAY\",\"promisedPaymentDate\":\"2026-12-01\",\"note\":\"Khách hẹn thanh toán\"}"))
+                        .content("{\"callResult\":\"PROMISED_TO_PAY\",\"promisedPaymentDate\":\"%s\",\"note\":\"Khách hẹn thanh toán\"}".formatted(LocalDate.now().plusDays(1))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
 

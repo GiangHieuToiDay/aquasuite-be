@@ -1,7 +1,6 @@
 package com.aquasuite.ims.repository.sales;
+import com.aquasuite.ims.repository.inventory.StockReservationRepository;
 import com.aquasuite.ims.service.sales.helper.ReservationActorNames;
-import com.aquasuite.ims.repository.sales.store.ReservationReleaseStore;
-import com.aquasuite.ims.repository.inventory.store.StockReservationStore;
 
 import com.aquasuite.ims.service.finance.impl.OrderReceivableServiceImpl;
 import com.aquasuite.ims.service.iam.IamQueryService;
@@ -14,7 +13,7 @@ import com.aquasuite.ims.service.sales.impl.SalesOrderServiceImpl;
 import com.aquasuite.ims.dto.sales.request.OrderStockReservationRequest;
 import com.aquasuite.ims.dto.sales.request.OrderStockReservationRequest.Line;
 import com.aquasuite.ims.dto.sales.response.OrderStockReservationView;
-import com.aquasuite.ims.repository.sales.store.OrderStockReservationStore;
+import com.aquasuite.ims.repository.sales.ReservationRepository;
 import com.aquasuite.ims.service.sales.impl.OrderReservationServiceImpl;
 import com.aquasuite.ims.exception.*;
 import com.aquasuite.ims.testsupport.PostgreSqlIntegrationTestSupport;
@@ -37,10 +36,10 @@ import static com.aquasuite.ims.exception.sales.ProjectDepositErrorCode.*;
 
 @DataJpaTest(showSql=false, properties="spring.datasource.hikari.maximum-pool-size=3")
 @AutoConfigureTestDatabase(replace=AutoConfigureTestDatabase.Replace.NONE)
-@Import({OrderReservationServiceImpl.class,com.aquasuite.ims.service.sales.impl.SalesQueryServiceImpl.class,OrderStockReservationStore.class,OrderReceivableServiceImpl.class,com.aquasuite.ims.service.finance.impl.PaymentServiceImpl.class,SalesOrderServiceImpl.class,
-        StockReservationServiceImpl.class,StockReservationStore.class,InventoryServiceImpl.class,
+@Import({OrderReservationServiceImpl.class,com.aquasuite.ims.service.sales.impl.SalesQueryServiceImpl.class,OrderReceivableServiceImpl.class,com.aquasuite.ims.service.finance.impl.PaymentServiceImpl.class,SalesOrderServiceImpl.class,
+        StockReservationServiceImpl.class,InventoryServiceImpl.class,
         com.aquasuite.ims.service.sales.helper.ReservationActorNames.class,
-        com.aquasuite.ims.repository.sales.store.ReservationReleaseStore.class,
+
         ReservationManagementPostgresTest.Json.class})
 @Transactional(propagation=Propagation.NOT_SUPPORTED)
 class ReservationManagementPostgresTest extends PostgreSqlIntegrationTestSupport {
@@ -62,8 +61,8 @@ class ReservationManagementPostgresTest extends PostgreSqlIntegrationTestSupport
     @MockBean com.aquasuite.ims.service.crm.CustomerService mockCustomerService;
     @MockBean com.aquasuite.ims.service.finance.CreditControlService mockCreditControlService;
     @MockBean com.aquasuite.ims.service.catalog.CatalogLookupService catalog;
-    @SpyBean StockReservationStore ledger;
-    @SpyBean com.aquasuite.ims.repository.sales.store.ReservationReleaseStore releaseResults;
+    @SpyBean StockReservationRepository ledger;
+    @SpyBean ReservationRepository releaseResults;
     @Autowired com.aquasuite.ims.service.sales.impl.OrderReservationServiceImpl management;
     UUID order,item,variant,customer,actor,inventory;
     @BeforeEach void fixture() {
@@ -135,12 +134,12 @@ class ReservationManagementPostgresTest extends PostgreSqlIntegrationTestSupport
     @Test void uc36RollsBackStockAndLedgerWhenResultPersistenceFails() {
         receipt("20","VERIFIED");service.apply(order,request(UUID.randomUUID(),"10"),false);
         UUID decision=approvedDecision(null);
-        doThrow(new IllegalStateException("Injected result failure")).when(releaseResults).save(any());
+        doThrow(new IllegalStateException("Injected result failure")).when(releaseResults).recordRelease(any(), any(), any(), any(), any());
         assertThatThrownBy(() -> management.release(order,decision)).isInstanceOf(IllegalStateException.class);
         assertThat(reserved()).isEqualByComparingTo("6");
         assertThat(operations()).isEqualTo(1);
-        assertThat(releaseResults.find(decision)).isEmpty();
-        doCallRealMethod().when(releaseResults).save(any());
+        assertThat(releaseResults.operation(decision)).isEmpty();
+        reset(releaseResults);
         assertThat(management.release(order,decision).lines().getFirst().releasedQty()).isEqualByComparingTo("6");
     }
     @Test void uc36ConcurrentExecutionReleasesOnlyOnce() throws Exception {
@@ -188,7 +187,8 @@ class ReservationManagementPostgresTest extends PostgreSqlIntegrationTestSupport
                     new org.springframework.core.io.ClassPathResource("db/migration/V38__reuse_sales_reservation_operations_for_releases.sql"));
             return null;
         });
-        assertThat(releaseResults.find(decision)).contains(result);
+        assertThat(releaseResults.operation(decision)).hasValueSatisfying(payload ->
+                assertThat(payload).startsWith("UC36_RELEASE:"));
         assertThat(management.release(order,decision)).isEqualTo(result);
         assertThat(jdbc.queryForObject("select to_regclass('public.sales_reservation_releases')::text",String.class)).isNull();
     }

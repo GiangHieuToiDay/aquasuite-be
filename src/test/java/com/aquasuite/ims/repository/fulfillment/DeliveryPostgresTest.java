@@ -1,5 +1,7 @@
 package com.aquasuite.ims.repository.fulfillment;
 
+import com.aquasuite.ims.service.fulfillment.impl.DeliveryServiceImpl;
+
 import com.aquasuite.ims.entity.fulfillment.Delivery;
 import com.aquasuite.ims.repository.fulfillment.*;
 import com.aquasuite.ims.service.fulfillment.DeliveryService;
@@ -68,7 +70,7 @@ class DeliveryPostgresTest {
         @Bean CatalogLookupService catalog() { return mock(CatalogLookupService.class); }
         @Bean DeliveryPhotoStorage storage() { return mock(DeliveryPhotoStorage.class); }
         @Bean DeliveryService service(DeliveryRepository r, DeliveryItemRepository i, IamQueryService iam, CatalogLookupService c, DeliveryPhotoStorage s, PlatformTransactionManager m) {
-            return new DeliveryService(r,i,iam,c,s,m);
+            return new DeliveryServiceImpl(r,i,iam,c,s,m);
         }
     }
     @Autowired DeliveryRepository repo;

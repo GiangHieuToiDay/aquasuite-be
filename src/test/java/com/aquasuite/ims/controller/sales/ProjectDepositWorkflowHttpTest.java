@@ -1,5 +1,7 @@
 package com.aquasuite.ims.controller.sales;
 
+import com.aquasuite.ims.service.sales.impl.ProjectDepositServiceImpl;
+
 import com.aquasuite.ims.config.finance.dev.*;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.service.catalog.CatalogLookupService;
@@ -14,7 +16,7 @@ import com.aquasuite.ims.config.sales.dev.ProjectDepositDemoConfiguration;
 import com.aquasuite.ims.entity.sales.Order;
 import com.aquasuite.ims.entity.sales.OrderItem;
 import com.aquasuite.ims.repository.sales.*;
-import com.aquasuite.ims.service.sales.impl.ProjectDepositService;
+import com.aquasuite.ims.service.sales.ProjectDepositService;
 import com.aquasuite.ims.exception.GlobalExceptionHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -57,7 +59,7 @@ class ProjectDepositWorkflowHttpTest {
                 .orderItemId(lineId).orderId(orderId).variantId(variantId).quantity(BigDecimal.TEN).lineTotal(new BigDecimal("100")).build()));
         new ApplicationContextRunner().withPropertyValues("spring.profiles.active=uc29-demo")
                 .withUserConfiguration(ProjectDepositDemoConfiguration.class, Security.class,
-                        ProjectDepositService.class, OrderReservationController.class, DemoProjectReservationOrderFactory.class, DemoProjectDepositPaymentService.class,
+                        ProjectDepositServiceImpl.class, OrderReservationController.class, DemoProjectReservationOrderFactory.class, DemoProjectDepositPaymentService.class,
                         DemoProjectDepositController.class, DemoProjectReservationService.class, DemoProjectStockController.class)
                 .withBean(CatalogLookupService.class, () -> catalog).withBean(CustomerService.class, () -> crm)
                 .withBean(com.aquasuite.ims.service.sales.OrderReservationService.class, () -> mock(com.aquasuite.ims.service.sales.OrderReservationService.class))
