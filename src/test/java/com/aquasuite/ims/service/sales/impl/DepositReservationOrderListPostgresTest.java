@@ -1,8 +1,7 @@
-package com.aquasuite.ims.repository.sales;
+package com.aquasuite.ims.service.sales.impl;
 
 import com.aquasuite.ims.entity.sales.Order;
 import com.aquasuite.ims.repository.sales.OrderRepository;
-import com.aquasuite.ims.repository.sales.spec.DepositReservationOrderSpecification;
 import com.aquasuite.ims.testsupport.PostgreSqlIntegrationTestSupport;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,7 +25,7 @@ class DepositReservationOrderListPostgresTest extends PostgreSqlIntegrationTestS
     private final java.util.List<UUID> fixtureIds = new java.util.ArrayList<>();
 
     private org.springframework.data.jpa.domain.Specification<Order> eligible() {
-        return DepositReservationOrderSpecification.eligible().and(
+        return SalesOrderServiceImpl.depositReservationCandidates().and(
                 (root,query,cb) -> root.get("orderId").in(fixtureIds));
     }
 

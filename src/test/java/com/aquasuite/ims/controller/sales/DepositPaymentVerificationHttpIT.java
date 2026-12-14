@@ -1,6 +1,6 @@
 package com.aquasuite.ims.controller.sales;
 import com.aquasuite.ims.service.sales.helper.ReservationAllocationRunner;
-import com.aquasuite.ims.repository.sales.store.ReservationAllocationStore;
+import com.aquasuite.ims.repository.sales.ReservationRepository;
 
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.dto.iam.response.UserSummaryDto;
@@ -41,7 +41,7 @@ class DepositPaymentVerificationHttpIT extends PostgreSqlIntegrationTestSupport 
     @MockBean IamQueryService iam;
     @SpyBean com.aquasuite.ims.service.inventory.impl.StockReservationServiceImpl stock;
     @SpyBean com.aquasuite.ims.service.sales.helper.ReservationAllocationRunner runner;
-    @Autowired com.aquasuite.ims.repository.sales.store.ReservationAllocationStore jobs;
+    @Autowired com.aquasuite.ims.repository.sales.ReservationRepository jobs;
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     @Autowired com.aquasuite.ims.service.finance.PaymentService verifications;
     UUID order, item, actor, inventory, customer, variant;
@@ -319,16 +319,16 @@ class DepositPaymentVerificationHttpIT extends PostgreSqlIntegrationTestSupport 
         doNothing().when(runner).attempt(any()); // Simulate loss of the immediate after-commit wakeup.
         decide(payment,true);
         UUID id=UUID.fromString(reservation().path("allocationId").asText());
-        assertThat(jobs.find(id).orElseThrow().status()).isEqualTo("PENDING");
+        assertThat(jobs.findAllocation(id).orElseThrow().getStatus()).isEqualTo("PENDING");
         assertThat(held()).isZero();
         doCallRealMethod().when(runner).attempt(any());
         var selectedActor=iam.getCurrentUser();
         when(iam.getCurrentUser()).thenReturn(null);
-        assertThat(jobs.due()).contains(id);
+        assertThat(jobs.dueAllocations(java.util.List.of("PENDING", "FAILED"), 50)).contains(id);
         runner.attempt(id);
         runner.attempt(id);
         assertThat(held()).isEqualByComparingTo("4");
-        assertThat(jobs.find(id).orElseThrow().status()).isEqualTo("DONE");
+        assertThat(jobs.findAllocation(id).orElseThrow().getStatus()).isEqualTo("DONE");
         when(iam.getCurrentUser()).thenReturn(selectedActor);
     }
 
@@ -394,7 +394,7 @@ class DepositPaymentVerificationHttpIT extends PostgreSqlIntegrationTestSupport 
         doCallRealMethod().when(runner).attempt(any());
         runner.attempt(id);
         assertThat(held()).isZero();
-        assertThat(jobs.find(id).orElseThrow().status()).isEqualTo("FAILED");
+        assertThat(jobs.findAllocation(id).orElseThrow().getStatus()).isEqualTo("FAILED");
         assertThat(jdbc.queryForObject("SELECT status FROM transactions WHERE transaction_id=?",String.class,payment)).isEqualTo("VERIFIED");
     }
 

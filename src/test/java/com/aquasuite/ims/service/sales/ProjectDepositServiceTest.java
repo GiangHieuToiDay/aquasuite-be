@@ -1,5 +1,7 @@
 package com.aquasuite.ims.service.sales;
 
+import com.aquasuite.ims.service.sales.impl.ProjectDepositServiceImpl;
+
 import com.aquasuite.ims.service.finance.ProjectDepositPaymentService;
 import com.aquasuite.ims.service.finance.ProjectDepositPaymentService.*;
 import com.aquasuite.ims.config.finance.dev.DemoProjectDepositPaymentService;
@@ -17,7 +19,7 @@ import com.aquasuite.ims.entity.sales.Order;
 import com.aquasuite.ims.entity.sales.OrderItem;
 import com.aquasuite.ims.dto.sales.request.ProjectDepositRequests.*;
 import com.aquasuite.ims.repository.sales.*;
-import com.aquasuite.ims.service.sales.impl.ProjectDepositService;
+import com.aquasuite.ims.service.sales.ProjectDepositService;
 import com.aquasuite.ims.exception.AppException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -61,7 +63,7 @@ class ProjectDepositServiceTest {
     }
 
     private ProjectDepositService makeService(ProjectDepositPaymentService f, ProjectReservationService i) {
-        return new ProjectDepositService(orders, items, f, i, iam, clock, factory);
+        return new ProjectDepositServiceImpl(orders, items, f, i, iam, clock, factory);
     }
     private Selection selection(String quantity) {
         return new Selection(UUID.randomUUID(), "WH_MAIN", List.of(new RequestedLine(lineId, new BigDecimal(quantity))));

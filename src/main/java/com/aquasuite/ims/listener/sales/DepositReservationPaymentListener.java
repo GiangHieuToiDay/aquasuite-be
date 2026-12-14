@@ -2,7 +2,7 @@ package com.aquasuite.ims.listener.sales;
 import com.aquasuite.ims.service.sales.helper.ReservationAllocationRunner;
 
 import com.aquasuite.ims.event.sales.OrderPaymentRecorded;
-import com.aquasuite.ims.repository.sales.store.ReservationAllocationStore;
+import com.aquasuite.ims.repository.sales.ReservationRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -14,7 +14,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
 @Component
 @RequiredArgsConstructor
 public class DepositReservationPaymentListener {
-    private final ReservationAllocationStore jobs;
+    private final ReservationRepository jobs;
     private final ReservationAllocationRunner runner;
 
     /**

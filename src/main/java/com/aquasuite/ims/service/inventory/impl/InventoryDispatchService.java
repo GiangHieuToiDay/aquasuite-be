@@ -1,5 +1,5 @@
 package com.aquasuite.ims.service.inventory.impl;
-import com.aquasuite.ims.repository.inventory.store.StockReservationStore;
+import com.aquasuite.ims.repository.inventory.StockReservationRepository;
 
 import com.aquasuite.ims.dto.inventory.command.StockDispatchCommand;
 import com.aquasuite.ims.dto.inventory.response.StockDispatchResult;
@@ -25,7 +25,7 @@ import java.util.*;
 public class InventoryDispatchService {
     private final InventoryRepository inventories;
     private final StockMovementRepository movements;
-    private final StockReservationStore reservations;
+    private final StockReservationRepository reservations;
     private final ObjectMapper json;
     private final CatalogLookupService catalog;
     private final ApplicationEventPublisher events;
@@ -57,7 +57,7 @@ public class InventoryDispatchService {
             var op = reservations.operation(c.operationId());
             BigDecimal consumed = BigDecimal.ZERO;
             if (!op.isEmpty()) {
-                try { consumed = json.readValue(op.get(1), StockDispatchResult.class).consumedQty(); }
+                try { consumed = json.readValue(op.orElseThrow().getResultJson(), StockDispatchResult.class).consumedQty(); }
                 catch (JsonProcessingException ex) { throw new IllegalStateException(ex); }
             }
             return new StockDispatchResult(p.getInventoryId(), c.quantity(), consumed);
@@ -66,7 +66,7 @@ public class InventoryDispatchService {
         reservations.lock("stock-reservation:line:" + c.orderId() + ":" + c.orderItemId());
         // Preserve unowned legacy holds; consume only the source line's recorded hold.
         reservations.lockInventories(c.variantId());
-        if (!reservations.coversRecordedHolds(c.variantId())) {
+        if (!StockReservationServiceImpl.hasConsistentHolds(reservations.heldQuantities(c.variantId()), true)) {
             throw new AppException(StockDispatchErrorCode.INCONSISTENT_HOLDS);
         }
         var stock = inventories.findByVariantIdAndWarehouseCodeForUpdate(c.variantId(), c.warehouseCode())
@@ -74,7 +74,8 @@ public class InventoryDispatchService {
         var sku = catalog.getSkuSummary(c.variantId()).orElseThrow(() -> new AppException(CommonErrorCode.RESOURCE_NOT_FOUND));
         // This schema has no authoritative serial inventory. Do not pretend free-text serials were verified.
         if (Boolean.TRUE.equals(sku.serialTracking())) throw new AppException(StockDispatchErrorCode.SERIAL_NOT_SUPPORTED);
-        List<Reservation> source = reservations.line(c.orderId(), c.orderItemId());
+        List<Reservation> source = reservations.line(c.orderId(), c.orderItemId()).stream()
+                .map(StockReservationServiceImpl::reservation).toList();
         if (source.stream().anyMatch(r -> !r.variantId().equals(c.variantId()))) throw conflict();
         var own = source.stream().filter(r -> r.warehouseCode().equals(c.warehouseCode())).findFirst().orElse(null);
         BigDecimal consumed = own == null ? BigDecimal.ZERO : own.heldQty().min(c.quantity());
@@ -91,17 +92,16 @@ public class InventoryDispatchService {
             // Account for unreserved shipments too, so later UC29 cannot allocate already-issued units.
             var shipped = new Reservation(UUID.randomUUID(),c.orderId(),c.orderItemId(),c.variantId(),c.warehouseCode(),
                     c.orderedQty(),BigDecimal.ZERO,c.quantity(),BigDecimal.ZERO,c.orderedQty().subtract(c.quantity()));
-            reservations.insert(shipped,stock.getInventoryId());
-            reservations.record(c.operationId(),shipped,"CONSUME",payload,encode(result),BigDecimal.ZERO,
+            StockReservationServiceImpl.insert(reservations, shipped, stock.getInventoryId());
+            reservations.record(c.operationId(), shipped.reservationId(), "CONSUME", payload, encode(result), BigDecimal.ZERO,
+                    shipped.heldQty(),
                     c.actorId(),"Delivery " + c.deliveryId());
         }
         if (own != null) {
-            reservations.consume(own.reservationId(), consumed, c.quantity());
-            var after = new Reservation(own.reservationId(), own.orderId(), own.orderItemId(), own.variantId(),
-                    own.warehouseCode(), own.requestedQty(), own.heldQty().subtract(consumed),
-                    own.consumedQty().add(c.quantity()), own.releasedQty(), own.waitingQty().subtract(c.quantity().subtract(consumed)).max(BigDecimal.ZERO));
-            reservations.record(c.operationId(), after, "CONSUME", payload, encode(result), own.heldQty(),
-                    c.actorId(), "Delivery " + c.deliveryId());
+            BigDecimal heldAfter = own.heldQty().subtract(consumed);
+            reservations.updateConsumedQuantities(own.reservationId(), heldAfter, own.consumedQty().add(c.quantity()));
+            reservations.record(c.operationId(), own.reservationId(), "CONSUME", payload, encode(result), own.heldQty(),
+                    heldAfter, c.actorId(), "Delivery " + c.deliveryId());
         }
         stock.setOnHandQty(stock.getOnHandQty().subtract(c.quantity()));
         stock.setReservedQty(stock.getReservedQty().subtract(consumed));

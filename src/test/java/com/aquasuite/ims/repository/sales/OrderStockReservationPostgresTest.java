@@ -1,6 +1,6 @@
 package com.aquasuite.ims.repository.sales;
-import com.aquasuite.ims.repository.inventory.store.StockReservationStore;
 
+import com.aquasuite.ims.repository.inventory.StockReservationRepository;
 import com.aquasuite.ims.service.finance.impl.OrderReceivableServiceImpl;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.dto.iam.response.UserSummaryDto;
@@ -12,7 +12,7 @@ import com.aquasuite.ims.service.sales.impl.SalesOrderServiceImpl;
 import com.aquasuite.ims.dto.sales.request.OrderStockReservationRequest;
 import com.aquasuite.ims.dto.sales.request.OrderStockReservationRequest.Line;
 import com.aquasuite.ims.dto.sales.response.OrderStockReservationView;
-import com.aquasuite.ims.repository.sales.store.OrderStockReservationStore;
+import com.aquasuite.ims.repository.sales.ReservationRepository;
 import com.aquasuite.ims.service.sales.impl.OrderReservationServiceImpl;
 import com.aquasuite.ims.exception.*;
 import com.aquasuite.ims.testsupport.PostgreSqlIntegrationTestSupport;
@@ -35,8 +35,8 @@ import static com.aquasuite.ims.exception.sales.ProjectDepositErrorCode.*;
 
 @DataJpaTest(showSql=false, properties="spring.datasource.hikari.maximum-pool-size=3")
 @AutoConfigureTestDatabase(replace=AutoConfigureTestDatabase.Replace.NONE)
-@Import({OrderReservationServiceImpl.class, com.aquasuite.ims.repository.sales.store.ReservationReleaseStore.class, com.aquasuite.ims.service.sales.helper.ReservationActorNames.class,com.aquasuite.ims.service.sales.impl.SalesQueryServiceImpl.class,OrderStockReservationStore.class,OrderReceivableServiceImpl.class,com.aquasuite.ims.service.finance.impl.PaymentServiceImpl.class,SalesOrderServiceImpl.class,
-        StockReservationServiceImpl.class,StockReservationStore.class,InventoryServiceImpl.class,
+@Import({OrderReservationServiceImpl.class,  com.aquasuite.ims.service.sales.helper.ReservationActorNames.class,com.aquasuite.ims.service.sales.impl.SalesQueryServiceImpl.class,OrderReceivableServiceImpl.class,com.aquasuite.ims.service.finance.impl.PaymentServiceImpl.class,SalesOrderServiceImpl.class,
+        StockReservationServiceImpl.class,InventoryServiceImpl.class,
         OrderStockReservationPostgresTest.Json.class})
 @Transactional(propagation=Propagation.NOT_SUPPORTED)
 class OrderStockReservationPostgresTest extends PostgreSqlIntegrationTestSupport {
@@ -58,7 +58,7 @@ class OrderStockReservationPostgresTest extends PostgreSqlIntegrationTestSupport
     @MockBean com.aquasuite.ims.service.crm.CustomerService mockCustomerService;
     @MockBean com.aquasuite.ims.service.catalog.CatalogLookupService mockCatalogLookupService;
     @MockBean com.aquasuite.ims.service.finance.CreditControlService mockCreditControlService;
-    @SpyBean StockReservationStore ledger;
+    @SpyBean StockReservationRepository ledger;
     UUID order,item,variant,customer,actor,inventory;
     @BeforeEach void fixture() {
         reset(ledger,iam);
@@ -209,7 +209,7 @@ class OrderStockReservationPostgresTest extends PostgreSqlIntegrationTestSupport
     }
     @Test void ledgerFailureRollsBackSelectionPaidProjectionAndAllStock() {
         receipt("20","VERIFIED");
-        doThrow(new IllegalStateException("ledger unavailable")).when(ledger).record(any(),any(),any(),any(),any(),any(),any(),any());
+        doThrow(new IllegalStateException("ledger unavailable")).when(ledger).record(any(), any(), any(), any(), any(), any(), any(), any(), any());
         assertThatThrownBy(() -> service.apply(order,request(UUID.randomUUID(),"10"),false)).isInstanceOf(IllegalStateException.class);
         assertThat(reserved()).isZero();
         assertThat(service.get(order).reservationRequested()).isFalse();
@@ -246,11 +246,9 @@ class OrderStockReservationPostgresTest extends PostgreSqlIntegrationTestSupport
         receipt("20","VERIFIED");
         UUID secondItem=UUID.randomUUID();
         jdbc.update("insert into order_items(order_item_id,order_id,variant_id,quantity,line_total) values(?,?,?,10,100)",secondItem,order,variant);
-        var count=new java.util.concurrent.atomic.AtomicInteger();
-        doAnswer(invocation -> {
-            if(count.incrementAndGet()==2) throw new IllegalStateException("second line failure");
-            return invocation.callRealMethod();
-        }).when(ledger).record(any(),any(),any(),any(),any(),any(),any(),any());
+        UUID failingItem = item.compareTo(secondItem) > 0 ? item : secondItem;
+        doThrow(new IllegalStateException("second line failure")).when(ledger)
+                .record(any(), any(), any(), contains(failingItem.toString()), any(), any(), any(), any(), any());
         var command=new OrderStockReservationRequest(UUID.randomUUID(),"WH_MAIN",List.of(new Line(item,BigDecimal.TEN),new Line(secondItem,BigDecimal.TEN)));
         assertThatThrownBy(() -> service.apply(order,command,false)).isInstanceOf(IllegalStateException.class);
         assertThat(reserved()).isZero();

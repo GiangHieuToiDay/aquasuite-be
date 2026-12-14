@@ -4,7 +4,7 @@ import com.aquasuite.ims.service.finance.ProjectDepositPaymentService.Status;
 import com.aquasuite.ims.config.finance.dev.*;
 import com.aquasuite.ims.config.inventory.dev.*;
 import com.aquasuite.ims.controller.sales.OrderReservationController;
-import com.aquasuite.ims.service.sales.impl.ProjectDepositService;
+import com.aquasuite.ims.service.sales.ProjectDepositService;
 import com.aquasuite.ims.exception.GlobalExceptionHandler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.AfterEach;

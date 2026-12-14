@@ -14,13 +14,13 @@ import com.aquasuite.ims.exception.AppException;
 import com.aquasuite.ims.exception.inventory.ReservationErrorCode;
 import com.aquasuite.ims.exception.sales.ProjectDepositErrorCode;
 import com.aquasuite.ims.repository.inventory.InventoryRepository;
-import com.aquasuite.ims.repository.inventory.store.StockReservationStore;
+import com.aquasuite.ims.repository.inventory.StockReservationRepository;
 import com.aquasuite.ims.repository.sales.OrderItemRepository;
 import com.aquasuite.ims.repository.sales.OrderModificationRequestRepository;
 import com.aquasuite.ims.repository.sales.OrderRepository;
 import com.aquasuite.ims.repository.sales.SalesInvoiceItemRepository;
 import com.aquasuite.ims.repository.sales.SalesInvoiceRepository;
-import com.aquasuite.ims.repository.sales.store.OrderStockReservationStore;
+import com.aquasuite.ims.repository.sales.ReservationRepository;
 import com.aquasuite.ims.service.catalog.CatalogLookupService;
 import com.aquasuite.ims.service.crm.CustomerService;
 import com.aquasuite.ims.service.finance.CreditControlService;
@@ -28,7 +28,6 @@ import com.aquasuite.ims.service.finance.PaymentService;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.service.inventory.InventoryService;
 import com.aquasuite.ims.repository.sales.OrderModificationRequestItemRepository;
-import com.aquasuite.ims.repository.sales.store.ReservationReleaseStore;
 import com.aquasuite.ims.service.inventory.StockReservationService;
 import com.aquasuite.ims.service.inventory.impl.StockReservationServiceImpl;
 import com.aquasuite.ims.service.sales.OrderReservationService;
@@ -58,9 +57,10 @@ import static org.mockito.Mockito.when;
 
 class OrderStockReservationAmendmentTest {
 
+    private final OrderModificationRequestRepository decisions = mock(OrderModificationRequestRepository.class);
     private final OrderRepository orders = mock(OrderRepository.class);
     private final OrderItemRepository items = mock(OrderItemRepository.class);
-    private final OrderStockReservationStore reservationStore = mock(OrderStockReservationStore.class);
+    private final ReservationRepository reservationStore = mock(ReservationRepository.class);
     private final PaymentService finance = mock(PaymentService.class);
     private final StockReservationService inventoryReservation = mock(StockReservationService.class);
     private final IamQueryService iam = mock(IamQueryService.class);
@@ -80,9 +80,8 @@ class OrderStockReservationAmendmentTest {
     void setUp() {
         service = new OrderReservationServiceImpl(
                 orders, items, reservationStore, finance, inventoryReservation, iam, json,
-                mock(OrderModificationRequestRepository.class),
+                decisions,
                 mock(OrderModificationRequestItemRepository.class),
-                mock(ReservationReleaseStore.class),
                 new ReservationActorNames(iam));
         orderId = UUID.randomUUID();
         item1Id = UUID.randomUUID();
@@ -109,9 +108,9 @@ class OrderStockReservationAmendmentTest {
 
         when(orders.findById(orderId)).thenReturn(Optional.of(order));
         when(items.findByOrderId(orderId)).thenReturn(List.of(currentItem));
-        when(reservationStore.selection(orderId)).thenReturn(Optional.of(
-                new OrderStockReservationStore.Selection(staleLines, stalePricing, new BigDecimal("40"), "WH_MAIN", actorId)));
-        when(reservationStore.requiresReservationReview(orderId)).thenReturn(false);
+        var selected = selection(staleLines, stalePricing, new BigDecimal("40"), "WH_MAIN", actorId);
+        when(reservationStore.selection(orderId)).thenReturn(Optional.of(selected));
+        when(decisions.existsByOrderIdAndRequestStatusInAndRequestTypeIn(eq(orderId), any(), any())).thenReturn(false);
         when(reservationStore.latestAllocation(orderId)).thenReturn(Optional.empty());
         when(inventoryReservation.findByOrder(orderId)).thenReturn(List.of());
         when(finance.getOrderReceivable(orderId)).thenReturn(Optional.of(
@@ -122,7 +121,7 @@ class OrderStockReservationAmendmentTest {
         assertThat(view.scopeChanged()).isTrue();
         assertThat(view.payment().depositSatisfied()).isTrue();
 
-        when(reservationStore.requiresReservationReview(orderId)).thenReturn(true);
+        when(decisions.existsByOrderIdAndRequestStatusInAndRequestTypeIn(eq(orderId), any(), any())).thenReturn(true);
         OrderStockReservationView uc36View = service.get(orderId);
         assertThat(uc36View.scopeChanged()).isFalse();
     }
@@ -147,9 +146,9 @@ class OrderStockReservationAmendmentTest {
         String staleLines = json.writeValueAsString(List.of(MapLine.of(item1Id, new BigDecimal("4"))));
 
         when(items.findByOrderId(orderId)).thenReturn(List.of(item1, item2));
-        when(reservationStore.selection(orderId)).thenReturn(Optional.of(
-                new OrderStockReservationStore.Selection(staleLines, stalePricing, new BigDecimal("40"), "WH_MAIN", actorId)));
-        when(reservationStore.requiresReservationReview(orderId)).thenReturn(false);
+        var selected = selection(staleLines, stalePricing, new BigDecimal("40"), "WH_MAIN", actorId);
+        when(reservationStore.selection(orderId)).thenReturn(Optional.of(selected));
+        when(decisions.existsByOrderIdAndRequestStatusInAndRequestTypeIn(eq(orderId), any(), any())).thenReturn(false);
         when(inventoryReservation.findByOrder(orderId)).thenReturn(List.of(
                 new StockReservationService.Reservation(UUID.randomUUID(), orderId, item1Id, variant1Id, "WH_MAIN",
                         new BigDecimal("4"), new BigDecimal("4"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO),
@@ -184,9 +183,9 @@ class OrderStockReservationAmendmentTest {
                 .orderItemId(item1Id).orderId(orderId).variantId(variant1Id)
                 .quantity(new BigDecimal("6")).lineTotal(new BigDecimal("120")).build();
         when(items.findByOrderId(orderId)).thenReturn(List.of(item1));
-        when(reservationStore.selection(orderId)).thenReturn(Optional.of(
-                new OrderStockReservationStore.Selection("[]", "[]", new BigDecimal("40"), "WH_MAIN", actorId)));
-        when(reservationStore.requiresReservationReview(orderId)).thenReturn(false);
+        var selected = selection("[]", "[]", new BigDecimal("40"), "WH_MAIN", actorId);
+        when(reservationStore.selection(orderId)).thenReturn(Optional.of(selected));
+        when(decisions.existsByOrderIdAndRequestStatusInAndRequestTypeIn(eq(orderId), any(), any())).thenReturn(false);
         when(finance.getOrderReceivable(orderId)).thenReturn(Optional.of(
                 new OrderReceivableView(orderId, new BigDecimal("120"), new BigDecimal("8"), BigDecimal.ZERO,
                         new BigDecimal("112"), "PARTIALLY_PAID", new BigDecimal("24"), false)));
@@ -197,7 +196,7 @@ class OrderStockReservationAmendmentTest {
         verify(inventoryReservation, never()).reserveDeferredDeposit(any());
 
         when(orders.findById(orderId)).thenReturn(Optional.of(order));
-        when(reservationStore.requiresReservationReview(orderId)).thenReturn(true);
+        when(decisions.existsByOrderIdAndRequestStatusInAndRequestTypeIn(eq(orderId), any(), any())).thenReturn(true);
         assertThatThrownBy(() -> service.reconcile(orderId))
                 .isInstanceOf(AppException.class)
                 .extracting(e -> ((AppException) e).getErrorCode())
@@ -207,7 +206,7 @@ class OrderStockReservationAmendmentTest {
     @Test
     void stockReservationSyncOrderLineTargetReleasesExcessUpdatesTargetAndRejectsBelowConsumed() {
         InventoryRepository invRepo = mock(InventoryRepository.class);
-        StockReservationStore stockStore = mock(StockReservationStore.class);
+        StockReservationRepository stockStore = mock(StockReservationRepository.class);
         ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
         StockReservationServiceImpl stockService = new StockReservationServiceImpl(invRepo, stockStore, json, events);
 
@@ -223,8 +222,10 @@ class OrderStockReservationAmendmentTest {
                 reservationId, orderId, item1Id, variant1Id, "WH_MAIN",
                 new BigDecimal("6"), new BigDecimal("2"), BigDecimal.ZERO, new BigDecimal("4"), BigDecimal.ZERO);
 
-        when(stockStore.line(orderId, item1Id)).thenReturn(List.of(currentRow), List.of(afterRelease));
-        when(stockStore.find(reservationId)).thenReturn(currentRow);
+        var current = row(currentRow);
+        var refreshed = row(afterRelease);
+        when(stockStore.line(orderId, item1Id)).thenReturn(List.of(current), List.of(refreshed));
+        when(stockStore.reservation(reservationId)).thenReturn(Optional.of(current));
         when(invRepo.findByVariantIdAndWarehouseCodeForUpdate(variant1Id, "WH_MAIN")).thenReturn(Optional.of(inv));
 
         stockService.syncOrderLineTarget(UUID.randomUUID(), orderId, item1Id, variant1Id,
@@ -236,7 +237,8 @@ class OrderStockReservationAmendmentTest {
         StockReservationService.Reservation consumedRow = new StockReservationService.Reservation(
                 reservationId, orderId, item1Id, variant1Id, "WH_MAIN",
                 new BigDecimal("5"), new BigDecimal("1"), new BigDecimal("3"), BigDecimal.ZERO, new BigDecimal("1"));
-        when(stockStore.line(orderId, item1Id)).thenReturn(List.of(consumedRow));
+        var consumed = row(consumedRow);
+        when(stockStore.line(orderId, item1Id)).thenReturn(List.of(consumed));
         assertThatThrownBy(() -> stockService.syncOrderLineTarget(UUID.randomUUID(), orderId, item1Id, variant1Id,
                 new BigDecimal("2"), "Below consumed", actorId))
                 .isInstanceOf(AppException.class)
@@ -310,9 +312,37 @@ class OrderStockReservationAmendmentTest {
         assertThat(order.getDepositAmount()).isEqualByComparingTo("12.00");
     }
 
+    private StockReservationRepository.ReservationRow row(StockReservationService.Reservation reservation) {
+        var row = mock(StockReservationRepository.ReservationRow.class);
+        when(row.getReservationId()).thenReturn(reservation.reservationId());
+        when(row.getOrderId()).thenReturn(reservation.orderId());
+        when(row.getOrderItemId()).thenReturn(reservation.orderItemId());
+        when(row.getVariantId()).thenReturn(reservation.variantId());
+        when(row.getWarehouseCode()).thenReturn(reservation.warehouseCode());
+        when(row.getRequestedQty()).thenReturn(reservation.requestedQty());
+        when(row.getHeldQty()).thenReturn(reservation.heldQty());
+        when(row.getConsumedQty()).thenReturn(reservation.consumedQty());
+        when(row.getReleasedQty()).thenReturn(reservation.releasedQty());
+        when(row.getLineHeldQty()).thenReturn(reservation.heldQty());
+        when(row.getLineConsumedQty()).thenReturn(reservation.consumedQty());
+        when(row.getLineReleasedQty()).thenReturn(reservation.releasedQty());
+        return row;
+    }
+
     private record MapLine(UUID orderItemId, BigDecimal quantity) {
         static MapLine of(UUID id, BigDecimal qty) {
             return new MapLine(id, qty);
         }
+    }
+
+    private ReservationRepository.SelectionRow selection(String lines, String pricing, BigDecimal value,
+                                                            String warehouse, UUID actor) {
+        var row = mock(ReservationRepository.SelectionRow.class);
+        when(row.getLines()).thenReturn(lines);
+        when(row.getPricing()).thenReturn(pricing);
+        when(row.getValue()).thenReturn(value);
+        when(row.getWarehouseCode()).thenReturn(warehouse);
+        when(row.getActorId()).thenReturn(actor);
+        return row;
     }
 }

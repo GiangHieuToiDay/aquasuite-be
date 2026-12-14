@@ -1,6 +1,6 @@
 package com.aquasuite.ims.repository.inventory;
-import com.aquasuite.ims.repository.inventory.store.StockReservationStore;
 
+import com.aquasuite.ims.repository.inventory.StockReservationRepository;
 import com.aquasuite.ims.service.inventory.StockReservationService;
 import com.aquasuite.ims.service.inventory.StockReservationService.*;
 import com.aquasuite.ims.entity.inventory.Inventory;
@@ -32,7 +32,7 @@ import static org.mockito.ArgumentMatchers.*;
 
 @DataJpaTest(showSql = false)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({StockReservationServiceImpl.class, StockReservationStore.class, OrderDepositBalanceRepository.class, StockReservationPostgresTest.Json.class})
+@Import({StockReservationServiceImpl.class, OrderDepositBalanceRepository.class, StockReservationPostgresTest.Json.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class StockReservationPostgresTest extends PostgreSqlIntegrationTestSupport {
     @TestConfiguration static class Json {
@@ -42,7 +42,7 @@ class StockReservationPostgresTest extends PostgreSqlIntegrationTestSupport {
     @Autowired InventoryRepository inventories;
     @Autowired JdbcTemplate jdbc;
     @Autowired OrderDepositBalanceRepository balances;
-    @SpyBean StockReservationStore store;
+    @SpyBean StockReservationRepository store;
     UUID variant, order, item, actor;
     @BeforeEach void fixture() {
         reset(store);
@@ -165,7 +165,7 @@ class StockReservationPostgresTest extends PostgreSqlIntegrationTestSupport {
     }
     @Test void inventoryAndDetailRollbackWhenHistoryWriteFails() {
         doThrow(new IllegalStateException("simulated ledger failure")).when(store)
-                .record(any(), any(), any(), any(), any(), any(), any(), any());
+                .record(any(), any(), any(), any(), any(), any(), any(), any(), any());
         assertThatThrownBy(() -> api.reserve(command(UUID.randomUUID(), "WH_MAIN", "6"))).isInstanceOf(IllegalStateException.class);
         assertThat(reserved("WH_MAIN")).isZero();
         assertThat(api.findByOrder(order)).isEmpty();
@@ -173,7 +173,7 @@ class StockReservationPostgresTest extends PostgreSqlIntegrationTestSupport {
     @Test void releaseRollbackPreservesHeldStockWhenHistoryFails() {
         var r = api.reserve(command(UUID.randomUUID(), "WH_MAIN", "6"));
         doThrow(new IllegalStateException("simulated ledger failure")).when(store)
-                .record(any(), any(), any(), any(), any(), any(), any(), any());
+                .record(any(), any(), any(), any(), any(), any(), any(), any(), any());
         assertThatThrownBy(() -> api.release(new Release(UUID.randomUUID(), r.reservationId(), BigDecimal.ONE, "reason", actor)))
                 .isInstanceOf(IllegalStateException.class);
         assertThat(reserved("WH_MAIN")).isEqualByComparingTo("6");

@@ -1,5 +1,7 @@
 package com.aquasuite.ims.service.sales.impl;
 
+import com.aquasuite.ims.service.sales.ProjectDepositService;
+
 import com.aquasuite.ims.service.finance.ProjectDepositPaymentService;
 import com.aquasuite.ims.service.finance.ProjectDepositPaymentService.*;
 import com.aquasuite.ims.service.iam.IamQueryService;
@@ -34,7 +36,7 @@ import java.util.*;
  */
 @Service
 @Profile("uc29-demo & !prod & !production")
-public class ProjectDepositService {
+public class ProjectDepositServiceImpl implements ProjectDepositService {
     private final ProjectDepositOrderRepository orders;
     private final ProjectDepositOrderItemRepository items;
     private final ProjectDepositPaymentService finance;
@@ -46,7 +48,7 @@ public class ProjectDepositService {
     private final Map<UUID, Workspace> workspaces = new HashMap<>();
     private final Map<UUID, Operation> operations = new HashMap<>();
 
-    public ProjectDepositService(ProjectDepositOrderRepository orders, ProjectDepositOrderItemRepository items,
+    public ProjectDepositServiceImpl(ProjectDepositOrderRepository orders, ProjectDepositOrderItemRepository items,
                                  ProjectDepositPaymentService finance, ProjectReservationService inventory, IamQueryService iam,
                                  @Qualifier("projectDepositClock") Clock clock,
                                  DemoProjectReservationOrderFactory orderFactory) {
@@ -59,11 +61,13 @@ public class ProjectDepositService {
         this.orderFactory = orderFactory;
     }
 
+    @Override
     public synchronized ProjectDepositView get(UUID orderId) {
         Order order = requireOrder(orderId);
         return view(order, workspace(orderId));
     }
 
+    @Override
     public synchronized ProjectDepositView updateSchedule(UUID orderId, Schedule request) {
         Order order = requireOrder(orderId);
         Workspace state = workspace(orderId);
@@ -79,6 +83,7 @@ public class ProjectDepositService {
         return view(order, state);
     }
 
+    @Override
     public synchronized ProjectDepositView requestReservation(UUID orderId, Selection request) {
         Order order = requireOrder(orderId);
         Workspace state = workspace(orderId);
@@ -108,6 +113,7 @@ public class ProjectDepositService {
         return view(order, state);
     }
 
+    @Override
     public synchronized ProjectDepositView createAndDeposit(CreateOrderDeposit request) {
         UserSummaryDto actor = requireSalesUser();
         Deposit deposit = new Deposit(request.requestId(), request.amount(), request.method(), request.referenceNo(),
@@ -124,6 +130,7 @@ public class ProjectDepositService {
         return deposit(orderId, deposit);
     }
 
+    @Override
     public synchronized ProjectDepositView deposit(UUID orderId, Deposit request) {
         Order order = requireOrder(orderId);
         requireSelection(order);
@@ -177,6 +184,7 @@ public class ProjectDepositService {
         return view(order, state);
     }
 
+    @Override
     public synchronized ProjectDepositView synchronizeReservations(UUID orderId, Hold request) {
         Order order = requireOrder(orderId);
         requireSelection(order);
