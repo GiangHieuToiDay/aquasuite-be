@@ -3,6 +3,7 @@ package com.aquasuite.ims.repository.inventory;
 import com.aquasuite.ims.entity.inventory.Inventory;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Slice;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -27,6 +28,8 @@ public interface InventoryRepository extends JpaRepository<Inventory, UUID> {
     List<Inventory> findAllByVariantId(UUID variantId);
 
     Optional<Inventory> findByVariantIdAndWarehouseCode(UUID variantId, String warehouseCode);
+
+    Slice<Inventory> findByWarehouseCode(String warehouseCode, Pageable pageable);
 
     List<Inventory> findByVariantIdIn(Collection<UUID> variantIds);
 
