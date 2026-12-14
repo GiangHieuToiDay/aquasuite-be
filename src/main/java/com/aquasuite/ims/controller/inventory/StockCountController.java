@@ -46,6 +46,7 @@ public class StockCountController {
      * Tạo phiếu kiểm kê kho dạng nháp (DRAFT)
      */
     @PostMapping
+    @PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT')")
     public ResponseEntity<ApiResponse<StockCountResponse>> createDraftStockCount(
             @Valid @RequestBody CreateStockCountRequest request) {
         UUID actorUserId = iamApi.getCurrentUserId();
@@ -57,6 +58,7 @@ public class StockCountController {
      * Duyệt phiếu kiểm kê và tự động cân bằng tồn kho
      */
     @PostMapping("/{stockCountId}/approve")
+    @PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT')")
     public ResponseEntity<ApiResponse<StockCountResponse>> approveStockCount(
             @PathVariable UUID stockCountId) {
         UUID approverUserId = iamApi.getCurrentUserId();
@@ -68,6 +70,7 @@ public class StockCountController {
      * Hủy phiếu kiểm kê
      */
     @PostMapping("/{stockCountId}/cancel")
+    @PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT')")
     public ResponseEntity<ApiResponse<StockCountResponse>> cancelStockCount(
             @PathVariable UUID stockCountId) {
         StockCountResponse response = stockCountService.cancelStockCount(stockCountId);
@@ -78,6 +81,7 @@ public class StockCountController {
      * Xem chi tiết phiếu kiểm kê kèm danh sách từng SKU
      */
     @GetMapping("/{stockCountId}")
+    @PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT')")
     public ResponseEntity<ApiResponse<StockCountResponse>> getStockCountDetail(
             @PathVariable UUID stockCountId) {
         StockCountResponse response = stockCountService.getStockCountDetail(stockCountId);
@@ -88,6 +92,7 @@ public class StockCountController {
      * Danh sách phiếu kiểm kê phân trang
      */
     @GetMapping
+    @PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT')")
     public ResponseEntity<ApiResponse<Page<StockCountResponse>>> listStockCounts(
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
         Page<StockCountResponse> page = stockCountService.listStockCounts(pageable);
