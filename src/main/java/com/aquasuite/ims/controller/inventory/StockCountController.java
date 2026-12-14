@@ -2,8 +2,10 @@ package com.aquasuite.ims.controller.inventory;
 
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.dto.inventory.request.CreateStockCountRequest;
+import com.aquasuite.ims.dto.inventory.request.StockCountExportRequest;
 import com.aquasuite.ims.dto.inventory.response.StockCountResponse;
 import com.aquasuite.ims.service.inventory.StockCountService;
+import com.aquasuite.ims.service.inventory.StockCountExportService;
 import com.aquasuite.ims.common.ApiResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -12,6 +14,10 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
@@ -22,7 +28,19 @@ import java.util.UUID;
 public class StockCountController {
 
     private final StockCountService stockCountService;
+    private final StockCountExportService stockCountExportService;
     private final IamQueryService iamApi;
+
+    @GetMapping("/export")
+    @PreAuthorize("hasAnyRole('SHOP_OWNER','ACCOUNTANT')")
+    public ResponseEntity<byte[]> export(@Valid @ModelAttribute StockCountExportRequest request) {
+        var result = stockCountExportService.export(request, iamApi.getCurrentUserId());
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(result.filename()).build().toString())
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(result.content());
+    }
 
     /**
      * Tạo phiếu kiểm kê kho dạng nháp (DRAFT)
