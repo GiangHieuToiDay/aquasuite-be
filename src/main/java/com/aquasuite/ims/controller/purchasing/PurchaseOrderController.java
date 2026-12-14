@@ -1,15 +1,19 @@
 package com.aquasuite.ims.controller.purchasing;
 
+import com.aquasuite.ims.dto.catalog.response.CatalogCategorySummaryDto;
 import com.aquasuite.ims.dto.purchasing.request.CancelPurchaseOrderRequest;
 import com.aquasuite.ims.dto.purchasing.request.ClosePurchaseOrderRequest;
 import com.aquasuite.ims.dto.purchasing.request.CreatePurchaseOrderRequest;
 import com.aquasuite.ims.dto.purchasing.request.PurchaseOrderFilterRequest;
+import com.aquasuite.ims.dto.purchasing.request.ReplenishmentCandidateFilterRequest;
 import com.aquasuite.ims.dto.purchasing.request.UpdatePurchaseOrderRequest;
 import com.aquasuite.ims.dto.purchasing.response.LowStockSuggestionResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderListItemResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderRestockPrefillResponse;
+import com.aquasuite.ims.dto.purchasing.response.ReplenishmentCandidateResponse;
 import com.aquasuite.ims.dto.purchasing.response.SupplierItemOptionResponse;
+import com.aquasuite.ims.enums.purchasing.StockConditionFilter;
 import com.aquasuite.ims.service.purchasing.PurchaseOrderService;
 import com.aquasuite.ims.common.ApiResponse;
 import com.aquasuite.ims.common.PageResponse;
@@ -23,6 +27,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
@@ -160,6 +165,44 @@ public class PurchaseOrderController {
         log.info("API: Get PO restock prefill for {} variant(s)", variantIds != null ? variantIds.size() : 0);
         PurchaseOrderRestockPrefillResponse response = purchaseOrderService.getRestockPrefill(variantIds);
         return ResponseEntity.ok(ApiResponse.ok(response, "Lấy dữ liệu khởi tạo đơn mua hàng thành công"));
+    }
+
+    /**
+     * 9c. Lọc danh sách ứng viên cần bổ sung tồn kho để chọn hàng loạt tạo PO / hỏi giá NCC
+     */
+    @GetMapping("/replenishment-candidates")
+    @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT', 'SALES_STAFF')")
+    public ResponseEntity<ApiResponse<PageResponse<ReplenishmentCandidateResponse>>> getReplenishmentCandidates(
+            @RequestParam(required = false) UUID supplierId,
+            @RequestParam(required = false) UUID categoryId,
+            @RequestParam(defaultValue = "LOW_STOCK") StockConditionFilter stockCondition,
+            @RequestParam(required = false) BigDecimal thresholdQty,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "false") boolean includeUnlinkedSkus,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "25") int size) {
+        ReplenishmentCandidateFilterRequest filter = ReplenishmentCandidateFilterRequest.builder()
+                .supplierId(supplierId)
+                .categoryId(categoryId)
+                .stockCondition(stockCondition)
+                .thresholdQty(thresholdQty)
+                .keyword(keyword)
+                .includeUnlinkedSkus(includeUnlinkedSkus)
+                .page(page)
+                .size(size)
+                .build();
+        return ResponseEntity.ok(ApiResponse.ok(
+                purchaseOrderService.getReplenishmentCandidates(filter),
+                "Lấy danh sách sản phẩm cần nhập hàng thành công"));
+    }
+
+    /**
+     * 9d. Danh sách danh mục sản phẩm phục vụ bộ lọc chọn hàng loạt
+     */
+    @GetMapping("/replenishment-categories")
+    @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT', 'SALES_STAFF')")
+    public ResponseEntity<ApiResponse<List<CatalogCategorySummaryDto>>> getReplenishmentCategories() {
+        return ResponseEntity.ok(ApiResponse.ok(purchaseOrderService.getReplenishmentCategories()));
     }
 
     /**

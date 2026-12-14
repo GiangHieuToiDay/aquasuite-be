@@ -75,4 +75,9 @@ public interface CatalogLookupService {
 
     /** Active non-bundle products for supplier assignment and pickers. */
     List<CatalogProductSummaryDto> getActiveProducts();
+
+    /** Batch-resolve productId -> categoryId for cross-module replenishment filtering. */
+    default Map<UUID, UUID> getProductCategoryIds(Collection<UUID> productIds) {
+        return java.util.Collections.emptyMap();
+    }
 }

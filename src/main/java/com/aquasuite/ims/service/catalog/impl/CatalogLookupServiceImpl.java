@@ -227,6 +227,21 @@ public class CatalogLookupServiceImpl implements CatalogLookupService {
                 .toList();
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, UUID> getProductCategoryIds(Collection<UUID> productIds) {
+        if (productIds == null || productIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<UUID, UUID> map = new java.util.HashMap<>();
+        for (Product product : productRepository.findAllById(productIds)) {
+            if (product.getProductId() != null && product.getCategoryId() != null) {
+                map.put(product.getProductId(), product.getCategoryId());
+            }
+        }
+        return map;
+    }
+
     private CatalogProductSummaryDto toProductDto(Product product) {
         return CatalogProductSummaryDto.builder()
                 .productId(product.getProductId())

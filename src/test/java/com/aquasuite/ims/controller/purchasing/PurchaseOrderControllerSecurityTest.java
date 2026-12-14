@@ -1,8 +1,12 @@
 package com.aquasuite.ims.controller.purchasing;
 
+import com.aquasuite.ims.common.PageResponse;
+import com.aquasuite.ims.dto.purchasing.request.ReplenishmentCandidateFilterRequest;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderRestockPrefillResponse;
+import com.aquasuite.ims.dto.purchasing.response.ReplenishmentCandidateResponse;
 import com.aquasuite.ims.dto.purchasing.response.SupplierItemOptionResponse;
 import com.aquasuite.ims.dto.purchasing.response.SupplierOptionResponse;
+import com.aquasuite.ims.enums.purchasing.StockConditionFilter;
 import com.aquasuite.ims.exception.GlobalExceptionHandler;
 import com.aquasuite.ims.security.AccessAuthenticationConverter;
 import com.aquasuite.ims.security.AuthSecurityConfig;
@@ -27,6 +31,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -158,6 +163,41 @@ class PurchaseOrderControllerSecurityTest {
                 .andExpect(jsonPath("$.data[0].sku").value("SKU-INAX-01"));
 
         verify(purchaseOrderService).getSupplierItems(SUPPLIER_ID, true, "inax");
+    }
+
+    @Test
+    @WithMockUser(roles = "SALES_STAFF")
+    void salesStaffCanGetReplenishmentCandidates() throws Exception {
+        when(purchaseOrderService.getReplenishmentCandidates(any(ReplenishmentCandidateFilterRequest.class)))
+                .thenReturn(PageResponse.of(List.of(
+                        ReplenishmentCandidateResponse.builder()
+                                .variantId(VARIANT_ID)
+                                .sku("SKU-INAX-01")
+                                .productName("Bồn cầu")
+                                .unit("cái")
+                                .availableQty(BigDecimal.ZERO)
+                                .minimumQty(new BigDecimal("5"))
+                                .incomingQty(BigDecimal.ZERO)
+                                .suggestedQty(new BigDecimal("5"))
+                                .build()), 0, 25, 1, 1));
+
+        mockMvc.perform(get("/api/v1/purchasing/purchase-orders/replenishment-candidates")
+                        .param("stockCondition", StockConditionFilter.LOW_STOCK.name()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].sku").value("SKU-INAX-01"));
+    }
+
+    @Test
+    @WithMockUser(roles = "CUSTOMER")
+    void customerCannotGetReplenishmentCandidates() throws Exception {
+        mockMvc.perform(get("/api/v1/purchasing/purchase-orders/replenishment-candidates"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void unauthenticatedReplenishmentCategoriesIsRejected() throws Exception {
+        mockMvc.perform(get("/api/v1/purchasing/purchase-orders/replenishment-categories"))
+                .andExpect(status().isUnauthorized());
     }
 
     @TestConfiguration
