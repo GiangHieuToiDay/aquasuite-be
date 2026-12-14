@@ -4,6 +4,7 @@ import com.aquasuite.ims.dto.sales.response.*;
 import com.aquasuite.ims.entity.sales.Order;
 import com.aquasuite.ims.entity.sales.OrderItem;
 import com.aquasuite.ims.entity.sales.OrderPaymentMilestone;
+import com.aquasuite.ims.entity.sales.Quotation;
 import com.aquasuite.ims.entity.sales.SalesInvoice;
 import com.aquasuite.ims.enums.sales.OrderModificationRequestStatus;
 import com.aquasuite.ims.enums.sales.OrderStatus;
@@ -16,6 +17,7 @@ import com.aquasuite.ims.repository.sales.OrderItemRepository;
 import com.aquasuite.ims.repository.sales.OrderModificationRequestRepository;
 import com.aquasuite.ims.repository.sales.OrderPaymentMilestoneRepository;
 import com.aquasuite.ims.repository.sales.OrderRepository;
+import com.aquasuite.ims.repository.sales.QuotationRepository;
 import com.aquasuite.ims.repository.sales.SalesInvoiceItemRepository;
 import com.aquasuite.ims.repository.sales.SalesInvoiceRepository;
 import com.aquasuite.ims.service.sales.SalesQueryService;
@@ -43,6 +45,7 @@ import java.util.stream.Collectors;
 public class SalesQueryServiceImpl implements SalesQueryService {
 
     private final OrderRepository orderRepository;
+    private final QuotationRepository quotationRepository;
     private final SalesInvoiceRepository salesInvoiceRepository;
     private final SalesInvoiceItemRepository salesInvoiceItemRepository;
     private final OrderPaymentMilestoneRepository orderPaymentMilestoneRepository;
@@ -384,6 +387,62 @@ public class SalesQueryServiceImpl implements SalesQueryService {
         return new SalesOrderDebtDto(order.getOrderId(), order.getCustomerId(), order.getOrderCode(),
                 order.getOrderChannel(), order.getOrderStatus(), order.getPaymentStatus(),
                 order.getSubtotal(), order.getDiscountAmount(), order.getTotalAmount(), order.getDueDate());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CustomerOrderSummaryDto> findCustomerOrderSummaries(UUID customerId) {
+        if (customerId == null) {
+            return List.of();
+        }
+        return orderRepository.findByCustomerIdOrderByOrderDateDesc(customerId).stream()
+                .map(o -> CustomerOrderSummaryDto.builder()
+                        .orderId(o.getOrderId())
+                        .orderCode(o.getOrderCode())
+                        .orderChannel(o.getOrderChannel())
+                        .orderType(o.getOrderType())
+                        .orderDate(o.getOrderDate())
+                        .dueDate(o.getDueDate())
+                        .orderStatus(o.getOrderStatus())
+                        .paymentStatus(o.getPaymentStatus())
+                        .totalAmount(o.getTotalAmount())
+                        .quotationCode(o.getQuotationCode())
+                        .projectName(o.getProjectName())
+                        .build())
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CustomerQuotationSummaryDto> findCustomerQuotationSummaries(UUID customerId) {
+        if (customerId == null || quotationRepository == null) {
+            return List.of();
+        }
+        List<Quotation> quotations = quotationRepository.findByCustomerIdOrderByCreatedAtDesc(customerId);
+        if (quotations.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> quotationIds = quotations.stream().map(Quotation::getQuotationId).toList();
+        Map<UUID, Order> ordersByQuotationId = orderRepository.findByQuotationIdIn(quotationIds).stream()
+                .collect(Collectors.toMap(Order::getQuotationId, o -> o, (a, b) -> a));
+
+        return quotations.stream()
+                .map(q -> {
+                    Order linkedOrder = ordersByQuotationId.get(q.getQuotationId());
+                    return CustomerQuotationSummaryDto.builder()
+                            .quotationId(q.getQuotationId())
+                            .quotationCode(q.getQuotationCode())
+                            .revisionNo(q.getRevisionNo())
+                            .projectName(q.getProjectName())
+                            .quotationDate(q.getQuotationDate())
+                            .validUntil(q.getValidUntil())
+                            .status(q.getStatus() != null ? q.getStatus().name() : null)
+                            .totalAmount(q.getTotalAmount())
+                            .orderId(linkedOrder != null ? linkedOrder.getOrderId() : null)
+                            .orderCode(linkedOrder != null ? linkedOrder.getOrderCode() : null)
+                            .build();
+                })
+                .toList();
     }
 
     private SalesInvoiceDebtDto toInvoiceDto(SalesInvoice invoice) {

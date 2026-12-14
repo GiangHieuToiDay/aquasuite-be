@@ -184,6 +184,11 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
             throw new AppException(PurchasingErrorCode.PO_VERSION_CONFLICT);
         }
 
+        Supplier supplier = supplierRepository.findById(po.getSupplierId()).orElse(null);
+        if (supplier != null && supplier.getStatus() != SupplierStatus.ACTIVE) {
+            throw new AppException(PurchasingErrorCode.SUPPLIER_NOT_ACTIVE, supplier.getSupplierName());
+        }
+
         if (request.getExpectedDate() != null && po.getOrderDate() != null
                 && request.getExpectedDate().isBefore(po.getOrderDate())) {
             throw new AppException(
@@ -276,7 +281,6 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         po.setNote(request.getNote());
 
         PurchaseOrder updatedPo = purchaseOrderRepository.save(po);
-        Supplier supplier = supplierRepository.findById(po.getSupplierId()).orElse(null);
         return mapToDetailResponse(updatedPo, supplier);
     }
 

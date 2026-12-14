@@ -13,6 +13,7 @@ import java.util.UUID;
 @Repository
 public interface SupplierProductRepository extends JpaRepository<SupplierProduct, SupplierProductId> {
     List<SupplierProduct> findByIdSupplierId(UUID supplierId);
+    List<SupplierProduct> findByIdSupplierIdIn(Collection<UUID> supplierIds);
     Optional<SupplierProduct> findByIdSupplierIdAndIdProductId(UUID supplierId, UUID productId);
     List<SupplierProduct> findByIdProductIdIn(Collection<UUID> productIds);
 }

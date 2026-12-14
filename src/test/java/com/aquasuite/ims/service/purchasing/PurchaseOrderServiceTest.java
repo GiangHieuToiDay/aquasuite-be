@@ -339,6 +339,39 @@ class PurchaseOrderServiceTest {
     }
 
     @Test
+    @DisplayName("Update PO - Inactive supplier throws SUPPLIER_NOT_ACTIVE")
+    void testUpdateDraft_InactiveSupplier_Throws() {
+        UUID poId = UUID.randomUUID();
+        PurchaseOrder po = PurchaseOrder.builder()
+                .purchaseOrderId(poId)
+                .supplierId(supplierId)
+                .status(PurchaseOrderStatus.DRAFT)
+                .version(0)
+                .build();
+        Supplier inactiveSupplier = Supplier.builder()
+                .supplierId(supplierId)
+                .supplierName("Inactive Supplier")
+                .status(SupplierStatus.INACTIVE)
+                .build();
+
+        when(purchaseOrderRepository.findById(poId)).thenReturn(Optional.of(po));
+        when(supplierRepository.findById(supplierId)).thenReturn(Optional.of(inactiveSupplier));
+
+        UpdatePurchaseOrderRequest request = UpdatePurchaseOrderRequest.builder()
+                .version(0)
+                .items(List.of(
+                        UpdatePurchaseOrderRequest.UpdatePurchaseOrderItemRequest.builder()
+                                .variantId(variantId1)
+                                .quantity(BigDecimal.ONE)
+                                .build()
+                ))
+                .build();
+
+        AppException ex = assertThrows(AppException.class, () -> purchaseOrderService.updateDraft(poId, request));
+        assertEquals(PurchasingErrorCode.SUPPLIER_NOT_ACTIVE.getCode(), ex.getErrorCode().getCode());
+    }
+
+    @Test
     @DisplayName("Confirm PO - Phase 3: Transition DRAFT -> CONFIRMED, all items have prices")
     void testConfirm_Success() {
         UUID poId = UUID.randomUUID();

@@ -28,6 +28,8 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, UU
 
     List<PurchaseOrder> findBySupplierId(UUID supplierId);
 
+    List<PurchaseOrder> findBySupplierIdIn(Collection<UUID> supplierIds);
+
     List<PurchaseOrder> findBySupplierIdAndStatusIn(UUID supplierId, Collection<PurchaseOrderStatus> statuses);
 
     /**

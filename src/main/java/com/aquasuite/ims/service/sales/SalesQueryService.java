@@ -38,9 +38,13 @@ public interface SalesQueryService {
 
     void updatePaymentStatus(UUID orderId, String paymentStatus);
 
-    // ── Customer Trust Query (CRM) ──────────────────────────────────────────
+    // ── Customer Trust & 360 Queries (CRM) ──────────────────────────────────
 
     long countQualifiedOrders(UUID customerId);
+
+    List<CustomerOrderSummaryDto> findCustomerOrderSummaries(UUID customerId);
+
+    List<CustomerQuotationSummaryDto> findCustomerQuotationSummaries(UUID customerId);
 
     // ── Warranty Queries (ServiceDesk) ──────────────────────────────────────
 

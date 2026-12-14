@@ -3,6 +3,7 @@ package com.aquasuite.ims.service.catalog.impl;
 import com.aquasuite.ims.service.catalog.BundleService;
 import com.aquasuite.ims.service.catalog.CatalogLookupService;
 import com.aquasuite.ims.dto.catalog.response.CatalogBundleSummaryDto;
+import com.aquasuite.ims.dto.catalog.response.CatalogProductSummaryDto;
 import com.aquasuite.ims.dto.catalog.response.CatalogSkuSummaryDto;
 import com.aquasuite.ims.dto.catalog.response.CatalogBrandSummaryDto;
 import com.aquasuite.ims.dto.catalog.response.CatalogCategorySummaryDto;
@@ -12,6 +13,8 @@ import com.aquasuite.ims.entity.catalog.Category;
 import com.aquasuite.ims.entity.catalog.Product;
 import com.aquasuite.ims.entity.catalog.ProductImage;
 import com.aquasuite.ims.entity.catalog.ProductVariant;
+import com.aquasuite.ims.enums.catalog.ProductStatus;
+import com.aquasuite.ims.enums.catalog.ProductType;
 import com.aquasuite.ims.enums.catalog.VariantStatus;
 import com.aquasuite.ims.dto.catalog.response.BundleResponse;
 import com.aquasuite.ims.repository.catalog.ProductImageRepository;
@@ -195,6 +198,43 @@ public class CatalogLookupServiceImpl implements CatalogLookupService {
                         .variantId(variant.getVariantId()).sku(variant.getSku())
                         .variantName(variant.getVariantName()).build())
                 .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<CatalogProductSummaryDto> getProductSummary(UUID productId) {
+        if (productId == null) return Optional.empty();
+        return productRepository.findById(productId).map(this::toProductDto);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, CatalogProductSummaryDto> getProductSummaries(Collection<UUID> productIds) {
+        if (productIds == null || productIds.isEmpty()) return Collections.emptyMap();
+        return productRepository.findAllById(productIds).stream()
+                .map(this::toProductDto)
+                .collect(Collectors.toMap(CatalogProductSummaryDto::productId, dto -> dto));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CatalogProductSummaryDto> getActiveProducts() {
+        return productRepository.findAll().stream()
+                .filter(p -> p.getStatus() == ProductStatus.ACTIVE
+                        && (p.getProductType() == null || p.getProductType() == ProductType.NORMAL))
+                .sorted(Comparator.comparing(Product::getProductName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)))
+                .map(this::toProductDto)
+                .toList();
+    }
+
+    private CatalogProductSummaryDto toProductDto(Product product) {
+        return CatalogProductSummaryDto.builder()
+                .productId(product.getProductId())
+                .productCode(product.getProductCode())
+                .productName(product.getProductName())
+                .productType(product.getProductType() != null ? product.getProductType().name() : null)
+                .status(product.getStatus() != null ? product.getStatus().name() : null)
+                .build();
     }
 
     private CatalogBrandSummaryDto toBrandDto(Brand brand) {

@@ -30,7 +30,12 @@ public enum PurchasingErrorCode implements BaseErrorCode {
     DUPLICATE_SKU_IN_PO("PO_019", "SKU {0} đã xuất hiện trong đơn mua hàng", HttpStatus.BAD_REQUEST),
     PO_RECEIPT_EXCEEDS_REMAINING("PO_020", "Số lượng nhận của SKU {0} vượt quá số còn phải nhận của đơn mua hàng", HttpStatus.BAD_REQUEST),
     PO_NOT_RECEIVABLE("PO_021", "Đơn mua hàng không còn ở trạng thái cho phép nhận hàng. Trạng thái hiện tại: {0}", HttpStatus.CONFLICT),
-    PO_RECEIPT_ITEM_NOT_IN_PO("PO_022", "Dòng nhận {0} không thuộc đơn mua hàng hoặc số lượng không hợp lệ", HttpStatus.BAD_REQUEST);
+    PO_RECEIPT_ITEM_NOT_IN_PO("PO_022", "Dòng nhận {0} không thuộc đơn mua hàng hoặc số lượng không hợp lệ", HttpStatus.BAD_REQUEST),
+    SUPPLIER_CODE_EXISTS("SUP_001", "Mã nhà cung cấp {0} đã tồn tại trong hệ thống", HttpStatus.CONFLICT),
+    SUPPLIER_HAS_ACTIVE_POS("SUP_002", "Không thể ngừng hợp tác vì nhà cung cấp đang có đơn mua hàng chưa hoàn thành: {0}", HttpStatus.BAD_REQUEST),
+    SUPPLIER_HAS_DRAFT_POS_CONFIRM_REQUIRED("SUP_003", "Nhà cung cấp đang có đơn mua hàng bản nháp ({0}). Cần xác nhận hủy các đơn nháp trước khi ngừng hợp tác", HttpStatus.CONFLICT),
+    PRODUCT_NOT_FOUND("SUP_004", "Không tìm thấy sản phẩm: {0}", HttpStatus.NOT_FOUND),
+    SUPPLIER_PRODUCT_NOT_FOUND("SUP_005", "Sản phẩm {0} chưa được liên kết với nhà cung cấp này", HttpStatus.NOT_FOUND);
 
     private final String code;
     private final String message;
