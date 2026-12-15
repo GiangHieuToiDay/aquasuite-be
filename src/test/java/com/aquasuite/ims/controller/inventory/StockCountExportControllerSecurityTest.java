@@ -2,6 +2,7 @@ package com.aquasuite.ims.controller.inventory;
 
 import com.aquasuite.ims.dto.inventory.request.StockCountExportRequest;
 import com.aquasuite.ims.dto.inventory.response.StockCountExportResult;
+import com.aquasuite.ims.dto.inventory.response.StockCountResponse;
 import com.aquasuite.ims.exception.GlobalExceptionHandler;
 import com.aquasuite.ims.security.AccessAuthenticationConverter;
 import com.aquasuite.ims.security.AuthSecurityConfig;
@@ -24,6 +25,7 @@ import java.util.UUID;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -33,7 +35,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         classes = {AuthSecurityConfig.class, AccessAuthenticationConverter.class}))
 @Import({GlobalExceptionHandler.class, InventoryControllerSecurityTest.TestSecurityConfig.class})
 class StockCountExportControllerSecurityTest {
-    private static final String PATH = "/api/v1/inventory/stock-counts/export";
+    private static final String STOCK_COUNTS = "/api/v1/inventory/stock-counts";
+    private static final String PATH = STOCK_COUNTS + "/export";
 
     @Autowired private MockMvc mvc;
     @MockBean private IamQueryService iam;
@@ -61,6 +64,26 @@ class StockCountExportControllerSecurityTest {
     void rejectsOtherRolesBeforeCallingTheExportService() throws Exception {
         mvc.perform(get(PATH)).andExpect(status().isForbidden());
         verifyNoInteractions(exports);
+    }
+
+    @Test
+    @WithMockUser(roles = "SALES_STAFF")
+    void rejectsOtherRolesFromReadingOrChangingStockCounts() throws Exception {
+        UUID id = UUID.randomUUID();
+        mvc.perform(get(STOCK_COUNTS)).andExpect(status().isForbidden());
+        mvc.perform(get(STOCK_COUNTS + "/{id}", id)).andExpect(status().isForbidden());
+        mvc.perform(post(STOCK_COUNTS + "/{id}/approve", id)).andExpect(status().isForbidden());
+        mvc.perform(post(STOCK_COUNTS + "/{id}/cancel", id)).andExpect(status().isForbidden());
+        verifyNoInteractions(stockCounts);
+    }
+
+    @Test
+    @WithMockUser(roles = "SHOP_OWNER")
+    void shopOwnerCanReadStockCountDetails() throws Exception {
+        UUID id = UUID.randomUUID();
+        when(stockCounts.getStockCountDetail(id)).thenReturn(StockCountResponse.builder().stockCountId(id).build());
+
+        mvc.perform(get(STOCK_COUNTS + "/{id}", id)).andExpect(status().isOk());
     }
 
     @Test
