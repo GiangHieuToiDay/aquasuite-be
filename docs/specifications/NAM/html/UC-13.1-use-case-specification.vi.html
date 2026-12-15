@@ -1,0 +1,31 @@
+<meta charset="utf-8"><style>table{border-collapse:collapse;width:100%;font-family:Arial;font-size:11pt;margin-bottom:24px}td,th{border:1px solid #000;padding:6px;vertical-align:top}td.l{width:14%}</style>
+<h3>UC-13.1 – Xác minh khoản chuyển khoản do nhân viên ghi nhận (Verify Staff-Recorded Bank Transfer)</h3>
+<table>
+<tr><td class="l">Tác nhân chính</td><td>Kế toán</td><td class="l">Tác nhân phụ</td><td>Không có</td></tr>
+<tr><td class="l">Người tạo</td><td>Pham Van Nam</td><td class="l">Ngày tạo</td><td>24/11/2026</td></tr>
+<tr><td class="l">Mô tả</td><td colspan="3">Là Kế toán, tôi muốn đối chiếu các khoản chuyển khoản do nhân viên ghi nhận với số tiền thực nhận và xác minh hoặc từ chối từng khoản, để số đã thu của đơn chỉ tính các khoản đã xác nhận.</td></tr>
+<tr><td class="l">Điều kiện tiên quyết</td><td colspan="3">1. Người dùng đã đăng nhập với vai trò Kế toán.<br>2. Có ít nhất một khoản chuyển khoản "Chờ xác minh".</td></tr>
+<tr><td class="l">Luồng chính</td><td colspan="3"><b>Xác minh khoản chuyển khoản</b><br>1. Kế toán mở trang "Xác minh thanh toán chuyển khoản".<br>2. Hệ thống hiển thị các tab "Đang chờ", "Đã xác minh", "Đã từ chối"; tab "Đang chờ" liệt kê các khoản chờ với số tiền, mã tham chiếu, ghi chú, thời gian và các nút "Chứng từ", "Từ chối", "Xác minh".<br>3. Kế toán đối chiếu khoản chuyển với tài khoản ngân hàng (ngoài hệ thống), có thể mở "Chứng từ" hoặc "Xem đơn →".<br>4. Kế toán chọn "Xác minh".<br>5. Hệ thống kiểm tra khoản chuyển và số còn phải trả của đơn, ghi khoản chuyển là "Đã xác minh", cộng vào số đã thu và cập nhật trạng thái thanh toán của đơn (GBR-VF-02, GBR-VF-03, GBR-VF-04).<br>6. Hệ thống làm mới danh sách và hiển thị “Đã xác minh \&lt;số tiền\&gt; vào đơn.” Use case kết thúc.</td></tr>
+<tr><td class="l">Luồng thay thế</td><td colspan="3"><b>Bước 4_Từ chối khoản chuyển khoản</b><br>1. Kế toán chọn "Từ chối", nhập "Lý do từ chối" và chọn "Từ chối" (hoặc "Hủy" để dừng).<br>2. Hệ thống ghi khoản chuyển là "Đã từ chối" kèm lý do; số đã thu của đơn không đổi (GBR-VF-02, GBR-VF-05).<br>3. Hệ thống hiển thị “Đã từ chối khoản chuyển khoản.” Use case kết thúc.<br><br><b>Bước 2_Xem các khoản đã xử lý</b><br>1. Kế toán mở tab "Đã xác minh" hoặc "Đã từ chối".<br>2. Hệ thống hiển thị các khoản đã xử lý kèm quyết định và thời điểm, chỉ xem. Use case kết thúc.</td></tr>
+<tr><td class="l">Luồng ngoại lệ</td><td colspan="3"><b>Bước 1_Không có quyền</b><br>1. Nếu người dùng không phải Kế toán, hệ thống chỉ hiển thị “Chỉ dành cho Kế toán” (GBR-VF-01). Use case kết thúc.<br><br><b>Bước 2_Không tải được hoặc danh sách trống</b><br>1. Hệ thống hiển thị “Không tải được danh sách.” kèm "Thử lại", hoặc “Không có khoản chuyển khoản nào đang chờ xác minh.”<br><br><b>Bước 5_Không xác minh được</b><br>1. Hệ thống không thay đổi gì và hiển thị lý do: “Khoản thanh toán đã được xử lý, không thể quyết định lại”, “Đơn hàng không thể nhận thanh toán” hoặc “Số tiền vượt số còn phải trả; giữ nguyên chờ xác minh để xử lý ngoài hệ thống”. Quay lại bước 2.<br><br><b>Bước 4_Thiếu lý do từ chối</b><br>1. Hộp thoại hiển thị “Lý do không được để trống.” Quay lại bước 1 của "Bước 4_Từ chối khoản chuyển khoản".</td></tr>
+<tr><td class="l">Hậu điều kiện</td><td colspan="3">1. Khoản đã xác minh được cộng vào số đã thu của đơn; khoản bị từ chối lưu lý do và không làm đổi đơn.<br>2. Khoản đã xử lý không thể quyết định lại.<br>3. Nếu thao tác không thành công, khoản chuyển vẫn "Chờ xác minh".</td></tr>
+</table>
+<h4>Quy tắc nghiệp vụ</h4>
+<table>
+<tr><th>GBR-ID</th><th>Nội dung quy tắc</th><th>Áp dụng cho</th><th>Lý do</th><th>Thực thi bởi</th></tr>
+<tr><td><b>GBR-VF-01</b></td><td>Chỉ Kế toán dùng trang xác minh; vai trò khác thấy “Chỉ dành cho Kế toán”.</td><td>UC-13.1 (bước 1)</td><td>Tách việc xác minh và thu tiền.</td><td>Hệ thống (kiểm tra vai trò)</td></tr>
+<tr><td><b>GBR-VF-02</b></td><td>Chỉ khoản "Chờ xác minh" mới được xác minh hoặc từ chối, và chỉ một lần.</td><td>UC-13.1 (bước 5, "Bước 4_Từ chối khoản chuyển khoản")</td><td>Mỗi khoản chỉ có một quyết định.</td><td>Hệ thống (dịch vụ xác minh thanh toán)</td></tr>
+<tr><td><b>GBR-VF-03</b></td><td>Số tiền xác minh không vượt số còn phải trả; nếu vượt, khoản vẫn "Chờ xác minh" để xử lý ngoài hệ thống.</td><td>UC-13.1 (bước 5)</td><td>Không thu vượt; phần dư cần người quyết định.</td><td>Hệ thống (dịch vụ xác minh thanh toán)</td></tr>
+<tr><td><b>GBR-VF-04</b></td><td>Khoản được xác minh lưu người và thời điểm xác minh, cộng vào số đã thu, cập nhật trạng thái thanh toán và phân bổ vào hóa đơn cũ nhất còn nợ.</td><td>UC-13.1 (bước 5)</td><td>Chỉ tính tiền sau khi đã xác nhận.</td><td>Hệ thống (dịch vụ xác minh thanh toán)</td></tr>
+<tr><td><b>GBR-VF-05</b></td><td>Từ chối phải có lý do (tối đa 1000 ký tự); khoản chuyển thành "Đã từ chối" và đơn không đổi.</td><td>UC-13.1 ("Bước 4_Từ chối khoản chuyển khoản")</td><td>Lưu lý do để truy vết.</td><td>Hệ thống (dịch vụ xác minh thanh toán)</td></tr>
+</table>
+<h4>Ngoài phạm vi (code hiện tại chưa hỗ trợ hoặc thuộc use case khác)</h4>
+<table>
+<tr><th>Nội dung</th><th>Ghi chú</th></tr>
+<tr><td>Ghi nhận khoản chuyển khoản, đính kèm chứng từ</td><td>Thuộc use case ghi nhận thanh toán (UC-13.2)</td></tr>
+<tr><td>Tự động đối soát với ngân hàng (cổng ngân hàng, webhook)</td><td>Chưa có; kế toán tự đối chiếu ngoài hệ thống</td></tr>
+<tr><td>Hoàn tiền cho khoản thu vượt số còn phải trả</td><td>Xử lý ngoài hệ thống</td></tr>
+<tr><td>Xác minh lại hoặc hoàn tác quyết định đã ghi</td><td>Chưa có; quyết định là cuối cùng</td></tr>
+<tr><td>Xác minh nhiều khoản cùng lúc</td><td>Mỗi lần xử lý một khoản</td></tr>
+<tr><td>Thông báo cho nhân viên khi khoản bị từ chối</td><td>Hệ thống chưa gửi thông báo; nhân viên xem trạng thái và lý do trong lịch sử thanh toán</td></tr>
+</table>

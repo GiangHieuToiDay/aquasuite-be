@@ -22,7 +22,7 @@ import java.util.UUID;
  * Dịch vụ tồn kho dùng chung của hệ thống.
  *
  * Gồm hai nhóm method:
- *   - Nghiệp vụ màn Quản lý Tồn kho (UC-17.1 tra cứu, UC-17.2 cấu hình ngưỡng, điều chỉnh thủ công):
+ *   - Nghiệp vụ màn Quản lý Tồn kho (UC-16.1 tra cứu, UC-16.2 cấu hình ngưỡng, điều chỉnh thủ công):
  *       được {@code InventoryController} gọi.
  *   - Cổng dùng chung cho module khác (Sales, Catalog, Purchasing, Fulfillment, Kiểm kê):
  *       đọc tồn, giữ/nhả hàng, cộng/trừ tồn vật lý, khởi tạo hoặc xóa dòng tồn của SKU.
@@ -31,10 +31,10 @@ import java.util.UUID;
  */
 public interface InventoryService {
 
-    // ── Nghiệp vụ màn Quản lý Tồn kho (UC-17.1 / UC-17.2) ────────────────────
+    // ── Nghiệp vụ màn Quản lý Tồn kho (UC-16.1 / UC-16.2) ────────────────────
 
     /**
-     * UC-17.1 — Lấy tồn kho chi tiết của một SKU.
+     * UC-16.1 — Lấy tồn kho chi tiết của một SKU.
      *
      * @param variantId mã biến thể
      * @return tồn thực tế, đang giữ, khả dụng và ngưỡng
@@ -43,7 +43,7 @@ public interface InventoryService {
     StockSummaryDto getInventoryByVariantId(UUID variantId);
 
     /**
-     * UC-17.1 — Lịch sử thẻ kho dạng thô của một SKU, mới nhất trước.
+     * UC-16.1 — Lịch sử thẻ kho dạng thô của một SKU, mới nhất trước.
      *
      * @param variantId mã biến thể
      * @param pageable  trang và kích thước
@@ -52,7 +52,7 @@ public interface InventoryService {
     Page<StockMovement> getMovementsByVariantId(UUID variantId, Pageable pageable);
 
     /**
-     * UC-17.1 — Tra cứu danh sách tồn kho theo từ khóa, trạng thái và cờ tồn thấp, có phân trang.
+     * UC-16.1 — Tra cứu danh sách tồn kho theo từ khóa, trạng thái và cờ tồn thấp, có phân trang.
      *
      * @param keyword      từ khóa theo mã SKU hoặc tên sản phẩm; null hoặc rỗng là không lọc
      * @param status       IN_STOCK | LOW_STOCK | OUT_OF_STOCK; giá trị lạ được coi như không lọc
@@ -63,7 +63,7 @@ public interface InventoryService {
     Page<InventoryListItemResponse> searchInventory(String keyword, String status, boolean lowStockOnly, Pageable pageable);
 
     /**
-     * UC-17.1 — Danh sách SKU tồn thấp trên toàn kho (dùng cho cảnh báo và dashboard).
+     * UC-16.1 — Danh sách SKU tồn thấp trên toàn kho (dùng cho cảnh báo và dashboard).
      *
      * @param pageable trang, kích thước và sắp xếp
      * @return trang các SKU tồn thấp
@@ -71,7 +71,7 @@ public interface InventoryService {
     Page<InventoryListItemResponse> getLowStockItems(Pageable pageable);
 
     /**
-     * UC-17.2 — Đặt ngưỡng tồn tối thiểu/tối đa của một SKU; không đổi tồn thực tế và số đang giữ.
+     * UC-16.2 — Đặt ngưỡng tồn tối thiểu/tối đa của một SKU; không đổi tồn thực tế và số đang giữ.
      *
      * @param variantId   mã biến thể
      * @param minimumQty  ngưỡng tối thiểu, bắt buộc và ≥ 0

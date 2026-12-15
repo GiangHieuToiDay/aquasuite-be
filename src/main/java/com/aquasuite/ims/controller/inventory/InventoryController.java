@@ -27,16 +27,16 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * API Tra cứu tồn kho (UC-17.1) và Cấu hình ngưỡng tồn an toàn (UC-17.2) — tên cũ trong code: UC-31.
+ * API Tra cứu tồn kho (UC-16.1) và Cấu hình ngưỡng tồn an toàn (UC-16.2) — tên cũ trong code: UC-31.
  *
  * Đây là cửa vào HTTP của màn "Quản lý Tồn kho" ({@code /app/inventory}). Mọi nghiệp vụ nằm ở
  * {@link InventoryService}; controller chỉ kiểm tra quyền, nhận tham số và bọc kết quả vào {@link ApiResponse}.
  *
  * Phân quyền:
- *   - Tra cứu (danh sách, tồn thấp, chi tiết SKU, thẻ kho): Chủ cửa hàng và Kế toán (UC-17.1).
- *   - Cấu hình ngưỡng (UC-17.2) và điều chỉnh tồn thủ công: chỉ Chủ cửa hàng.
+ *   - Tra cứu (danh sách, tồn thấp, chi tiết SKU, thẻ kho): Chủ cửa hàng và Kế toán (UC-16.1).
+ *   - Cấu hình ngưỡng (UC-16.2) và điều chỉnh tồn thủ công: chỉ Chủ cửa hàng.
  *
- * UC-17.1 chỉ đọc; UC-17.2 chỉ đổi ngưỡng min/max. Cả hai không làm thay đổi tồn vật lý
+ * UC-16.1 chỉ đọc; UC-16.2 chỉ đổi ngưỡng min/max. Cả hai không làm thay đổi tồn vật lý
  * (việc đó thuộc nhập kho, xuất kho, điều chỉnh, kiểm kê).
  *
  * Số liệu "hàng đang về từ đơn mua" và thẻ KPI nằm ở {@link InventoryInboundTrackingController}.
@@ -54,7 +54,7 @@ public class InventoryController {
     private final IamQueryService iamApi;
 
     /**
-     * UC-17.1 — Tra cứu danh sách tồn kho có phân trang và lọc (bảng chính của màn Quản lý Tồn kho).
+     * UC-16.1 — Tra cứu danh sách tồn kho có phân trang và lọc (bảng chính của màn Quản lý Tồn kho).
      * Mỗi dòng trả về tồn thực tế, đang giữ, khả dụng, ngưỡng min/max và trạng thái đã được tính sẵn.
      *
      * @param keyword      từ khóa theo mã SKU hoặc tên sản phẩm (tùy chọn)
@@ -75,7 +75,7 @@ public class InventoryController {
     }
 
     /**
-     * UC-17.1 — Danh sách SKU đang ở mức tồn thấp trên toàn kho (phục vụ giám sát và cảnh báo, ví dụ dashboard).
+     * UC-16.1 — Danh sách SKU đang ở mức tồn thấp trên toàn kho (phục vụ giám sát và cảnh báo, ví dụ dashboard).
      * Dùng cùng định nghĩa "tồn thấp" với bộ lọc {@code lowStockOnly} của {@link #searchInventory}.
      *
      * @param pageable trang, kích thước và sắp xếp
@@ -90,7 +90,7 @@ public class InventoryController {
     }
 
     /**
-     * UC-17.1 — Xem tồn kho chi tiết của một SKU (biến thể).
+     * UC-16.1 — Xem tồn kho chi tiết của một SKU (biến thể).
      *
      * @param variantId mã biến thể cần xem
      * @return tồn thực tế, đang giữ, khả dụng và ngưỡng của SKU
@@ -104,7 +104,7 @@ public class InventoryController {
     }
 
     /**
-     * UC-17.1 — Lịch sử thẻ kho dạng thô (bảng {@code stock_movements}) của một SKU, mới nhất trước.
+     * UC-16.1 — Lịch sử thẻ kho dạng thô (bảng {@code stock_movements}) của một SKU, mới nhất trước.
      *
      * FE dùng API dễ đọc {@code /inbound-tracking/variants/{id}/movements} làm nguồn chính;
      * API này là đường dự phòng khi API dễ đọc bị lỗi.
@@ -123,7 +123,7 @@ public class InventoryController {
     }
 
     /**
-     * UC-17.2 — Cấu hình ngưỡng tồn an toàn (tối thiểu/tối đa) của một SKU. Chỉ Chủ cửa hàng.
+     * UC-16.2 — Cấu hình ngưỡng tồn an toàn (tối thiểu/tối đa) của một SKU. Chỉ Chủ cửa hàng.
      *
      * Kiểm tra từng trường (min bắt buộc, ≥ 0, tối đa 2 chữ số thập phân) do {@code @Valid} thực hiện;
      * quy tắc "max ≥ min" (GBR-TH-01) được kiểm tra trong service.
@@ -146,7 +146,7 @@ public class InventoryController {
     }
 
     /**
-     * Điều chỉnh tồn kho thủ công có lý do (ngoài phạm vi UC-17.1/17.2). Chỉ Chủ cửa hàng.
+     * Điều chỉnh tồn kho thủ công có lý do (ngoài phạm vi UC-16.1/16.2). Chỉ Chủ cửa hàng.
      * Số dương ghi phiếu ADJUSTMENT_IN, số âm ghi phiếu ADJUSTMENT_OUT vào thẻ kho.
      *
      * @param request SKU, số lượng chênh lệch và lý do

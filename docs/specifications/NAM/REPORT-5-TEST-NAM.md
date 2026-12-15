@@ -14,7 +14,7 @@ HƯỚNG DẪN SỬ DỤNG (xóa phần này trước khi copy vào Report 5)
 
 | Date | A*, M, D | In charge | Change Description |
 | :-: | :-: | :-: | :-- |
-| 25/11/2026 | A | Pham Van Nam | Created Test Plan, Test Strategy, Test Data and consolidated test results (UT, IT) and prepared system, NFR and acceptance test cases (ST, NFR, AT) for UC-02.1, UC-03.5, UC-06.1, UC-06.2, UC-06.3, UC-14.1, UC-16.1, UC-17.1, UC-17.2, UC-22.6, UC-22.7 and UC-14.2. |
+| 25/11/2026 | A | Pham Van Nam | Created Test Plan, Test Strategy, Test Data and consolidated test results (UT, IT) and prepared system, NFR and acceptance test cases (ST, NFR, AT) for UC-02.1, UC-03.5, UC-06.1, UC-06.2, UC-06.3, UC-13.1, UC-15.1, UC-16.1, UC-16.2, UC-21.5, UC-21.6 and UC-13.2. |
 
 \*A - Added M - Modified D - Deleted
 
@@ -24,7 +24,7 @@ HƯỚNG DẪN SỬ DỤNG (xóa phần này trước khi copy vào Report 5)
 
 ## 1. Scope of Testing
 
-**Features in scope.** This part verifies 12 use cases of AquaSuite (the management platform of Thám Vân Home), owned by Pham Van Nam: UC-02.1 Login; UC-03.5 Manage Role Permissions; UC-06.1 and UC-06.2 Manage Categories; UC-06.3 Manage Brands; UC-14.2 Record Staff-Assisted Payment; UC-14.1 Verify Staff-Recorded Bank Transfer; UC-16.1 Create Goods Receipt from Purchase Order; UC-17.1 Look up Inventory; UC-17.2 Configure Safety Threshold; UC-22.6 View Warranty Tickets; UC-22.7 Process Warranty Ticket.
+**Features in scope.** This part verifies 12 use cases of AquaSuite (the management platform of Thám Vân Home), owned by Pham Van Nam: UC-02.1 Login; UC-03.5 Manage Role Permissions; UC-06.1 and UC-06.2 Manage Categories; UC-06.3 Manage Brands; UC-13.2 Record Staff-Assisted Payment; UC-13.1 Verify Staff-Recorded Bank Transfer; UC-15.1 Create Goods Receipt from Purchase Order; UC-16.1 Look up Inventory; UC-16.2 Configure Safety Threshold; UC-21.5 View Warranty Tickets; UC-21.6 Process Warranty Ticket.
 
 **Functions and non-functional requirements tested:**
 - Functional behaviour of every main, alternative and exception flow and every business rule (GBR) of the use case specifications, including the Vietnamese messages shown on the screen.
@@ -120,9 +120,9 @@ Rules: all automated UT and IT cases are self-contained (they inject their own f
 
 | Username | Role | Password | Account Status | Purpose |
 | :-: | :-: | :-: | :-: | :-- |
-| owner_test | Shop Owner (SHOP_OWNER) | [test_password] | ACTIVE | Manages role permissions (UC-03.5), categories and brands (UC-06.x), safety thresholds (UC-17.2), goods receipts (UC-16.1), warranty tickets (UC-22.6, UC-22.7); records payments (UC-14.2). |
-| accountant_test | Accountant (ACCOUNTANT) | [test_password] | ACTIVE | Verifies bank transfers (UC-14.1), creates goods receipts (UC-16.1), looks up inventory (UC-17.1); read-only on payments (UC-14.2). |
-| sales_test | Sales Staff (SALES_STAFF) | [test_password] | ACTIVE | Records staff-assisted payments (UC-14.2); used to check forbidden access to the other use cases. |
+| owner_test | Shop Owner (SHOP_OWNER) | [test_password] | ACTIVE | Manages role permissions (UC-03.5), categories and brands (UC-06.x), safety thresholds (UC-16.2), goods receipts (UC-15.1), warranty tickets (UC-21.5, UC-21.6); records payments (UC-13.2). |
+| accountant_test | Accountant (ACCOUNTANT) | [test_password] | ACTIVE | Verifies bank transfers (UC-13.1), creates goods receipts (UC-15.1), looks up inventory (UC-16.1); read-only on payments (UC-13.2). |
+| sales_test | Sales Staff (SALES_STAFF) | [test_password] | ACTIVE | Records staff-assisted payments (UC-13.2); used to check forbidden access to the other use cases. |
 | shipper_test | Shipper (SHIPPER) | [test_password] | ACTIVE | Checks forbidden access (403) to management functions. |
 | customer_test | Customer (CUSTOMER) | [test_password] | ACTIVE | Logs in to the storefront (UC-02.1) and is redirected to the storefront; checks forbidden access. |
 | locked_test | Suspended user (SALES_STAFF) | [test_password] | LOCKED | UC-02.1: an account that is not Active cannot log in. |
@@ -135,10 +135,10 @@ Account set-up: `owner_test` (Shop Owner) and `customer_test` (Customer) are cre
 | :-: | :-: | :-- | :-- |
 | Category | 3 | One root category, one child category, one INACTIVE category; one category that has a child | UC-06.1, UC-06.2: parent-child rules, hide, soft delete, deletion blocked when children exist |
 | Brand | 2 | One ACTIVE, one INACTIVE | UC-06.3: unique code and name, hide, soft delete |
-| Product and SKU variant | 3 SKUs | Stock records in WH_MAIN with different thresholds (one with minimum 0, one at or below the threshold, one normal) | UC-17.1, UC-17.2: status calculation, low-stock filter, threshold configuration |
-| Purchase order | 2 | One "Đã xác nhận" order with 2 lines and remaining quantity above 0; one order already "Hoàn thành" | UC-16.1: full and partial receiving, status checks |
-| Sales order and payment | 2 orders | One order with remaining balance above 0; one order with a transfer in "Chờ xác minh" | UC-14.2, UC-14.1: cash, transfer, verification, rejection, exceeding the balance |
-| Warranty ticket | 3 | One Chờ tiếp nhận, one Đang xử lý, one Hoàn tất, linked to an active warranty record (one record expired) | UC-22.6, UC-22.7: list, filter, life cycle, expired warning |
+| Product and SKU variant | 3 SKUs | Stock records in WH_MAIN with different thresholds (one with minimum 0, one at or below the threshold, one normal) | UC-16.1, UC-16.2: status calculation, low-stock filter, threshold configuration |
+| Purchase order | 2 | One "Đã xác nhận" order with 2 lines and remaining quantity above 0; one order already "Hoàn thành" | UC-15.1: full and partial receiving, status checks |
+| Sales order and payment | 2 orders | One order with remaining balance above 0; one order with a transfer in "Chờ xác minh" | UC-13.2, UC-13.1: cash, transfer, verification, rejection, exceeding the balance |
+| Warranty ticket | 3 | One Chờ tiếp nhận, one Đang xử lý, one Hoàn tất, linked to an active warranty record (one record expired) | UC-21.5, UC-21.6: list, filter, life cycle, expired warning |
 
 ## 2. Test Cases
 
@@ -159,14 +159,14 @@ Distribution of test cases per use case:
 | UC-02.1 | Login | 27 | 22 | 6 | 55 | Email and password limits, invalid credentials, account not Active, session creation, token refresh and replay detection, Redis failure handling |
 | UC-03.5 | Manage Role Permissions | 45 | 18 | 10 | 73 | Assign and unassign permissions, forbidden for non-owners, fixed roles protected by trigger, frontend access safety |
 | UC-06.1, 06.2, 06.3 | Manage Categories and Brands | 7 | 14 | 35 | 56 | CRUD lifecycle, code normalisation, immutable code, parent-child rules, hide, soft delete, permission authorities |
-| UC-14.1 | Verify Staff-Recorded Bank Transfer | 9 | 0 | 15 | 24 | Verify within the obligation, exceeding the balance keeps pending, decided only once, rejection reason |
-| UC-14.2 | Record Staff-Assisted Payment | 13 | 0 | 13 | 26 | Cash verified immediately, pending transfer, excess rejected, idempotent request key, milestone progress |
-| UC-16.1 | Create Goods Receipt from Purchase Order | 19 | 13 | 13 | 45 | Full and partial receiving, remaining quantity, order status, idempotent retry, stock movement, concurrency |
-| UC-17.1, 17.2 | Look up Inventory, Configure Safety Threshold | 14 | 14 | 17 | 45 | Search and status calculation, low-stock filter, threshold validation, audit event, role security |
-| UC-22.6, 22.7 | View and Process Warranty Tickets | 10 | 0 | 20 | 30 | Life cycle New → In progress → Done / Rejected, required result and reason, expired-warranty warning |
+| UC-13.1 | Verify Staff-Recorded Bank Transfer | 9 | 0 | 15 | 24 | Verify within the obligation, exceeding the balance keeps pending, decided only once, rejection reason |
+| UC-13.2 | Record Staff-Assisted Payment | 13 | 0 | 13 | 26 | Cash verified immediately, pending transfer, excess rejected, idempotent request key, milestone progress |
+| UC-15.1 | Create Goods Receipt from Purchase Order | 19 | 13 | 13 | 45 | Full and partial receiving, remaining quantity, order status, idempotent retry, stock movement, concurrency |
+| UC-16.1, 17.2 | Look up Inventory, Configure Safety Threshold | 14 | 14 | 17 | 45 | Search and status calculation, low-stock filter, threshold validation, audit event, role security |
+| UC-21.5, 22.7 | View and Process Warranty Tickets | 10 | 0 | 20 | 30 | Life cycle New → In progress → Done / Rejected, required result and reason, expired-warranty warning |
 | **Total** | | **144** | **81** | **129** | **354** | Plus 16 NFR cases and 5 acceptance scripts |
 
-Notes: `WarrantyTicketServiceTest` (claim submission) and the frontend warranty form tests belong to other use cases and are not counted. UC-14.2, UC-14.1 and UC-22.6/22.7 have no automated integration test; their API behaviour is covered by ST.
+Notes: `WarrantyTicketServiceTest` (claim submission) and the frontend warranty form tests belong to other use cases and are not counted. UC-13.2, UC-13.1 and UC-21.5/22.7 have no automated integration test; their API behaviour is covered by ST.
 
 ## 3. Test Reports
 
@@ -195,8 +195,8 @@ Notes: `WarrantyTicketServiceTest` (claim submission) and the frontend warranty 
 | D-03 | UT | `DevelopmentDataInitializerTest` still expected 6 canonical roles while the system has 5 | Software Package | Closed |
 | D-04 | Review | Duplicate GBR ids in the Business Rules table and a GBR-WT prefix collision with UC-21.2 (renamed to GBR-WP) | Report 3 | Closed |
 | D-05 | Review | The design specification lacked `goods_receipts.idempotency_key`, `goods_receipts.request_hash` and `warranty_tickets.expired_acknowledged` | Report 4 | Closed |
-| D-06 | ST | Validation messages of the payment recording API are in English ("must not be null", "must be greater than or equal to 0.01", "numeric value out of bounds") instead of Vietnamese (UC-14.2) | Software Package | Closed (Vietnamese messages added to the payment request) |
-| D-07 | ST | The specification of UC-14.1 says only the Accountant verifies bank transfers, but the API also allows the Shop Owner | Software Package | Closed (API and menu restricted to the Accountant) |
+| D-06 | ST | Validation messages of the payment recording API are in English ("must not be null", "must be greater than or equal to 0.01", "numeric value out of bounds") instead of Vietnamese (UC-13.2) | Software Package | Closed (Vietnamese messages added to the payment request) |
+| D-07 | ST | The specification of UC-13.1 says only the Accountant verifies bank transfers, but the API also allows the Shop Owner | Software Package | Closed (API and menu restricted to the Accountant) |
 | D-08 | ST | The login error message returned by the system has no final full stop, while the specification of UC-02.1 shows one | Report 3 | Closed (specification aligned with the system) |
 
 ### 3.3 Work Product's Defects

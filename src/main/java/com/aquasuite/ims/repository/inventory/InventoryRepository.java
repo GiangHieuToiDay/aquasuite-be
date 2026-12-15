@@ -37,7 +37,7 @@ public interface InventoryRepository extends JpaRepository<Inventory, UUID> {
 
     /**
      * Đọc dòng tồn và khóa ghi (SELECT ... FOR UPDATE) đến hết transaction.
-     * UC-17.2 dùng để hai người cùng sửa ngưỡng một SKU không ghi đè nhau.
+     * UC-16.2 dùng để hai người cùng sửa ngưỡng một SKU không ghi đè nhau.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT i FROM Inventory i WHERE i.variantId = :variantId")
@@ -76,7 +76,7 @@ public interface InventoryRepository extends JpaRepository<Inventory, UUID> {
     Set<UUID> findExistingVariantIds(@Param("variantIds") Collection<UUID> variantIds);
 
     /**
-     * Tra cứu tồn kho có phân trang cho UC-17.1 (mã cũ UC-31), lọc theo trạng thái và cờ tồn thấp.
+     * Tra cứu tồn kho có phân trang cho UC-16.1 (mã cũ UC-31), lọc theo trạng thái và cờ tồn thấp.
      * Khối điều kiện 1 là "Chỉ hiện tồn thấp"; khối 2 là bộ lọc trạng thái, khớp đúng với
      * {@code InventoryServiceImpl#computeStatus} để kết quả lọc và nhãn hiển thị không lệch nhau.
      * Trạng thái được suy ra ngay trong câu truy vấn từ tồn khả dụng ({@code onHandQty - reservedQty}) và {@code minimumQty}:

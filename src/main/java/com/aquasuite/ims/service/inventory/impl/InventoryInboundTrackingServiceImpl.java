@@ -55,7 +55,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * Triển khai theo dõi hàng đang về cho màn Quản lý Tồn kho (bổ trợ UC-17.1, cầu nối sang nhập kho UC-16.1).
+ * Triển khai theo dõi hàng đang về cho màn Quản lý Tồn kho (bổ trợ UC-16.1, cầu nối sang nhập kho UC-15.1).
  *
  * Toàn bộ method chỉ đọc. Dữ liệu được ghép từ:
  *   - Tồn kho ({@code inventories}) và thẻ kho ({@code stock_movements}) của module Inventory.
@@ -385,7 +385,7 @@ public class InventoryInboundTrackingServiceImpl implements InventoryInboundTrac
     }
 
     /**
-     * Lịch sử thẻ kho dễ đọc của một SKU — tab "Lịch sử thẻ kho" trong hộp Chi tiết (UC-17.1 bước 6).
+     * Lịch sử thẻ kho dễ đọc của một SKU — tab "Lịch sử thẻ kho" trong hộp Chi tiết (UC-16.1 bước 6).
      *
      * So với API thô, mỗi dòng được: đổi loại biến động sang tiếng Việt, gắn mã chứng từ
      * (mã phiếu nhập/PO/nhà cung cấp, mã đơn bán), bỏ ghi chú JSON kỹ thuật và gắn tên người thao tác.

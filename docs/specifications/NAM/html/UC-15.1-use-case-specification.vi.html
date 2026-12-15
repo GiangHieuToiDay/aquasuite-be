@@ -1,0 +1,30 @@
+<meta charset="utf-8"><style>table{border-collapse:collapse;width:100%;font-family:Arial;font-size:11pt;margin-bottom:24px}td,th{border:1px solid #000;padding:6px;vertical-align:top}td.l{width:14%}</style>
+<h3>UC-15.1 – Lập phiếu nhập kho từ đơn mua hàng (Create Goods Receipt from Purchase Order)</h3>
+<table>
+<tr><td class="l">Tác nhân chính</td><td>Chủ cửa hàng, Kế toán</td><td class="l">Tác nhân phụ</td><td>Không có</td></tr>
+<tr><td class="l">Người tạo</td><td>Pham Van Nam</td><td class="l">Ngày tạo</td><td>24/11/2026</td></tr>
+<tr><td class="l">Mô tả</td><td colspan="3">Là Chủ cửa hàng hoặc Kế toán, tôi muốn lập phiếu nhập kho theo số hàng thực nhận của một đơn mua hàng đã xác nhận, để tồn kho được cộng và đơn mua theo dõi được số còn phải nhận.</td></tr>
+<tr><td class="l">Điều kiện tiên quyết</td><td colspan="3">1. Người dùng đã đăng nhập với vai trò Chủ cửa hàng hoặc Kế toán.<br>2. Đơn mua hàng đang "Đã xác nhận" hoặc "Nhận một phần" và còn dòng chưa nhận đủ.</td></tr>
+<tr><td class="l">Luồng chính</td><td colspan="3"><b>Lập phiếu nhập kho</b><br>1. Người dùng mở chi tiết đơn mua hàng.<br>2. Hệ thống hiển thị nút "Nhập kho" (GBR-GR-01).<br>3. Người dùng chọn "Nhập kho".<br>4. Hệ thống hiển thị hộp "Nhập kho theo đơn mua" với các dòng còn phải nhận (Thực nhận mặc định bằng số còn lại), "Số hóa đơn NCC", "Ghi chú" và giá trị phiếu tạm tính.<br>5. Người dùng chỉnh số lượng thực nhận và chọn "Lập &amp; xác nhận phiếu".<br>6. Hệ thống kiểm tra có ít nhất một dòng lớn hơn 0 và không dòng nào vượt số còn lại (GBR-GR-02).<br>7. Hệ thống tạo phiếu đã xác nhận, cộng tồn từng SKU, ghi thẻ kho và cập nhật đơn mua (GBR-GR-03, GBR-GR-04).<br>8. Hệ thống hiển thị “Đã lập phiếu nhập kho \&lt;mã phiếu\&gt; cho đơn \&lt;mã đơn\&gt;”. Use case kết thúc.</td></tr>
+<tr><td class="l">Luồng thay thế</td><td colspan="3"><b>Bước 5_Nhập một phần</b><br>1. Người dùng nhập ít hơn số còn lại hoặc chỉ một số dòng.<br>2. Đơn mua chuyển "Nhận một phần"; phần còn lại nhập ở lần sau (GBR-GR-04).<br><br><b>Bước 5_Hủy</b><br>1. Người dùng chọn "Hủy bỏ". Không tạo phiếu. Use case kết thúc.<br><br><b>Bước 7_Gửi trùng yêu cầu</b><br>1. Nếu cùng một yêu cầu được gửi hai lần, hệ thống trả lại phiếu đã tạo và không cộng tồn lần nữa.</td></tr>
+<tr><td class="l">Luồng ngoại lệ</td><td colspan="3"><b>Bước 2_Không có quyền</b><br>1. Hệ thống ẩn nút "Nhập kho" và hiển thị “Bạn không có quyền thực hiện thao tác này” (hoặc “Chưa xác thực hoặc phiên đăng nhập đã hết hạn”). Use case kết thúc.<br><br><b>Bước 4_Đơn không nhập kho được</b><br>1. Nếu không tìm thấy đơn, đơn không ở trạng thái cho phép hoặc đã nhận đủ, hộp thoại hiển thị “Không tìm thấy đơn mua hàng để nhập kho: \&lt;mã đơn\&gt;”, “Đơn mua hàng không ở trạng thái cho phép nhập kho” hoặc “Tất cả mặt hàng của đơn này đã được nhận đủ.” và chặn lập phiếu. Use case kết thúc.<br><br><b>Bước 6_Số lượng không hợp lệ</b><br>1. Hộp thoại hiển thị “Số lượng nhận của "\&lt;sản phẩm\&gt;" không hợp lệ.”, “… vượt số còn lại (\&lt;số lượng\&gt;).” hoặc “Phải nhận ít nhất một mặt hàng với số lượng lớn hơn 0.” Quay lại bước 5.<br><br><b>Bước 7_Dữ liệu đã thay đổi</b><br>1. Nếu trạng thái đơn hoặc số còn lại đã đổi sau khi mở hộp thoại, hệ thống không tạo phiếu và hiển thị lý do, ví dụ “Số lượng nhận vượt quá số còn phải nhận. Nhận: \&lt;số lượng\&gt;, Còn lại: \&lt;số lượng\&gt;”. Người dùng mở lại hộp thoại. Quay lại bước 3.</td></tr>
+<tr><td class="l">Hậu điều kiện</td><td colspan="3">1. Phiếu nhập kho "Đã xác nhận" cùng các dòng và tổng giá trị được lưu; không sửa hay hủy được.<br>2. Tồn thực tế của từng SKU tăng đúng số đã nhận, kèm một dòng thẻ kho "Nhập hàng".<br>3. Đơn mua ở trạng thái "Nhận một phần" hoặc "Hoàn thành".<br>4. Nếu thao tác lỗi hoặc bị hủy, không có gì thay đổi.</td></tr>
+</table>
+<h4>Quy tắc nghiệp vụ</h4>
+<table>
+<tr><th>GBR-ID</th><th>Nội dung quy tắc</th><th>Áp dụng cho</th><th>Lý do</th><th>Thực thi bởi</th></tr>
+<tr><td><b>GBR-GR-01</b></td><td>Chỉ nhập kho cho đơn mua "Đã xác nhận" hoặc "Nhận một phần".</td><td>UC-15.1 (bước 2, bước 7)</td><td>Chỉ nhận hàng cho đơn đã duyệt và còn mở.</td><td>Hệ thống (dịch vụ nhập kho)</td></tr>
+<tr><td><b>GBR-GR-02</b></td><td>Mỗi dòng nhập phải thuộc đơn mua và không vượt số còn phải nhận.</td><td>UC-15.1 (bước 6, bước 7)</td><td>Không nhập vượt số đặt.</td><td>Hệ thống (dịch vụ nhập kho)</td></tr>
+<tr><td><b>GBR-GR-03</b></td><td>Phiếu được xác nhận ngay khi lập, không sửa hay hủy được; thành tiền = đơn giá trên đơn mua × số lượng; tồn kho tăng đúng số đã nhận kèm một dòng thẻ kho.</td><td>UC-15.1 (bước 7)</td><td>Thay đổi tồn kho truy vết được và không bị sửa.</td><td>Hệ thống (dịch vụ nhập kho và tồn kho)</td></tr>
+<tr><td><b>GBR-GR-04</b></td><td>Đơn mua chuyển "Hoàn thành" khi mọi dòng đã nhận đủ, ngược lại là "Nhận một phần".</td><td>UC-15.1 (bước 7)</td><td>Theo dõi số còn phải nhận.</td><td>Hệ thống (dịch vụ đơn mua)</td></tr>
+</table>
+<h4>Ngoài phạm vi (code hiện tại chưa hỗ trợ hoặc thuộc use case khác)</h4>
+<table>
+<tr><th>Nội dung</th><th>Ghi chú</th></tr>
+<tr><td>Phiếu nhập kho nháp, sửa hoặc hủy phiếu đã lập</td><td>Lập phiếu là xác nhận luôn; chưa có sửa hoặc hủy</td></tr>
+<tr><td>Đính kèm ảnh hóa đơn nhà cung cấp từ giao diện</td><td>Hệ thống có trường lưu đường dẫn ảnh nhưng giao diện chưa có ô tải ảnh</td></tr>
+<tr><td>Quản lý theo lô, hạn sử dụng, số serial khi nhập kho</td><td>Chưa có</td></tr>
+<tr><td>Nhập kho không theo đơn mua</td><td>Chưa có; mọi phiếu phải gắn với một đơn mua</td></tr>
+<tr><td>Xem danh sách và chi tiết phiếu nhập kho, tạo và duyệt đơn mua</td><td>Là các use case khác</td></tr>
+<tr><td>Cập nhật giá vốn của SKU theo phiếu nhập</td><td>Chưa có</td></tr>
+</table>
