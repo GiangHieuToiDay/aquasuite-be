@@ -25,5 +25,5 @@ public class ReplenishmentCandidateFilterRequest {
     @Builder.Default
     private int page = 0;
     @Builder.Default
-    private int size = 25;
+    private int size = 12;
 }

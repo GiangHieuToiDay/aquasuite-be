@@ -33,6 +33,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -66,9 +67,8 @@ public class CatalogLookupServiceImpl implements CatalogLookupService {
     @Transactional(readOnly = true)
     public Map<UUID, CatalogSkuSummaryDto> getSkuSummaries(Collection<UUID> variantIds) {
         if (variantIds == null || variantIds.isEmpty()) return Collections.emptyMap();
-        return productVariantRepository.findAllById(variantIds).stream()
-                .map(this::toDto)
-                .collect(Collectors.toMap(CatalogSkuSummaryDto::variantId, dto -> dto));
+        return toDtosBatch(productVariantRepository.findAllById(variantIds)).stream()
+                .collect(Collectors.toMap(CatalogSkuSummaryDto::variantId, dto -> dto, (a, b) -> a));
     }
 
     @Override
@@ -140,10 +140,10 @@ public class CatalogLookupServiceImpl implements CatalogLookupService {
     @Transactional(readOnly = true)
     public List<CatalogSkuSummaryDto> getSkusByProductIds(Collection<UUID> productIds) {
         if (productIds == null || productIds.isEmpty()) return Collections.emptyList();
-        return productVariantRepository.findByProductIdIn(productIds).stream()
+        List<ProductVariant> activeVariants = productVariantRepository.findByProductIdIn(productIds).stream()
                 .filter(v -> v.getStatus() == VariantStatus.ACTIVE)
-                .map(this::toDto)
                 .toList();
+        return toDtosBatch(activeVariants);
     }
 
     @Override
@@ -158,9 +158,7 @@ public class CatalogLookupServiceImpl implements CatalogLookupService {
     @Override
     @Transactional(readOnly = true)
     public List<CatalogSkuSummaryDto> getAllActiveSkus() {
-        return productVariantRepository.findByStatus(VariantStatus.ACTIVE).stream()
-                .map(this::toDto)
-                .toList();
+        return toDtosBatch(productVariantRepository.findByStatus(VariantStatus.ACTIVE));
     }
 
     @Override
@@ -261,6 +259,66 @@ public class CatalogLookupServiceImpl implements CatalogLookupService {
         return CatalogCategorySummaryDto.builder().categoryId(category.getCategoryId())
                 .categoryCode(category.getCategoryCode()).categoryName(category.getCategoryName())
                 .status(category.getStatus().name()).build();
+    }
+
+    private List<CatalogSkuSummaryDto> toDtosBatch(List<ProductVariant> variants) {
+        if (variants == null || variants.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<UUID> productIds = variants.stream()
+                .map(ProductVariant::getProductId)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
+        Set<UUID> variantIds = variants.stream()
+                .map(ProductVariant::getVariantId)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        Map<UUID, Product> productMap = productIds.isEmpty()
+                ? Collections.emptyMap()
+                : productRepository.findAllById(productIds).stream()
+                        .collect(Collectors.toMap(Product::getProductId, p -> p, (a, b) -> a));
+
+        Map<UUID, List<ProductImage>> variantImagesMap = variantIds.isEmpty()
+                ? Collections.emptyMap()
+                : productImageRepository.findByVariantIdIn(variantIds).stream()
+                        .filter(img -> img.getVariantId() != null)
+                        .collect(Collectors.groupingBy(ProductImage::getVariantId));
+
+        Map<UUID, List<ProductImage>> productImagesMap = productIds.isEmpty()
+                ? Collections.emptyMap()
+                : productImageRepository.findByProductIdIn(productIds).stream()
+                        .filter(img -> img.getProductId() != null)
+                        .collect(Collectors.groupingBy(ProductImage::getProductId));
+
+        return variants.stream().map(variant -> {
+            Product product = variant.getProductId() != null ? productMap.get(variant.getProductId()) : null;
+            String productName = product != null ? product.getProductName() : null;
+            String productStatus = (product != null && product.getStatus() != null)
+                    ? product.getStatus().name()
+                    : null;
+
+            String imageUrl = pickPrimaryImageUrl(variantImagesMap.get(variant.getVariantId()))
+                    .or(() -> pickPrimaryImageUrl(productImagesMap.get(variant.getProductId())))
+                    .orElse(null);
+
+            return CatalogSkuSummaryDto.builder()
+                    .variantId(variant.getVariantId())
+                    .productId(variant.getProductId())
+                    .sku(variant.getSku())
+                    .variantName(variant.getVariantName())
+                    .productName(productName)
+                    .unit(variant.getUnit())
+                    .sellingPrice(variant.getSellingPrice())
+                    .costPrice(variant.getCostPrice())
+                    .serialTracking(variant.getSerialTracking())
+                    .status(variant.getStatus() != null ? variant.getStatus().name() : null)
+                    .productStatus(productStatus)
+                    .imageUrl(imageUrl)
+                    .build();
+        }).sorted(java.util.Comparator.comparingInt(
+                dto -> (dto.imageUrl() != null && !dto.imageUrl().isBlank()) ? 0 : 1))
+                .toList();
     }
 
     private CatalogSkuSummaryDto toDto(ProductVariant variant) {

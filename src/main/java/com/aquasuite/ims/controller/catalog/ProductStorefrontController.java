@@ -54,7 +54,7 @@ public class ProductStorefrontController {
             @RequestParam(required = false) String color,
             @RequestParam(name = "dimension", required = false) String dimension,
             @RequestParam(required = false) String sortBy,
-            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
+            @PageableDefault(size = 12, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
     ) {
         ProductSearchCriteria criteria = ProductSearchCriteria.builder()
                 .keyword(keyword)

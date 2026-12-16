@@ -107,7 +107,9 @@ public class AuthSecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/iam/register", "/api/v1/iam/register/verifications", "/api/v1/iam/register/otp-resends").permitAll()
                         .requestMatchers(HttpMethod.GET,
                                 "/api/v1/sales/catalog-items",
+                                "/api/v1/sales/catalog-items/**",
                                 "/api/v1/catalog/sales-items",
+                                "/api/v1/catalog/sales-items/**",
                                 "/api/v1/catalog/storefront/**"
                         ).permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/logout").authenticated()

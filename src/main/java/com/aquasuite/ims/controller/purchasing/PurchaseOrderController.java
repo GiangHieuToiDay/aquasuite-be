@@ -180,7 +180,7 @@ public class PurchaseOrderController {
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "false") boolean includeUnlinkedSkus,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "25") int size) {
+            @RequestParam(defaultValue = "12") int size) {
         ReplenishmentCandidateFilterRequest filter = ReplenishmentCandidateFilterRequest.builder()
                 .supplierId(supplierId)
                 .categoryId(categoryId)
