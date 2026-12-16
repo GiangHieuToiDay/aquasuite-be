@@ -12,6 +12,7 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -30,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class InventorySearchPostgresTest extends PostgreSqlIntegrationTestSupport {
 
     @Autowired private InventoryRepository inventories;
+    @Autowired private JdbcTemplate jdbc;
 
     private UUID inStock;      // available 50, min 5  -> IN_STOCK
     private UUID lowStock;     // available 5,  min 5  -> LOW_STOCK
@@ -40,7 +42,11 @@ class InventorySearchPostgresTest extends PostgreSqlIntegrationTestSupport {
 
     @BeforeEach
     void seed() {
-        inventories.deleteAll();
+        // The Testcontainers database is shared across test classes, and earlier committed tests
+        // can leave stock_reservations / goods-receipt rows that reference inventories (ON DELETE
+        // RESTRICT), so deleteAll() fails depending on test order. TRUNCATE ... CASCADE runs inside
+        // this @DataJpaTest transaction and is rolled back after each test.
+        jdbc.execute("TRUNCATE TABLE public.inventories CASCADE");
         inStock = save(new BigDecimal("50"), BigDecimal.ZERO, new BigDecimal("5"));
         lowStock = save(new BigDecimal("5"), BigDecimal.ZERO, new BigDecimal("5"));
         outOfStock = save(new BigDecimal("3"), new BigDecimal("3"), new BigDecimal("2"));
