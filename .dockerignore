@@ -1,0 +1,14 @@
+.git
+.idea
+.agent
+.antigravity
+.ua
+target
+uploads
+graphify-out
+bruno
+docs
+doc_context
+scripts
+*.log
+.env
