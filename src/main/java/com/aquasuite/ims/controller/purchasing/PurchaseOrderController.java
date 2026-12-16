@@ -155,7 +155,7 @@ public class PurchaseOrderController {
     }
 
     /**
-     * 9b. Khởi tạo dữ liệu điền sẵn (auto-fill) khi điều hướng từ Tra cứu tồn kho (UC-17.1) sang Tạo PO
+     * 9b. Khởi tạo dữ liệu điền sẵn (auto-fill) khi điều hướng từ Tra cứu tồn kho (UC-16.1) sang Tạo PO
      * theo một hoặc nhiều SKU (variantIds).
      */
     @GetMapping("/restock-prefill")

@@ -11,7 +11,7 @@ import java.util.UUID;
 
 /**
  * Dữ liệu khởi tạo (auto-fill) cho màn hình Tạo Đơn mua hàng (PO Draft) khi điều hướng từ
- * màn hình Tra cứu tồn kho (UC-17.1) sang theo một hoặc nhiều SKU ({@code variantId}).
+ * màn hình Tra cứu tồn kho (UC-16.1) sang theo một hoặc nhiều SKU ({@code variantId}).
  * Hệ thống chỉ gợi ý sẵn thông tin (NCC, số lượng dự kiến, hàng đang về) để nhân viên
  * kiểm tra, điều chỉnh và tự quyết định tạo PO (tuân thủ GBR-TH-02 / GBR-TH-03).
  */

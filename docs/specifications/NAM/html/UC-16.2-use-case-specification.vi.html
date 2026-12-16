@@ -1,0 +1,28 @@
+<meta charset="utf-8"><style>table{border-collapse:collapse;width:100%;font-family:Arial;font-size:11pt;margin-bottom:24px}td,th{border:1px solid #000;padding:6px;vertical-align:top}td.l{width:14%}</style>
+<h3>UC-16.2 – Cấu hình ngưỡng tồn kho an toàn (Configure Safety Threshold)</h3>
+<table>
+<tr><td class="l">Tác nhân chính</td><td>Chủ cửa hàng</td><td class="l">Tác nhân phụ</td><td>Không có</td></tr>
+<tr><td class="l">Người tạo</td><td>Pham Van Nam</td><td class="l">Ngày tạo</td><td>24/11/2026</td></tr>
+<tr><td class="l">Mô tả</td><td colspan="3">Là Chủ cửa hàng, tôi muốn đặt ngưỡng tồn tối thiểu (an toàn) và tối đa cho từng SKU, để hệ thống cảnh báo khi tồn thấp và gợi ý được số lượng đặt mua. Chỉ thay đổi ngưỡng, không thay đổi tồn kho.</td></tr>
+<tr><td class="l">Điều kiện tiên quyết</td><td colspan="3">1. Người dùng đã đăng nhập với vai trò Chủ cửa hàng và đang xem danh sách tồn kho (UC-16.1).</td></tr>
+<tr><td class="l">Luồng chính</td><td colspan="3"><b>Cấu hình ngưỡng tồn an toàn</b><br>1. Người dùng chọn "Ngưỡng" trên một SKU.<br>2. Hệ thống hiển thị hộp "Cấu hình ngưỡng tồn — \&lt;SKU\&gt;" với tồn khả dụng, "Ngưỡng tồn tối thiểu" (giá trị hiện tại) và "Ngưỡng tồn tối đa (tùy chọn)".<br>3. Người dùng nhập ngưỡng tối thiểu (0 là tắt theo dõi sắp hết) và nếu muốn thì ngưỡng tối đa, rồi chọn "Lưu ngưỡng".<br>4. Hệ thống kiểm tra ngưỡng (GBR-TH-01).<br>5. Hệ thống lưu ngưỡng mà không đổi tồn kho, ghi nhật ký thay đổi và ghi cảnh báo tồn thấp nếu SKU đang thấp (GBR-TH-02).<br>6. Hệ thống hiển thị “Đã cập nhật ngưỡng tồn an toàn thành công.”; danh sách hiển thị trạng thái mới (GBR-TH-03). Use case kết thúc.</td></tr>
+<tr><td class="l">Luồng thay thế</td><td colspan="3"><b>Bước 3_Hủy</b><br>1. Người dùng chọn "Hủy". Không lưu gì. Use case kết thúc.</td></tr>
+<tr><td class="l">Luồng ngoại lệ</td><td colspan="3"><b>Bước 1_Không có quyền</b><br>1. Nếu người dùng không phải Chủ cửa hàng, nút "Ngưỡng" bị ẩn và yêu cầu bị từ chối với “Bạn không có quyền thực hiện thao tác này”. Use case kết thúc.<br><br><b>Bước 4_Ngưỡng không hợp lệ</b><br>1. Hộp thoại hiển thị “Ngưỡng tối thiểu không hợp lệ”, “Ngưỡng tối thiểu phải ≥ 0”, “Ngưỡng tối đa phải ≥ 0” hoặc “Ngưỡng tối đa phải ≥ ngưỡng tối thiểu”. Quay lại bước 3.<br><br><b>Bước 5_Không lưu được</b><br>1. Nếu SKU không có dòng tồn kho hoặc lưu lỗi, hệ thống hiển thị “Không tìm thấy thông tin tồn kho của sản phẩm: \&lt;mã SKU\&gt;” hoặc “Không thể cập nhật ngưỡng tồn kho”; ngưỡng không đổi. Quay lại bước 3.</td></tr>
+<tr><td class="l">Hậu điều kiện</td><td colspan="3">1. SKU có ngưỡng mới; tồn thực tế và số đang giữ không đổi.<br>2. Thay đổi được ghi nhật ký với người sửa, giá trị cũ và mới.<br>3. Trạng thái sắp hết và gợi ý đặt mua dùng ngưỡng mới.</td></tr>
+</table>
+<h4>Quy tắc nghiệp vụ</h4>
+<table>
+<tr><th>GBR-ID</th><th>Nội dung quy tắc</th><th>Áp dụng cho</th><th>Lý do</th><th>Thực thi bởi</th></tr>
+<tr><td><b>GBR-TH-01</b></td><td>Ngưỡng tối thiểu bắt buộc và ≥ 0; ngưỡng tối đa, nếu có, ≥ ngưỡng tối thiểu.</td><td>UC-16.2 (bước 4)</td><td>Giữ gợi ý đặt mua có nghĩa.</td><td>Hệ thống (dịch vụ tồn kho)</td></tr>
+<tr><td><b>GBR-TH-02</b></td><td>Lưu ngưỡng không bao giờ thay đổi tồn kho; nếu SKU đang thấp thì ghi cảnh báo tồn thấp, nhưng không tự tạo đơn mua.</td><td>UC-16.2 (bước 5)</td><td>Cảnh báo kịp thời; người quyết định mua.</td><td>Hệ thống (dịch vụ tồn kho)</td></tr>
+<tr><td><b>GBR-TH-03</b></td><td>Ngưỡng tối thiểu quyết định trạng thái "Sắp hết" (GBR-IV-02); ngưỡng tối đa dùng để gợi ý số lượng đặt mua (GBR-IV-05).</td><td>UC-16.2 (bước 6)</td><td>Ngưỡng là đầu vào cho theo dõi và đặt mua.</td><td>Hệ thống (dịch vụ tồn kho)</td></tr>
+</table>
+<h4>Ngoài phạm vi (code hiện tại chưa hỗ trợ hoặc thuộc use case khác)</h4>
+<table>
+<tr><th>Nội dung</th><th>Ghi chú</th></tr>
+<tr><td>Hiển thị cảnh báo sắp hết hàng cho nhân viên (thông báo trên màn hình, email)</td><td>Hiện cảnh báo chỉ được ghi vào nhật ký hệ thống</td></tr>
+<tr><td>Tự động tạo đơn mua hoặc tự chọn số lượng nhập khi sắp hết</td><td>Hệ thống không làm; nhân viên tự quyết định</td></tr>
+<tr><td>Đặt ngưỡng cho nhiều SKU cùng lúc</td><td>Mỗi lần cấu hình một SKU</td></tr>
+<tr><td>Xem lịch sử thay đổi ngưỡng trên giao diện</td><td>Nhật ký có được lưu nhưng chưa có màn hình xem riêng</td></tr>
+<tr><td>Tra cứu tồn kho</td><td>Thuộc UC-16.1</td></tr>
+</table>

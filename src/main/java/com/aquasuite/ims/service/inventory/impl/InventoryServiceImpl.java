@@ -39,7 +39,7 @@ import java.util.stream.Collectors;
  * Triển khai {@link InventoryService}: nghiệp vụ tồn kho dùng chung.
  *
  * Phần 1 (cổng facade) phục vụ các module khác: đọc tồn, giữ/nhả hàng, cộng/trừ tồn vật lý.
- * Phần 2 phục vụ màn Quản lý Tồn kho: UC-17.1 (tra cứu, thẻ kho, tồn thấp) và UC-17.2 (cấu hình ngưỡng).
+ * Phần 2 phục vụ màn Quản lý Tồn kho: UC-16.1 (tra cứu, thẻ kho, tồn thấp) và UC-16.2 (cấu hình ngưỡng).
  *
  * Quy tắc dùng trong phần 2:
  *   - GBR-IV-01: khả dụng = tồn thực tế − đang giữ ({@link Inventory#getAvailableQty()}).
@@ -286,11 +286,11 @@ public class InventoryServiceImpl implements InventoryService {
     }
 
     // =========================================================================
-    // 2. NỘI BỘ MODULE INVENTORY (INVENTORY SERVICE) — UC-17.1 / UC-17.2
+    // 2. NỘI BỘ MODULE INVENTORY (INVENTORY SERVICE) — UC-16.1 / UC-16.2
     // =========================================================================
 
     /**
-     * UC-17.1 — Xem tồn kho chi tiết của một SKU.
+     * UC-16.1 — Xem tồn kho chi tiết của một SKU.
      *
      * @param variantId mã biến thể
      * @return tồn thực tế, đang giữ, khả dụng và ngưỡng
@@ -304,7 +304,7 @@ public class InventoryServiceImpl implements InventoryService {
     }
 
     /**
-     * UC-17.1 — Lịch sử thẻ kho dạng thô của một SKU, mới nhất trước.
+     * UC-16.1 — Lịch sử thẻ kho dạng thô của một SKU, mới nhất trước.
      *
      * @param variantId mã biến thể
      * @param pageable  trang và kích thước do client gửi
@@ -320,7 +320,7 @@ public class InventoryServiceImpl implements InventoryService {
     }
 
     /**
-     * Điều chỉnh tồn thủ công (ngoài phạm vi UC-17.1/17.2): đổi dấu số lượng thành loại phiếu rồi
+     * Điều chỉnh tồn thủ công (ngoài phạm vi UC-16.1/16.2): đổi dấu số lượng thành loại phiếu rồi
      * dùng chung luồng {@link #adjustPhysicalStock(StockAdjustCommand)}.
      *
      * @param variantId   mã biến thể
@@ -357,7 +357,7 @@ public class InventoryServiceImpl implements InventoryService {
     }
 
     /**
-     * UC-17.1 — Tra cứu danh sách tồn kho có lọc và phân trang.
+     * UC-16.1 — Tra cứu danh sách tồn kho có lọc và phân trang.
      *
      * Luồng: chuẩn hóa tham số → (nếu có từ khóa) tìm tập SKU khớp từ Catalog → lọc và phân trang
      * trên bảng {@code inventories} → gắn thông tin SKU và tính trạng thái cho từng dòng.
@@ -397,7 +397,7 @@ public class InventoryServiceImpl implements InventoryService {
     }
 
     /**
-     * UC-17.1 — Danh sách SKU tồn thấp trên toàn kho, dùng lại đúng điều kiện {@code lowStockOnly}.
+     * UC-16.1 — Danh sách SKU tồn thấp trên toàn kho, dùng lại đúng điều kiện {@code lowStockOnly}.
      *
      * @param pageable trang, kích thước và sắp xếp
      * @return trang các SKU tồn thấp đã gắn thông tin SKU
@@ -412,7 +412,7 @@ public class InventoryServiceImpl implements InventoryService {
     }
 
     /**
-     * UC-17.2 — Cấu hình ngưỡng tồn an toàn của một SKU.
+     * UC-16.2 — Cấu hình ngưỡng tồn an toàn của một SKU.
      *
      * Chỉ đổi {@code minimum_qty} và {@code maximum_qty}; tồn thực tế và số đang giữ giữ nguyên.
      * Nhật ký thay đổi và cảnh báo tồn thấp được xử lý bằng sự kiện sau khi commit, nên nếu các việc đó

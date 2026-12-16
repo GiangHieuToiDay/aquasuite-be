@@ -14,7 +14,7 @@
 <td style="text-align: center;">25/11/2026</td>
 <td style="text-align: center;">A</td>
 <td style="text-align: center;">Pham Van Nam</td>
-<td style="text-align: left;">Created Test Plan, Test Strategy, Test Data and consolidated test results (UT, IT) and prepared system, NFR and acceptance test cases (ST, NFR, AT) for UC-02.1, UC-03.5, UC-06.1, UC-06.2, UC-06.3, UC-14.1, UC-16.1, UC-17.1, UC-17.2, UC-22.6, UC-22.7 and UC-14.2.</td>
+<td style="text-align: left;">Created Test Plan, Test Strategy, Test Data and consolidated test results (UT, IT) and prepared system, NFR and acceptance test cases (ST, NFR, AT) for UC-02.1, UC-03.5, UC-06.1, UC-06.2, UC-06.3, UC-13.1, UC-15.1, UC-16.1, UC-16.2, UC-21.5, UC-21.6 and UC-13.2.</td>
 </tr>
 </tbody>
 </table>
@@ -22,7 +22,7 @@
 <hr />
 <h1>I. Overall Plan</h1>
 <h2>1. Scope of Testing</h2>
-<p><strong>Features in scope.</strong> This part verifies 12 use cases of AquaSuite (the management platform of Thám Vân Home), owned by Pham Van Nam: UC-02.1 Login; UC-03.5 Manage Role Permissions; UC-06.1 and UC-06.2 Manage Categories; UC-06.3 Manage Brands; UC-14.2 Record Staff-Assisted Payment; UC-14.1 Verify Staff-Recorded Bank Transfer; UC-16.1 Create Goods Receipt from Purchase Order; UC-17.1 Look up Inventory; UC-17.2 Configure Safety Threshold; UC-22.6 View Warranty Tickets; UC-22.7 Process Warranty Ticket.</p>
+<p><strong>Features in scope.</strong> This part verifies 12 use cases of AquaSuite (the management platform of Thám Vân Home), owned by Pham Van Nam: UC-02.1 Login; UC-03.5 Manage Role Permissions; UC-06.1 and UC-06.2 Manage Categories; UC-06.3 Manage Brands; UC-13.2 Record Staff-Assisted Payment; UC-13.1 Verify Staff-Recorded Bank Transfer; UC-15.1 Create Goods Receipt from Purchase Order; UC-16.1 Look up Inventory; UC-16.2 Configure Safety Threshold; UC-21.5 View Warranty Tickets; UC-21.6 Process Warranty Ticket.</p>
 <p><strong>Functions and non-functional requirements tested:</strong>
 - Functional behaviour of every main, alternative and exception flow and every business rule (GBR) of the use case specifications, including the Vietnamese messages shown on the screen.
 - Role-based access control (<code>@PreAuthorize</code> roles and permission authorities resolved from the database on every request), session handling with Redis, and the immediate effect of permission changes.
@@ -348,21 +348,21 @@
 <td style="text-align: center;">Shop Owner (SHOP_OWNER)</td>
 <td style="text-align: center;">[test_password]</td>
 <td style="text-align: center;">ACTIVE</td>
-<td style="text-align: left;">Manages role permissions (UC-03.5), categories and brands (UC-06.x), safety thresholds (UC-17.2), goods receipts (UC-16.1), warranty tickets (UC-22.6, UC-22.7); records payments (UC-14.2).</td>
+<td style="text-align: left;">Manages role permissions (UC-03.5), categories and brands (UC-06.x), safety thresholds (UC-16.2), goods receipts (UC-15.1), warranty tickets (UC-21.5, UC-21.6); records payments (UC-13.2).</td>
 </tr>
 <tr>
 <td style="text-align: center;">accountant_test</td>
 <td style="text-align: center;">Accountant (ACCOUNTANT)</td>
 <td style="text-align: center;">[test_password]</td>
 <td style="text-align: center;">ACTIVE</td>
-<td style="text-align: left;">Verifies bank transfers (UC-14.1), creates goods receipts (UC-16.1), looks up inventory (UC-17.1); read-only on payments (UC-14.2).</td>
+<td style="text-align: left;">Verifies bank transfers (UC-13.1), creates goods receipts (UC-15.1), looks up inventory (UC-16.1); read-only on payments (UC-13.2).</td>
 </tr>
 <tr>
 <td style="text-align: center;">sales_test</td>
 <td style="text-align: center;">Sales Staff (SALES_STAFF)</td>
 <td style="text-align: center;">[test_password]</td>
 <td style="text-align: center;">ACTIVE</td>
-<td style="text-align: left;">Records staff-assisted payments (UC-14.2); used to check forbidden access to the other use cases.</td>
+<td style="text-align: left;">Records staff-assisted payments (UC-13.2); used to check forbidden access to the other use cases.</td>
 </tr>
 <tr>
 <td style="text-align: center;">shipper_test</td>
@@ -415,25 +415,25 @@
 <td style="text-align: center;">Product and SKU variant</td>
 <td style="text-align: center;">3 SKUs</td>
 <td style="text-align: left;">Stock records in WH_MAIN with different thresholds (one with minimum 0, one at or below the threshold, one normal)</td>
-<td style="text-align: left;">UC-17.1, UC-17.2: status calculation, low-stock filter, threshold configuration</td>
+<td style="text-align: left;">UC-16.1, UC-16.2: status calculation, low-stock filter, threshold configuration</td>
 </tr>
 <tr>
 <td style="text-align: center;">Purchase order</td>
 <td style="text-align: center;">2</td>
 <td style="text-align: left;">One "Đã xác nhận" order with 2 lines and remaining quantity above 0; one order already "Hoàn thành"</td>
-<td style="text-align: left;">UC-16.1: full and partial receiving, status checks</td>
+<td style="text-align: left;">UC-15.1: full and partial receiving, status checks</td>
 </tr>
 <tr>
 <td style="text-align: center;">Sales order and payment</td>
 <td style="text-align: center;">2 orders</td>
 <td style="text-align: left;">One order with remaining balance above 0; one order with a transfer in "Chờ xác minh"</td>
-<td style="text-align: left;">UC-14.2, UC-14.1: cash, transfer, verification, rejection, exceeding the balance</td>
+<td style="text-align: left;">UC-13.2, UC-13.1: cash, transfer, verification, rejection, exceeding the balance</td>
 </tr>
 <tr>
 <td style="text-align: center;">Warranty ticket</td>
 <td style="text-align: center;">3</td>
 <td style="text-align: left;">One Chờ tiếp nhận, one Đang xử lý, one Hoàn tất, linked to an active warranty record (one record expired)</td>
-<td style="text-align: left;">UC-22.6, UC-22.7: list, filter, life cycle, expired warning</td>
+<td style="text-align: left;">UC-21.5, UC-21.6: list, filter, life cycle, expired warning</td>
 </tr>
 </tbody>
 </table>
@@ -529,7 +529,7 @@
 <td style="text-align: left;">CRUD lifecycle, code normalisation, immutable code, parent-child rules, hide, soft delete, permission authorities</td>
 </tr>
 <tr>
-<td style="text-align: center;">UC-14.1</td>
+<td style="text-align: center;">UC-13.1</td>
 <td style="text-align: left;">Verify Staff-Recorded Bank Transfer</td>
 <td style="text-align: center;">9</td>
 <td style="text-align: center;">0</td>
@@ -538,7 +538,7 @@
 <td style="text-align: left;">Verify within the obligation, exceeding the balance keeps pending, decided only once, rejection reason</td>
 </tr>
 <tr>
-<td style="text-align: center;">UC-14.2</td>
+<td style="text-align: center;">UC-13.2</td>
 <td style="text-align: left;">Record Staff-Assisted Payment</td>
 <td style="text-align: center;">13</td>
 <td style="text-align: center;">0</td>
@@ -547,7 +547,7 @@
 <td style="text-align: left;">Cash verified immediately, pending transfer, excess rejected, idempotent request key, milestone progress</td>
 </tr>
 <tr>
-<td style="text-align: center;">UC-16.1</td>
+<td style="text-align: center;">UC-15.1</td>
 <td style="text-align: left;">Create Goods Receipt from Purchase Order</td>
 <td style="text-align: center;">19</td>
 <td style="text-align: center;">13</td>
@@ -556,7 +556,7 @@
 <td style="text-align: left;">Full and partial receiving, remaining quantity, order status, idempotent retry, stock movement, concurrency</td>
 </tr>
 <tr>
-<td style="text-align: center;">UC-17.1, 17.2</td>
+<td style="text-align: center;">UC-16.1, 17.2</td>
 <td style="text-align: left;">Look up Inventory, Configure Safety Threshold</td>
 <td style="text-align: center;">14</td>
 <td style="text-align: center;">14</td>
@@ -565,7 +565,7 @@
 <td style="text-align: left;">Search and status calculation, low-stock filter, threshold validation, audit event, role security</td>
 </tr>
 <tr>
-<td style="text-align: center;">UC-22.6, 22.7</td>
+<td style="text-align: center;">UC-21.5, 22.7</td>
 <td style="text-align: left;">View and Process Warranty Tickets</td>
 <td style="text-align: center;">10</td>
 <td style="text-align: center;">0</td>
@@ -584,7 +584,7 @@
 </tr>
 </tbody>
 </table>
-<p>Notes: <code>WarrantyTicketServiceTest</code> (claim submission) and the frontend warranty form tests belong to other use cases and are not counted. UC-14.2, UC-14.1 and UC-22.6/22.7 have no automated integration test; their API behaviour is covered by ST.</p>
+<p>Notes: <code>WarrantyTicketServiceTest</code> (claim submission) and the frontend warranty form tests belong to other use cases and are not counted. UC-13.2, UC-13.1 and UC-21.5/22.7 have no automated integration test; their API behaviour is covered by ST.</p>
 <h2>3. Test Reports</h2>
 <h3>3.1 Summary Table</h3>
 <table>
@@ -749,14 +749,14 @@
 <tr>
 <td style="text-align: center;">D-06</td>
 <td style="text-align: center;">ST</td>
-<td style="text-align: left;">Validation messages of the payment recording API are in English ("must not be null", "must be greater than or equal to 0.01", "numeric value out of bounds") instead of Vietnamese (UC-14.2)</td>
+<td style="text-align: left;">Validation messages of the payment recording API are in English ("must not be null", "must be greater than or equal to 0.01", "numeric value out of bounds") instead of Vietnamese (UC-13.2)</td>
 <td style="text-align: left;">Software Package</td>
 <td style="text-align: center;">Closed (Vietnamese messages added to the payment request)</td>
 </tr>
 <tr>
 <td style="text-align: center;">D-07</td>
 <td style="text-align: center;">ST</td>
-<td style="text-align: left;">The specification of UC-14.1 says only the Accountant verifies bank transfers, but the API also allows the Shop Owner</td>
+<td style="text-align: left;">The specification of UC-13.1 says only the Accountant verifies bank transfers, but the API also allows the Shop Owner</td>
 <td style="text-align: left;">Software Package</td>
 <td style="text-align: center;">Closed (API and menu restricted to the Accountant)</td>
 </tr>

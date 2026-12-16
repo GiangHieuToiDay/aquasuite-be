@@ -1,0 +1,31 @@
+<meta charset="utf-8"><style>table{border-collapse:collapse;width:100%;font-family:Arial;font-size:11pt;margin-bottom:24px}td,th{border:1px solid #000;padding:6px;vertical-align:top}td.l{width:14%}</style>
+<h3>UC-13.1 – Verify Staff-Recorded Bank Transfer</h3>
+<table>
+<tr><td class="l">Primary Actors</td><td>Accountant</td><td class="l">Secondary Actors</td><td>None</td></tr>
+<tr><td class="l">Created By</td><td>Pham Van Nam</td><td class="l">Created Date</td><td>24/11/2026</td></tr>
+<tr><td class="l">Description</td><td colspan="3">As an Accountant, I want to compare the bank transfers recorded by staff with the money actually received and verify or reject each one, so that an order's collected amount counts only confirmed transfers.</td></tr>
+<tr><td class="l">Preconditions</td><td colspan="3">1. The user is logged in with the Accountant role.<br>2. At least one bank transfer is "Chờ xác minh".</td></tr>
+<tr><td class="l">Normal Flow</td><td colspan="3"><b>Verify a bank transfer</b><br>1. The Accountant opens "Xác minh thanh toán chuyển khoản".<br>2. The system displays the tabs "Đang chờ", "Đã xác minh", "Đã từ chối"; "Đang chờ" lists the pending transfers with amount, reference, note, time and the actions "Chứng từ", "Từ chối", "Xác minh".<br>3. The Accountant compares the transfer with the bank account (outside the system), optionally opening "Chứng từ" or "Xem đơn →".<br>4. The Accountant chooses "Xác minh".<br>5. The system checks the transfer and the order's remaining balance, records the transfer as "Đã xác minh", adds it to the paid amount and updates the order's payment status (GBR-VF-02, GBR-VF-03, GBR-VF-04).<br>6. The system refreshes the list and displays “Đã xác minh \&lt;số tiền\&gt; vào đơn.” The use case ends.</td></tr>
+<tr><td class="l">Alternative Flows</td><td colspan="3"><b>Step 4_Reject the bank transfer</b><br>1. The Accountant chooses "Từ chối", enters "Lý do từ chối" and chooses "Từ chối" (or "Hủy" to stop).<br>2. The system records the transfer as "Đã từ chối" with the reason; the order's paid amount does not change (GBR-VF-02, GBR-VF-05).<br>3. The system displays “Đã từ chối khoản chuyển khoản.” The use case ends.<br><br><b>Step 2_View processed transfers</b><br>1. The Accountant opens "Đã xác minh" or "Đã từ chối".<br>2. The system displays the processed transfers with the decision and time, view only. The use case ends.</td></tr>
+<tr><td class="l">Exception Flow</td><td colspan="3"><b>Step 1_No permission</b><br>1. If the user is not an Accountant, the system displays only “Chỉ dành cho Kế toán” (GBR-VF-01). The use case ends.<br><br><b>Step 2_List cannot be loaded or is empty</b><br>1. The system displays “Không tải được danh sách.” with "Thử lại", or “Không có khoản chuyển khoản nào đang chờ xác minh.”<br><br><b>Step 5_Transfer cannot be verified</b><br>1. The system changes nothing and displays the reason: “Khoản thanh toán đã được xử lý, không thể quyết định lại”, “Đơn hàng không thể nhận thanh toán” or “Số tiền vượt số còn phải trả; giữ nguyên chờ xác minh để xử lý ngoài hệ thống”. Return to step 2.<br><br><b>Step 4_Rejection reason missing</b><br>1. The dialog displays “Lý do không được để trống.” Return to step 1 of "Step 4_Reject the bank transfer".</td></tr>
+<tr><td class="l">Postconditions</td><td colspan="3">1. A verified transfer is added to the order's paid amount; a rejected transfer keeps the reason and does not change the order.<br>2. A processed transfer cannot be decided again.<br>3. If the action fails, the transfer stays "Chờ xác minh".</td></tr>
+</table>
+<h4>Business Rules</h4>
+<table>
+<tr><th>GBR-ID</th><th>Rule Statement</th><th>Applies To</th><th>Rationale</th><th>Enforced By</th></tr>
+<tr><td><b>GBR-VF-01</b></td><td>Only an Accountant can use the verification page; other roles see “Chỉ dành cho Kế toán”.</td><td>UC-13.1 (step 1)</td><td>Separate verifying from collecting.</td><td>System (role check)</td></tr>
+<tr><td><b>GBR-VF-02</b></td><td>Only a "Chờ xác minh" transfer can be verified or rejected, and only once.</td><td>UC-13.1 (step 5, "Step 4_Reject the bank transfer")</td><td>One final decision per transfer.</td><td>System (payment verification service)</td></tr>
+<tr><td><b>GBR-VF-03</b></td><td>The verified amount cannot exceed the remaining balance; otherwise the transfer stays "Chờ xác minh" for manual handling.</td><td>UC-13.1 (step 5)</td><td>No over-collection; excess needs a human decision.</td><td>System (payment verification service)</td></tr>
+<tr><td><b>GBR-VF-04</b></td><td>A verified transfer records the verifier and time, is added to the paid amount, updates the payment status and is allocated to the oldest eligible invoices.</td><td>UC-13.1 (step 5)</td><td>Count money only after it is confirmed.</td><td>System (payment verification service)</td></tr>
+<tr><td><b>GBR-VF-05</b></td><td>Rejecting requires a reason (max 1000 characters); the transfer becomes "Đã từ chối" and the order does not change.</td><td>UC-13.1 ("Step 4_Reject the bank transfer")</td><td>Keep the reason for traceability.</td><td>System (payment verification service)</td></tr>
+</table>
+<h4>Out of Scope (not supported by the current code or covered by another use case)</h4>
+<table>
+<tr><th>Item</th><th>Note</th></tr>
+<tr><td>Recording a bank transfer and attaching a proof</td><td>Covered by the record payment use case (UC-13.2)</td></tr>
+<tr><td>Automatic reconciliation with the bank (bank gateway, webhook)</td><td>Not available; the accountant compares outside the system</td></tr>
+<tr><td>Refunding an amount collected beyond the remaining balance</td><td>Handled outside the system</td></tr>
+<tr><td>Re-verifying or reversing a recorded decision</td><td>Not available; a decision is final</td></tr>
+<tr><td>Verifying several transfers at once</td><td>One transfer is processed at a time</td></tr>
+<tr><td>Notifying the staff member when a transfer is rejected</td><td>The system sends no notification; staff see the status and reason in the payment history</td></tr>
+</table>

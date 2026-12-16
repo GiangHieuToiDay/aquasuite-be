@@ -24,7 +24,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * API chỉ đọc bổ trợ cho màn Quản lý Tồn kho (UC-17.1): trả lời câu hỏi "sắp có thêm bao nhiêu hàng
+ * API chỉ đọc bổ trợ cho màn Quản lý Tồn kho (UC-16.1): trả lời câu hỏi "sắp có thêm bao nhiêu hàng
  * và có cần đặt mua không".
  *
  * Ghép dữ liệu tồn kho với đơn mua (PO) và phiếu nhập kho (GRN) để cung cấp:
@@ -32,7 +32,7 @@ import java.util.UUID;
  *   - Cột "Đang về (PO)" và gợi ý hành động trên từng dòng SKU.
  *   - Tab tiến độ đơn mua và tab lịch sử thẻ kho dễ đọc trong hộp Chi tiết.
  *
- * Tách khỏi {@link InventoryController} để phần tồn kho lõi (UC-17.1/17.2) không phụ thuộc vào
+ * Tách khỏi {@link InventoryController} để phần tồn kho lõi (UC-16.1/16.2) không phụ thuộc vào
  * module mua hàng; dữ liệu PO được lấy qua hợp đồng truy vấn của Purchasing, không JOIN chéo domain.
  *
  * Quyền đặt ở mức class: Chủ cửa hàng và Kế toán. Mọi endpoint đều chỉ đọc.
