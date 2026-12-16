@@ -1,14 +1,24 @@
 package com.aquasuite.ims.support;
+import com.aquasuite.ims.service.catalog.helper.BundleInventoryReader;
+import com.aquasuite.ims.service.catalog.helper.BundleEvaluationService;
+import com.aquasuite.ims.service.catalog.helper.BundlePricingService;
+import com.aquasuite.ims.service.catalog.helper.BundleDetailAssembler;
+import com.aquasuite.ims.config.catalog.BundleClockConfig;
+import com.aquasuite.ims.controller.catalog.BundleController;
 
-import com.aquasuite.ims.module.catalog.internal.config.BundleClockConfig;
-import com.aquasuite.ims.module.catalog.internal.controller.*;
-import com.aquasuite.ims.module.catalog.internal.mapper.BundleMapperImpl;
-import com.aquasuite.ims.module.catalog.internal.payload.req.BundleItemRequest;
-import com.aquasuite.ims.module.catalog.internal.payload.req.CreateBundleRequest;
-import com.aquasuite.ims.module.catalog.internal.payload.req.UpdateBundleRequest;
-import com.aquasuite.ims.module.catalog.internal.payload.res.BundleResponse;
-import com.aquasuite.ims.module.catalog.internal.service.*;
-import com.aquasuite.ims.share.exception.GlobalExceptionHandler;
+import com.aquasuite.ims.mapper.catalog.BundleMapperImpl;
+import com.aquasuite.ims.exception.GlobalExceptionHandler;
+
+
+import com.aquasuite.ims.config.catalog.BundleClockConfig;
+import com.aquasuite.ims.controller.catalog.*;
+import com.aquasuite.ims.mapper.catalog.BundleMapperImpl;
+import com.aquasuite.ims.dto.catalog.request.BundleItemRequest;
+import com.aquasuite.ims.dto.catalog.request.CreateBundleRequest;
+import com.aquasuite.ims.dto.catalog.request.UpdateBundleRequest;
+import com.aquasuite.ims.dto.catalog.response.BundleResponse;
+import com.aquasuite.ims.service.catalog.*;
+import com.aquasuite.ims.exception.GlobalExceptionHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -40,7 +50,8 @@ public abstract class BundleCoreTestSupport {
 
     static {
         java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"));
-        DB = new PostgreSQLContainer<>("postgres:17.6").withPassword(UUID.randomUUID().toString());
+        DB = new PostgreSQLContainer<>("postgres:17.6").withPassword(UUID.randomUUID().toString())
+                .withCommand("postgres", "-c", "max_connections=500");
         DB.start();
         Runtime.getRuntime().addShutdownHook(new Thread(DB::stop));
     }
@@ -59,38 +70,38 @@ public abstract class BundleCoreTestSupport {
     @EnableAutoConfiguration
     @EntityScan(
             basePackages = {
-                "com.aquasuite.ims.module.catalog.internal.entity",
-                "com.aquasuite.ims.module.iam.internal.entity",
-                "com.aquasuite.ims.module.iam.internal.entity",
-                "com.aquasuite.ims.module.iam.internal.entity",
-                "com.aquasuite.ims.module.inventory.internal.entity"
+                "com.aquasuite.ims.entity.catalog",
+                "com.aquasuite.ims.entity.iam",
+                "com.aquasuite.ims.entity.iam",
+                "com.aquasuite.ims.entity.iam",
+                "com.aquasuite.ims.entity.inventory"
             })
     @EnableJpaRepositories(
             basePackages = {
-                "com.aquasuite.ims.module.catalog.internal.repository",
-                "com.aquasuite.ims.module.iam.internal.repository",
-                "com.aquasuite.ims.module.iam.internal.repository",
-                "com.aquasuite.ims.module.inventory.internal.repository"
+                "com.aquasuite.ims.repository.catalog",
+                "com.aquasuite.ims.repository.iam",
+                "com.aquasuite.ims.repository.iam",
+                "com.aquasuite.ims.repository.inventory"
             })
     @Import({
-        com.aquasuite.ims.module.catalog.internal.service.impl.BundleAdminServiceImpl.class,
-        com.aquasuite.ims.module.catalog.internal.service.impl.BundleQueryServiceImpl.class,
-        com.aquasuite.ims.module.catalog.internal.repository.BundleRepository.class,
+        com.aquasuite.ims.service.catalog.impl.BundleServiceImpl.class,
+        com.aquasuite.ims.repository.catalog.BundleRepository.class,
         BundleInventoryReader.class,
         BundleEvaluationService.class,
         BundleController.class,
-        com.aquasuite.ims.module.inventory.internal.service.impl.InventoryServiceImpl.class,
+        com.aquasuite.ims.service.inventory.impl.InventoryServiceImpl.class,
+        com.aquasuite.ims.service.catalog.impl.CatalogLookupServiceImpl.class,
         BundlePricingService.class,
         BundleMapperImpl.class,
         BundleDetailAssembler.class,
         BundleClockConfig.class,
-        BundleAdminController.class,
+        BundleController.class,
         GlobalExceptionHandler.class
     })
     public static class Config {
         @org.springframework.context.annotation.Bean
-        com.aquasuite.ims.module.iam.api.IamApi iamFacade() {
-            return org.mockito.Mockito.mock(com.aquasuite.ims.module.iam.api.IamApi.class);
+        com.aquasuite.ims.service.iam.IamQueryService iamFacade() {
+            return org.mockito.Mockito.mock(com.aquasuite.ims.service.iam.IamQueryService.class);
         }
 
         @org.springframework.context.annotation.Bean
@@ -115,8 +126,8 @@ public abstract class BundleCoreTestSupport {
     }
 
     @Autowired protected JdbcTemplate jdbc;
-    @Autowired protected BundleAdminService service;
-    @Autowired protected BundleQueryService query;
+    @Autowired protected BundleService service;
+    @Autowired protected BundleService query;
     @Autowired protected BundleEvaluationService evaluation;
     @Autowired protected ObjectMapper json;
     @Autowired protected MockMvc mvc;
@@ -138,6 +149,10 @@ public abstract class BundleCoreTestSupport {
                 CATEGORY,
                 "CAT",
                 "Category");
+        jdbc.update(
+                "INSERT INTO categories(category_id,category_code,category_name,status)"
+                        + " VALUES(?,'709','Combo','ACTIVE')",
+                UUID.randomUUID());
         jdbc.update(
                 "INSERT INTO"
                     + " products(product_id,product_code,category_id,product_name,product_type,status,created_at,updated_at)"

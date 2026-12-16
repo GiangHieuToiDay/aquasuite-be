@@ -13,7 +13,7 @@
 Trước khi phân tích, lập kế hoạch hoặc thay đổi mã nguồn, Agent bắt buộc phải đọc tài liệu theo trình tự sau:
 
 1. **Bản đồ tài liệu và Thứ tự ưu tiên**: Xem [`docs/README.md`](docs/README.md) để xác định nguồn sự thật và cấu trúc tài liệu.
-2. **Kiến trúc và Ranh giới Module**: Xem [`docs/architecture/Architecture-Aquasuite.md`](docs/architecture/Architecture-Aquasuite.md) để nắm rõ kiến trúc module hóa chuẩn dưới `com.aquasuite.ims.module`, cũng như ranh giới giữa public contract (`api/`) và private implementation (`internal/`).
+2. **Kiến trúc và Ranh giới Tầng/Domain**: Xem [`docs/architecture/Architecture-Aquasuite.md`](docs/architecture/Architecture-Aquasuite.md) để nắm rõ kiến trúc 3 tầng phân nhóm theo domain dưới `com.aquasuite.ims.<layer>.<domain>`, các gói hạ tầng dùng chung (`common`, `exception`, `util`, `security`, `config`, `excel`) và 7 luật ArchUnit trong `ThreeLayerArchitectureTest`.
 3. **Quy ước Hợp đồng và Giao tiếp**:
    - Đối với HTTP API: Xem [`docs/contracts/api-conventions.md`](docs/contracts/api-conventions.md).
    - Đối với Java API và Domain Events: Xem [`docs/architecture/module-contracts.md`](docs/architecture/module-contracts.md).
@@ -28,14 +28,14 @@ Mọi Agent hoạt động trong repository này phải tuân thủ nghiêm ng�
 
 1. **Kiến trúc Chuẩn và Runtime Baseline**:
    - Base package chuẩn duy nhất của hệ thống là `com.aquasuite.ims`.
-   - Cấu trúc module chuẩn được đặt trực tiếp dưới `com.aquasuite.ims.module.<module_name>`.
-   - Gói `com.aquasuite.ims.share` chỉ dành riêng cho technical shared infrastructure độc lập với nghiệp vụ (không chứa business logic, domain entity hoặc repository của module).
-   - Hệ quản trị cơ sở dữ liệu chuẩn là PostgreSQL.
+   - Cấu trúc mã nguồn chuẩn theo **kiến trúc 3 tầng phân nhóm theo domain** (`com.aquasuite.ims.<layer>.<domain>`): `controller`, `service`, `repository`, `entity`, `dto`, `enums`, `event`, `listener`, `exception`, `mapper`, `integration`, `validation`.
+   - Các gói hạ tầng dùng chung (`common`, `exception`, `util`, `security`, `config`, `excel`) chỉ dành cho thành phần kỹ thuật dùng chung độc lập với nghiệp vụ (không đặt business logic, domain entity hoặc repository đặc thù của một domain vào đây).
+   - Hệ quản trị cơ sở dữ liệu chuẩn là PostgreSQL (quản lý schema qua Flyway, Hibernate `ddl-auto=validate`).
    - Hệ thống chạy trên **Java 21, Spring Boot 3.5.16** (quản lý Spring Security 6.5.x qua BOM, direct dependency `spring-security-core`). Không tự ý thực hiện migration package nếu không có kế hoạch được phê duyệt riêng.
-2. **Quy tắc Đóng gói Module (Package Encapsulation)**:
-   - Mỗi module gồm hai phân vùng rõ rệt: `api/` (public contract) và `internal/` (private implementation).
-   - Khi giao tiếp liên module, chỉ được chia sẻ qua gói `api/`. Tuyệt đối cấm import từ `internal/` của module khác.
-   - Tuyệt đối không tạo liên kết JPA Entity (`@ManyToOne`, `@OneToMany`) chéo module; liên kết dữ liệu chéo module trong Java model sử dụng scalar ID.
+2. **Quy tắc Ranh giới Tầng và Domain (ArchUnit Rules)**:
+   - Tuân thủ nghiêm ngặt 7 luật kiến trúc trong `ThreeLayerArchitectureTest`: giữ đúng chiều phụ thuộc 3 tầng (`controller -> service -> repository -> entity`), giữ `dto`/`enums`/`entity` độc lập với tầng trên.
+   - Tuyệt đối cấm phụ thuộc vào các package legacy đã ngừng sử dụng (`com.aquasuite.ims.module..` và `com.aquasuite.ims.share..`).
+   - Tuyệt đối không tạo liên kết JPA Entity (`@ManyToOne`, `@OneToMany`, `@OneToOne`, `@ManyToMany`) chéo domain; liên kết dữ liệu chéo domain trong Java model sử dụng scalar ID.
 3. **Xác minh Trạng thái Git Trước khi Làm việc**:
    - Luôn kiểm tra `git status` trước khi thực hiện thay đổi.
    - Bảo toàn tuyệt đối mọi thay đổi chưa commit (uncommitted changes) sẵn có của người dùng.
@@ -60,3 +60,17 @@ Mọi Agent hoạt động trong repository này phải tuân thủ nghiêm ng�
    - Mặc dù mang tính chất local-only, Agent vẫn phải bảo đảm tính toàn vẹn của audit trail: tuân thủ nghiêm ngặt tính duy nhất của active plan (`plans/active`), kết quả đánh giá (`reviews`), biên bản bàn giao (`handoffs`) và tài liệu lưu trữ (`archive`).
    - Tuyệt đối bảo toàn và không sửa đổi, xóa hoặc tái cấu trúc các artifact đã archive hoặc cancelled (ví dụ `FEATURE-001`, `FEATURE-003`), và không tự ý sao chép artifact sang project khác.
    - Mọi thao tác stage hoặc commit [`AGENTS.md`](AGENTS.md) thuộc quyền quyết định độc quyền của con người (human-only decision). Agent không tự ý stage hoặc commit tệp này.
+
+## Graphify Rules (Knowledge Graph dùng chung)
+
+Claude Code và Codex dùng chung knowledge graph production-code tại `graphify-out/` (`graph.json`, `GRAPH_REPORT.md`, `graph.html`). Đây là artifact local, được ignore và không commit. Phạm vi mặc định của graph là `src/main`; không tự đưa `src/test`, `docs`, `bruno`, `target`, `.agent`, PDF, Excel hoặc hình ảnh vào graph.
+
+- **Ưu tiên truy vấn graph** khi tìm kiếm code, phân tích kiến trúc, lập kế hoạch, audit, review và xác định phạm vi ảnh hưởng:
+  - `graphify query "<câu hỏi>"`: duyệt ngữ cảnh rộng; thêm `--dfs` để lần theo một luồng cụ thể.
+  - `graphify path "A" "B"`: tìm đường nối ngắn nhất giữa hai thành phần.
+  - `graphify explain "X"`: giải thích một node và các kết nối của nó.
+  - `graphify-out/GRAPH_REPORT.md`: xem god nodes, communities, kết nối bất thường và cảnh báo.
+- **Luôn xác minh bằng source code và contract thực tế** trước khi kết luận, sửa code hoặc báo finding. Graph chỉ dùng để định hướng; edge `INFERRED` hoặc `AMBIGUOUS` phải được kiểm tra lại và graph có thể cũ hơn working tree.
+- **Ưu tiên AST extraction và cập nhật incremental.** Khi `src/main` thay đổi, dùng skill `/graphify src/main --update` từ repository root để giữ output chung tại root. Không chạy CLI `graphify update` trực tiếp vì CLI có thể tạo output lồng trong `src/main/graphify-out/`. Không rebuild toàn bộ nếu graph vẫn dùng được; chỉ dùng full rebuild/`--force` khi graph hỏng, phạm vi hoặc cấu trúc thay đổi lớn, file đã bị xóa cần phản ánh, hoặc người dùng yêu cầu rõ ràng.
+- Nếu chưa có graph hoặc chỉ cần một tra cứu đơn lẻ, dùng tìm kiếm source thông thường; không tự build graph khi chưa được yêu cầu.
+- Giữ nguyên cơ chế lọc file nhạy cảm của Graphify. Không tắt bộ lọc, không ép file secret vào graph và không đưa nội dung graph lên dịch vụ ngoài khi chưa được phép.

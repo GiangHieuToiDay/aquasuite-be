@@ -1,0 +1,28 @@
+<meta charset="utf-8"><style>table{border-collapse:collapse;width:100%;font-family:Arial;font-size:11pt;margin-bottom:24px}td,th{border:1px solid #000;padding:6px;vertical-align:top}td.l{width:14%}</style>
+<h3>UC-16.2 – Configure Safety Threshold</h3>
+<table>
+<tr><td class="l">Primary Actors</td><td>Shop Owner</td><td class="l">Secondary Actors</td><td>None</td></tr>
+<tr><td class="l">Created By</td><td>Pham Van Nam</td><td class="l">Created Date</td><td>24/11/2026</td></tr>
+<tr><td class="l">Description</td><td colspan="3">As the Shop Owner, I want to set the minimum (safety) and maximum stock threshold of each SKU, so that the system warns when stock is low and can suggest purchase quantities. Only the thresholds change, not the stock.</td></tr>
+<tr><td class="l">Preconditions</td><td colspan="3">1. The user is logged in with the Shop Owner role and is viewing the inventory list (UC-16.1).</td></tr>
+<tr><td class="l">Normal Flow</td><td colspan="3"><b>Configure the safety threshold</b><br>1. The user chooses "Ngưỡng" on a SKU.<br>2. The system displays the "Cấu hình ngưỡng tồn — \&lt;SKU\&gt;" dialog with the available stock, "Ngưỡng tồn tối thiểu" (current value) and "Ngưỡng tồn tối đa (tùy chọn)".<br>3. The user enters the minimum threshold (0 turns off low-stock monitoring) and, optionally, the maximum, then chooses "Lưu ngưỡng".<br>4. The system checks the thresholds (GBR-TH-01).<br>5. The system saves the thresholds without changing the stock, logs the change and records a low-stock alert if the SKU is now low (GBR-TH-02).<br>6. The system displays “Đã cập nhật ngưỡng tồn an toàn thành công.”; the list shows the new status (GBR-TH-03). The use case ends.</td></tr>
+<tr><td class="l">Alternative Flows</td><td colspan="3"><b>Step 3_Cancel</b><br>1. The user chooses "Hủy". Nothing is saved. The use case ends.</td></tr>
+<tr><td class="l">Exception Flow</td><td colspan="3"><b>Step 1_No permission</b><br>1. If the user is not the Shop Owner, the "Ngưỡng" button is hidden and the request is rejected with “Bạn không có quyền thực hiện thao tác này”. The use case ends.<br><br><b>Step 4_Invalid thresholds</b><br>1. The dialog displays “Ngưỡng tối thiểu không hợp lệ”, “Ngưỡng tối thiểu phải ≥ 0”, “Ngưỡng tối đa phải ≥ 0” or “Ngưỡng tối đa phải ≥ ngưỡng tối thiểu”. Return to step 3.<br><br><b>Step 5_Cannot be saved</b><br>1. If the SKU has no stock record or saving fails, the system displays “Không tìm thấy thông tin tồn kho của sản phẩm: \&lt;mã SKU\&gt;” or “Không thể cập nhật ngưỡng tồn kho”; the thresholds do not change. Return to step 3.</td></tr>
+<tr><td class="l">Postconditions</td><td colspan="3">1. The SKU has the new thresholds; on-hand and reserved quantities do not change.<br>2. The change is logged with the user and the old and new values.<br>3. The low-stock status and purchase suggestions use the new thresholds.</td></tr>
+</table>
+<h4>Business Rules</h4>
+<table>
+<tr><th>GBR-ID</th><th>Rule Statement</th><th>Applies To</th><th>Rationale</th><th>Enforced By</th></tr>
+<tr><td><b>GBR-TH-01</b></td><td>The minimum threshold is required and ≥ 0; the maximum, if given, is ≥ the minimum.</td><td>UC-16.2 (step 4)</td><td>Keep purchase suggestions meaningful.</td><td>System (inventory service)</td></tr>
+<tr><td><b>GBR-TH-02</b></td><td>Saving thresholds never changes the stock; if the SKU is now low, a low-stock alert is recorded, but no purchase order is created automatically.</td><td>UC-16.2 (step 5)</td><td>Warn in time; people decide purchases.</td><td>System (inventory service)</td></tr>
+<tr><td><b>GBR-TH-03</b></td><td>The minimum threshold decides the "Sắp hết" status (GBR-IV-02); the maximum threshold is used for the suggested purchase quantity (GBR-IV-05).</td><td>UC-16.2 (step 6)</td><td>Thresholds drive monitoring and purchasing.</td><td>System (inventory service)</td></tr>
+</table>
+<h4>Out of Scope (not supported by the current code or covered by another use case)</h4>
+<table>
+<tr><th>Item</th><th>Note</th></tr>
+<tr><td>Showing the low-stock alert to staff (on-screen notification, e-mail)</td><td>Currently the alert is only written to the system log</td></tr>
+<tr><td>Creating a purchase order or choosing the purchase quantity automatically when stock is low</td><td>Not done by the system; staff decide</td></tr>
+<tr><td>Setting thresholds for several SKUs at once</td><td>One SKU is configured at a time</td></tr>
+<tr><td>Viewing the threshold change history on the screen</td><td>The log is stored but there is no screen to view it</td></tr>
+<tr><td>Looking up the inventory</td><td>Covered by UC-16.1</td></tr>
+</table>

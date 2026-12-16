@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2300" height="830" viewBox="0 0 2300 830" style="background:#ffffff;font-family:Arial,Helvetica,sans-serif;">
+  <defs>
+    <pattern id="smallGrid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#f1f5f9" stroke-width="1"/>
+    </pattern>
+    <pattern id="grid" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="url(#smallGrid)"/>
+      <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#e2e8f0" stroke-width="1"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#000000"/>
+    </marker>
+  </defs>
+  <rect width="100%" height="100%" fill="url(#grid)" />
+  <rect x="40" y="40" width="2220" height="250" fill="none" stroke="#000000" stroke-width="1.2"/>
+  <rect x="40" y="40" width="50" height="250" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <g transform="translate(65,165) rotate(-90)">
+    <text x="0" y="-3.5" text-anchor="middle" font-size="12" font-weight="bold" fill="#000000">Sales Staff (Nhân viên</text>
+    <text x="0" y="11.5" text-anchor="middle" font-size="12" font-weight="bold" fill="#000000">bán hàng)</text>
+  </g>
+  <rect x="40" y="290" width="2220" height="250" fill="none" stroke="#000000" stroke-width="1.2"/>
+  <rect x="40" y="290" width="50" height="250" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <g transform="translate(65,415) rotate(-90)">
+    <text x="0" y="4" text-anchor="middle" font-size="12" font-weight="bold" fill="#000000">Customer (Khách hàng)</text>
+  </g>
+  <rect x="40" y="540" width="2220" height="250" fill="none" stroke="#000000" stroke-width="1.2"/>
+  <rect x="40" y="540" width="50" height="250" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <g transform="translate(65,665) rotate(-90)">
+    <text x="0" y="-3.5" text-anchor="middle" font-size="12" font-weight="bold" fill="#000000">Aquasuite System</text>
+    <text x="0" y="11.5" text-anchor="middle" font-size="12" font-weight="bold" fill="#000000">(Hệ thống AquaSuite)</text>
+  </g>
+  <path d="M 170 415 L 200 415" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <path d="M 255 375 L 255 349 L 355 349" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="241.8" y="329" width="116.39999999999999" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="300" y="341.5" text-anchor="middle" font-size="10.5" fill="#000000">Offline (Tại quầy)</text>
+  <path d="M 255 455 L 255 479 L 355 479" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="259.2" y="459" width="81.6" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="300" y="471.5" text-anchor="middle" font-size="10.5" fill="#000000">Online (Web)</text>
+  <path d="M 447 320 L 447 137" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="409.1" y="221" width="75.8" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="447" y="233.5" text-anchor="middle" font-size="10.5" fill="#000000">Yêu cầu mua</text>
+  <path d="M 435 508 L 435 635" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="388.4" y="563" width="93.2" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="435" y="575.5" text-anchor="middle" font-size="10.5" fill="#000000">Gửi đơn Online</text>
+  <path d="M 515 665 L 545 665" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <path d="M 720 665 L 750 665" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <path d="M 810 623 L 810 560 L 895 560 L 895 508" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="831.5" y="551" width="41" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="852" y="563.5" text-anchor="middle" font-size="10.5" fill="#000000">PayOS</text>
+  <path d="M 980 479 L 1040 479 L 1040 635" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="996.3" y="546" width="87.39999999999999" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="1040" y="558.5" text-anchor="middle" font-size="10.5" fill="#000000">Thanh toán QR</text>
+  <path d="M 1082 635 L 1082 230" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="1029.6" y="366" width="104.8" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="1082" y="378.5" text-anchor="middle" font-size="10.5" fill="#000000">Đơn đã TT (PAID)</text>
+  <path d="M 810 707 L 810 735 L 1145 735 L 1145 340 L 995 340 L 995 200 L 1020 200" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="955.3" y="726" width="29.4" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="970" y="738.5" text-anchor="middle" font-size="10.5" fill="#000000">COD</text>
+  <path d="M 1210 200 L 1250 200" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <path d="M 1310 240 L 1310 265 L 1190 265 L 1190 666 L 1215 666" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="1128.9" y="421" width="122.2" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="1190" y="433.5" text-anchor="middle" font-size="10.5" fill="#000000">Từ chối / Khách hủy</text>
+  <path d="M 1310 635 L 1310 438" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="1266.3" y="526" width="87.39999999999999" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="1310" y="538.5" text-anchor="middle" font-size="10.5" fill="#000000">Thông báo hủy</text>
+  <path d="M 540 106 L 1572 106 L 1572 631" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="1012.1" y="97" width="75.8" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="1050" y="109.5" text-anchor="middle" font-size="10.5" fill="#000000">Tạo đơn POS</text>
+  <path d="M 1370 200 L 1504 200 L 1504 631" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="1390.4" y="191" width="93.2" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="1437" y="203.5" text-anchor="middle" font-size="10.5" fill="#000000">Bấm &quot;Xác nhận&quot;</text>
+  <path d="M 1650 666 L 1672 666 L 1672 165 L 1695 165" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="1616.7" y="406" width="110.6" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="1672" y="418.5" text-anchor="middle" font-size="10.5" fill="#000000">Đơn Chờ giao hàng</text>
+  <path d="M 1785 195 L 1785 385" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="1723.9" y="286" width="122.2" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="1785" y="298.5" text-anchor="middle" font-size="10.5" fill="#000000">Giao hàng &amp; Hóa đơn</text>
+  <path d="M 1875 415 L 1902 415 L 1902 165 L 1930 165" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="1867" y="286" width="70" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="1902" y="298.5" text-anchor="middle" font-size="10.5" fill="#000000">Thanh toán</text>
+  <path d="M 2022 195 L 2022 631" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="1981.2" y="406" width="81.6" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="2022" y="418.5" text-anchor="middle" font-size="10.5" fill="#000000">Xác nhận thu</text>
+  <path d="M 2120 666 L 2188 666 L 2188 439" fill="none" stroke="#000000" stroke-width="1.2" marker-end="url(#arrow)"/>
+  <rect x="2158.8" y="541" width="58.4" height="18" fill="#ffffff" opacity="0.93"/>
+  <text x="2188" y="553.5" text-anchor="middle" font-size="10.5" fill="#000000">Hoàn tất</text>
+  <rect x="355" y="75" width="185" height="62" rx="8" ry="8" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="447.5" y="102.75" text-anchor="middle" font-size="11" fill="#000000">Tra cứu KH, Kiểm tra Tồn / Hạn mức</text>
+  <text x="447.5" y="117.25" text-anchor="middle" font-size="11" fill="#000000">&amp; Bấm &quot;Tạo đơn POS&quot; (Offline)</text>
+  <rect x="1020" y="170" width="190" height="60" rx="8" ry="8" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="1115" y="196.75" text-anchor="middle" font-size="11" fill="#000000">Kiểm tra đơn Online &quot;Chờ xác nhận&quot;</text>
+  <text x="1115" y="211.25" text-anchor="middle" font-size="11" fill="#000000">&amp; Liên hệ KH chốt giao hàng</text>
+  <polygon points="1310,160 1370,200 1310,240 1250,200" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="1310" y="196.75" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">Xác nhận</text>
+  <text x="1310" y="211.25" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">đơn Online?</text>
+  <rect x="1695" y="135" width="180" height="60" rx="8" ry="8" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="1785" y="161.75" text-anchor="middle" font-size="11" fill="#000000">Chốt &amp; Xuất hóa đơn (ISSUED)</text>
+  <text x="1785" y="176.25" text-anchor="middle" font-size="11" fill="#000000">&amp; Xuất kho giao hàng cho khách</text>
+  <rect x="1930" y="135" width="185" height="60" rx="8" ry="8" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="2022.5" y="161.75" text-anchor="middle" font-size="11" fill="#000000">Thu tiền (Tại quầy / COD) &amp;</text>
+  <text x="2022.5" y="176.25" text-anchor="middle" font-size="11" fill="#000000">Ghi nhận thanh toán trên AQS</text>
+  <ellipse cx="142.5" cy="415" rx="27.5" ry="25" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="142.5" y="419" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">Start</text>
+  <polygon points="255,375 310,415 255,455 200,415" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="255" y="411.75" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">Kênh</text>
+  <text x="255" y="426.25" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">mua hàng?</text>
+  <rect x="355" y="320" width="185" height="58" rx="8" ry="8" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="447.5" y="345.75" text-anchor="middle" font-size="11" fill="#000000">Mua trực tiếp tại quầy</text>
+  <text x="447.5" y="360.25" text-anchor="middle" font-size="11" fill="#000000">(Chọn SP, Cung cấp SĐT)</text>
+  <rect x="355" y="450" width="185" height="58" rx="8" ry="8" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="447.5" y="475.75" text-anchor="middle" font-size="11" fill="#000000">Đặt hàng Online trên Web</text>
+  <text x="447.5" y="490.25" text-anchor="middle" font-size="11" fill="#000000">(Chọn SP, Địa chỉ, PT thanh toán)</text>
+  <rect x="810" y="450" width="170" height="58" rx="8" ry="8" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="895" y="475.75" text-anchor="middle" font-size="11" fill="#000000">Quét mã VietQR PayOS</text>
+  <text x="895" y="490.25" text-anchor="middle" font-size="11" fill="#000000">để thanh toán đơn hàng</text>
+  <ellipse cx="1310" cy="414" rx="53" ry="24" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="1310" y="418" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">CANCELLED</text>
+  <rect x="1695" y="385" width="180" height="60" rx="8" ry="8" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="1785" y="411.75" text-anchor="middle" font-size="11" fill="#000000">Nhận hàng, Kiểm tra thiết bị</text>
+  <text x="1785" y="426.25" text-anchor="middle" font-size="11" fill="#000000">&amp; Thanh toán (COD / Tại quầy)</text>
+  <ellipse cx="2187.5" cy="415" rx="52.5" ry="24" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="2187.5" y="419" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">COMPLETED</text>
+  <rect x="355" y="635" width="160" height="60" rx="8" ry="8" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="435" y="661.75" text-anchor="middle" font-size="11" fill="#000000">Kiểm tra tồn kho khả dụng</text>
+  <text x="435" y="676.25" text-anchor="middle" font-size="11" fill="#000000">của giỏ hàng Online</text>
+  <rect x="545" y="635" width="175" height="60" rx="8" ry="8" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="632.5" y="661.75" text-anchor="middle" font-size="11" fill="#000000">Tạo đơn Online &quot;Chờ xác nhận&quot;</text>
+  <text x="632.5" y="676.25" text-anchor="middle" font-size="11" fill="#000000">(Chưa giữ tồn kho)</text>
+  <polygon points="810,623 870,665 810,707 750,665" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="810" y="661.75" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">Phương thức</text>
+  <text x="810" y="676.25" text-anchor="middle" font-size="11" font-weight="bold" fill="#000000">thanh toán?</text>
+  <rect x="955" y="635" width="170" height="60" rx="8" ry="8" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="1040" y="661.75" text-anchor="middle" font-size="11" fill="#000000">Đồng bộ PayOS &amp; Cập nhật</text>
+  <text x="1040" y="676.25" text-anchor="middle" font-size="11" fill="#000000">&quot;Đã thanh toán&quot; (PAID)</text>
+  <rect x="1215" y="635" width="190" height="62" rx="8" ry="8" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="1310" y="662.75" text-anchor="middle" font-size="11" fill="#000000">Cập nhật đơn &quot;Đã hủy&quot; (CANCELLED)</text>
+  <text x="1310" y="677.25" text-anchor="middle" font-size="11" fill="#000000">&amp; Tạo hoàn tiền (nếu đã TT PayOS)</text>
+  <rect x="1455" y="631" width="195" height="70" rx="8" ry="8" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="1552.5" y="662.75" text-anchor="middle" font-size="11" fill="#000000">Giữ tồn kho (reserveStock)</text>
+  <text x="1552.5" y="677.25" text-anchor="middle" font-size="11" fill="#000000">&amp; Lưu đơn &quot;Chờ giao hàng&quot;</text>
+  <rect x="1925" y="631" width="195" height="70" rx="8" ry="8" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+  <text x="2022.5" y="662.75" text-anchor="middle" font-size="11" fill="#000000">Xác nhận &quot;Đã thanh toán&quot; (PAID) &amp;</text>
+  <text x="2022.5" y="677.25" text-anchor="middle" font-size="11" fill="#000000">Tự động chuyển &quot;Đã nhận hàng&quot;</text>
+</svg>

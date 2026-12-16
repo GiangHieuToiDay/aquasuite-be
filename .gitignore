@@ -60,6 +60,9 @@ Desktop.ini
 ### Claude Code ###
 .claude/
 
+### Graphify shared local knowledge graph ###
+graphify-out/
+
 # Local environment files
 .env
 .env.*
@@ -101,3 +104,4 @@ secrets.json
 
 # Workflow plans/reviews/handoffs must remain visible to Git (see AGENTS.md).
 .agent/
+/uploads/delivery-photos/

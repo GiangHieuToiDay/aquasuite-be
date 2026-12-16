@@ -3,6 +3,10 @@ server:
   port: ${SERVER_PORT:8080}
 
 spring:
+  config:
+    import:
+      - optional:classpath:application-local.yml
+      - optional:file:./src/main/resources/application-local.yml
   servlet:
     multipart:
       max-file-size: 6MB
@@ -11,9 +15,9 @@ spring:
     name: aquasuite-be
 
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/aquasuite}
-    username: ${DB_USERNAME:postgres}
-    password: ${DB_PASSWORD:1234}
+    url: ${SPRING_DATASOURCE_URL:${DB_URL:jdbc:postgresql://localhost:5432/aquasuite}}
+    username: ${SPRING_DATASOURCE_USERNAME:${DB_USERNAME:postgres}}
+    password: ${SPRING_DATASOURCE_PASSWORD:${DB_PASSWORD:123}}
 
   jpa:
     hibernate:
@@ -34,6 +38,7 @@ spring:
     enabled: true
     baseline-on-migrate: true
     validate-on-migrate: false
+    out-of-order: true
     schemas: public
     locations: classpath:db/migration
 
@@ -68,6 +73,10 @@ aquasuite:
     environment: default
     auth-generation: 2
   iam:
+    twilio:
+      account-sid: ${TWILIO_ACCOUNT_SID:}
+      auth-token: ${TWILIO_AUTH_TOKEN:}
+      verify-service-sid: ${TWILIO_VERIFY_SERVICE_SID:}
     dev-seed:
       enabled: false
   security:
@@ -84,4 +93,20 @@ cloudinary:
   cloud-name: ${CLOUDINARY_CLOUD_NAME:}
   api-key: ${CLOUDINARY_API_KEY:}
   api-secret: ${CLOUDINARY_API_SECRET:}
+
+minio:
+  endpoint: ${MINIO_ENDPOINT:}
+  access-key: ${MINIO_ACCESS_KEY:}
+  secret-key: ${MINIO_SECRET_KEY:}
+  bucket: ${MINIO_BUCKET:aquasuite-private}
+
+payos:
+  base-url: ${PAYOS_BASE_URL:https://api-merchant.payos.vn}
+  client-id: ${PAYOS_CLIENT_ID:}
+  api-key: ${PAYOS_API_KEY:}
+  checksum-key: ${PAYOS_CHECKSUM_KEY:}
+  return-url: ${PAYOS_RETURN_URL:http://localhost:5173/checkout/result}
+  cancel-url: ${PAYOS_CANCEL_URL:http://localhost:5173/checkout/result}
+  override-amount: ${PAYOS_OVERRIDE_AMOUNT:}
+
 

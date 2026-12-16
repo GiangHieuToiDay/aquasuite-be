@@ -1,0 +1,51 @@
+name: BE CD
+
+on:
+  workflow_run:
+    workflows: ["BE CI"]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: deploy-aquasuite
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Copy compose file
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USERNAME }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          source: deploy/docker-compose.prod.yml
+          target: ~/aquasuite-deploy
+          strip_components: 1
+
+      - name: Deploy backend
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USERNAME }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          script: |
+            set -e
+            cd ~/aquasuite-deploy
+            mv -f docker-compose.prod.yml docker-compose.yml
+            sed -i "s/^BE_TAG=.*/BE_TAG=${{ github.event.workflow_run.head_sha }}/" .env
+            docker compose pull backend
+            docker compose up -d postgres redis minio backend
+            docker image prune -f
+            for i in $(seq 1 36); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/v1/ || true)
+              if [ "$code" != "000" ]; then echo "Backend is up (HTTP $code)"; exit 0; fi
+              sleep 5
+            done
+            echo "Backend did not start in 3 minutes"; docker compose logs --tail=150 backend; exit 1

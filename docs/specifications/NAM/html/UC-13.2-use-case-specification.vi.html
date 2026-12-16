@@ -1,0 +1,30 @@
+<meta charset="utf-8"><style>table{border-collapse:collapse;width:100%;font-family:Arial;font-size:11pt;margin-bottom:24px}td,th{border:1px solid #000;padding:6px;vertical-align:top}td.l{width:14%}</style>
+<h3>UC-13.2 – Ghi nhận phiếu thu thanh toán do nhân viên thực hiện (Record Staff-Assisted Payment Receipt)</h3>
+<table>
+<tr><td class="l">Tác nhân chính</td><td>Nhân viên bán hàng, Chủ cửa hàng</td><td class="l">Tác nhân phụ</td><td>Không có</td></tr>
+<tr><td class="l">Người tạo</td><td>Pham Van Nam</td><td class="l">Ngày tạo</td><td>24/11/2026</td></tr>
+<tr><td class="l">Mô tả</td><td colspan="3">Là nhân viên có quyền thu tiền, tôi muốn ghi nhận khoản khách đã trả cho đơn (tiền mặt đã nhận hoặc chuyển khoản khách báo), để số đã thu và số còn phải trả luôn đúng và khoản chuyển khoản được kế toán xác minh sau.</td></tr>
+<tr><td class="l">Điều kiện tiên quyết</td><td colspan="3">1. Người dùng đã đăng nhập với vai trò Nhân viên bán hàng hoặc Chủ cửa hàng.<br>2. Đơn không bị hủy và còn phải trả lớn hơn 0.</td></tr>
+<tr><td class="l">Luồng chính</td><td colspan="3"><b>Ghi nhận khoản thanh toán</b><br>1. Người dùng mở chi tiết đơn hàng.<br>2. Hệ thống hiển thị "Thanh toán theo tiến độ" với số đã xác minh, đang chờ, còn phải trả và lịch sử thanh toán.<br>3. Người dùng chọn "Ghi nhận thanh toán".<br>4. Hệ thống hiển thị hộp thoại: phương thức ("Tiền mặt" hoặc "Chuyển khoản" kèm mã tham chiếu tùy chọn), số tiền và ghi chú.<br>5. Người dùng nhập khoản thanh toán và chọn "Tiếp tục".<br>6. Hệ thống kiểm tra số tiền lớn hơn 0 và không vượt số còn phải trả (GBR-PY-02), rồi hiển thị "Xác nhận ghi nhận".<br>7. Người dùng chọn "Xác nhận ghi nhận".<br>8. Hệ thống ghi nhận: tiền mặt là "Đã xác minh" và cộng vào số đã thu (GBR-PY-03); chuyển khoản là "Chờ xác minh" (GBR-PY-04). Hệ thống hiển thị “Đã ghi nhận \&lt;số tiền\&gt; tiền mặt (đã xác minh).” hoặc “Đã ghi nhận \&lt;số tiền\&gt; chuyển khoản, chờ kế toán xác minh.” Use case kết thúc.</td></tr>
+<tr><td class="l">Luồng thay thế</td><td colspan="3"><b>Bước 3_Không được ghi nhận</b><br>1. Nếu đơn đã trả đủ hoặc không ở trạng thái nhận thanh toán, nút "Ghi nhận thanh toán" bị khóa với gợi ý "Đơn đã thanh toán đủ" hoặc "Đơn không ở trạng thái nhận thanh toán" (GBR-PY-01). Use case kết thúc.<br><br><b>Bước 7_Quay lại sửa hoặc hủy</b><br>1. Người dùng chọn "Quay lại chỉnh sửa" (quay lại bước 5) hoặc đóng hộp thoại (không ghi nhận gì; use case kết thúc).<br><br><b>Bước 7_Gửi trùng yêu cầu</b><br>1. Nếu cùng một yêu cầu được gửi hai lần, hệ thống trả lại khoản đã ghi và không ghi thêm.</td></tr>
+<tr><td class="l">Luồng ngoại lệ</td><td colspan="3"><b>Bước 1_Không có quyền</b><br>1. Nếu người dùng không phải Nhân viên bán hàng hoặc Chủ cửa hàng, hệ thống hiển thị “Bạn không có quyền thực hiện thao tác này” (GBR-PY-05). Use case kết thúc.<br><br><b>Bước 2_Không tải được thông tin thanh toán</b><br>1. Hệ thống hiển thị “Không tải được thông tin thanh toán của đơn.” Người dùng tải lại trang.<br><br><b>Bước 6_Số tiền không hợp lệ</b><br>1. Hộp thoại hiển thị “Số tiền phải lớn hơn 0.” hoặc “Số tiền vượt số còn phải trả (\&lt;số tiền\&gt;).” Quay lại bước 5.<br><br><b>Bước 8_Không ghi nhận được</b><br>1. Nếu đơn đã thay đổi trong lúc nhập (bị hủy, không tìm thấy hoặc khoản khác làm giảm số còn phải trả), hệ thống không ghi nhận và hiển thị “Đơn hàng không thể nhận thanh toán”, “Không tìm thấy đơn hàng” hoặc “Số tiền vượt số còn phải trả” (GBR-PY-01, GBR-PY-02). Quay lại bước 3.</td></tr>
+<tr><td class="l">Hậu điều kiện</td><td colspan="3">1. Một khoản thanh toán mới được lưu với phương thức, số tiền, người ghi và thời gian.<br>2. Tiền mặt là "Đã xác minh" và được tính ngay; chuyển khoản là "Chờ xác minh" và chỉ được tính sau UC-13.1.<br>3. Nếu thao tác lỗi hoặc bị hủy, không có gì được lưu.</td></tr>
+</table>
+<h4>Quy tắc nghiệp vụ</h4>
+<table>
+<tr><th>GBR-ID</th><th>Nội dung quy tắc</th><th>Áp dụng cho</th><th>Lý do</th><th>Thực thi bởi</th></tr>
+<tr><td><b>GBR-PY-01</b></td><td>Chỉ ghi nhận thanh toán cho đơn tồn tại, không bị hủy và có tổng tiền lớn hơn 0.</td><td>UC-13.2 (bước 3, bước 8)</td><td>Không thu tiền cho đơn không hợp lệ.</td><td>Hệ thống (dịch vụ thanh toán)</td></tr>
+<tr><td><b>GBR-PY-02</b></td><td>Số tiền không vượt số còn phải trả (tổng đơn − khoản đã xác minh − COD đang chờ).</td><td>UC-13.2 (bước 6, bước 8)</td><td>Không thu vượt.</td><td>Hệ thống (dịch vụ thanh toán)</td></tr>
+<tr><td><b>GBR-PY-03</b></td><td>Tiền mặt là "Đã xác minh" ngay: cộng vào số đã thu, cập nhật trạng thái thanh toán (Một phần / Đủ) và phân bổ vào hóa đơn cũ nhất còn nợ.</td><td>UC-13.2 (bước 8)</td><td>Tiền mặt đã cầm trong tay.</td><td>Hệ thống (dịch vụ thanh toán)</td></tr>
+<tr><td><b>GBR-PY-04</b></td><td>Chuyển khoản là "Chờ xác minh" và chưa được tính cho đến khi Kế toán xác minh (UC-13.1).</td><td>UC-13.2 (bước 8)</td><td>Không tự kiểm tra được ngân hàng.</td><td>Hệ thống (dịch vụ thanh toán)</td></tr>
+<tr><td><b>GBR-PY-05</b></td><td>Chỉ Nhân viên bán hàng và Chủ cửa hàng được ghi nhận thanh toán; Kế toán chỉ xem.</td><td>UC-13.2 (bước 1)</td><td>Tách việc thu tiền và xác minh.</td><td>Hệ thống (kiểm tra vai trò)</td></tr>
+</table>
+<h4>Ngoài phạm vi (code hiện tại chưa hỗ trợ hoặc thuộc use case khác)</h4>
+<table>
+<tr><th>Nội dung</th><th>Ghi chú</th></tr>
+<tr><td>Xác minh hoặc từ chối khoản chuyển khoản đang chờ</td><td>Thuộc use case xác minh chuyển khoản do kế toán thực hiện</td></tr>
+<tr><td>Phân bổ khoản thu vào hóa đơn điện tử theo đợt</td><td>Thuộc use case phân bổ thanh toán; ở đây chỉ tự phân bổ tiền mặt đã xác minh</td></tr>
+<tr><td>Thu thanh toán trực tuyến (cổng thanh toán), thu hộ khi giao hàng (COD)</td><td>Là các use case riêng</td></tr>
+<tr><td>Tải lên và xem chứng từ chuyển khoản</td><td>Có trên màn hình đơn nhưng là thao tác bổ sung riêng, ngoài luồng ghi nhận</td></tr>
+<tr><td>Sửa, xóa hoặc đảo khoản thu đã ghi; hoàn tiền</td><td>Chưa có trong hệ thống</td></tr>
+</table>

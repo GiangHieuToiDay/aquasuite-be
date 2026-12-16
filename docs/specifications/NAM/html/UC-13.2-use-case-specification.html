@@ -1,0 +1,30 @@
+<meta charset="utf-8"><style>table{border-collapse:collapse;width:100%;font-family:Arial;font-size:11pt;margin-bottom:24px}td,th{border:1px solid #000;padding:6px;vertical-align:top}td.l{width:14%}</style>
+<h3>UC-13.2 – Record Staff-Assisted Payment Receipt</h3>
+<table>
+<tr><td class="l">Primary Actors</td><td>Sales Staff, Shop Owner</td><td class="l">Secondary Actors</td><td>None</td></tr>
+<tr><td class="l">Created By</td><td>Pham Van Nam</td><td class="l">Created Date</td><td>24/11/2026</td></tr>
+<tr><td class="l">Description</td><td colspan="3">As a staff member allowed to collect money, I want to record a payment for an order (cash received or a bank transfer declared by the customer), so that the collected amount and remaining balance stay correct and transfers are verified by an accountant later.</td></tr>
+<tr><td class="l">Preconditions</td><td colspan="3">1. The user is logged in with the Sales Staff or Shop Owner role.<br>2. The order is not cancelled and has a remaining balance greater than 0.</td></tr>
+<tr><td class="l">Normal Flow</td><td colspan="3"><b>Record a payment</b><br>1. The user opens the order details.<br>2. The system displays "Thanh toán theo tiến độ" with the verified, pending and remaining amounts and the payment history.<br>3. The user chooses "Ghi nhận thanh toán".<br>4. The system displays the dialog: method ("Tiền mặt" or "Chuyển khoản" with an optional reference), amount and note.<br>5. The user enters the payment and chooses "Tiếp tục".<br>6. The system checks that the amount is greater than 0 and not above the remaining balance (GBR-PY-02) and displays "Xác nhận ghi nhận".<br>7. The user chooses "Xác nhận ghi nhận".<br>8. The system records the receipt: cash as "Đã xác minh" and added to the paid amount (GBR-PY-03); a bank transfer as "Chờ xác minh" (GBR-PY-04). It displays “Đã ghi nhận \&lt;số tiền\&gt; tiền mặt (đã xác minh).” or “Đã ghi nhận \&lt;số tiền\&gt; chuyển khoản, chờ kế toán xác minh.” The use case ends.</td></tr>
+<tr><td class="l">Alternative Flows</td><td colspan="3"><b>Step 3_Payment not allowed</b><br>1. If the order is fully paid or not in a payable status, "Ghi nhận thanh toán" is disabled with the hint "Đơn đã thanh toán đủ" or "Đơn không ở trạng thái nhận thanh toán" (GBR-PY-01). The use case ends.<br><br><b>Step 7_Back to edit or cancel</b><br>1. The user chooses "Quay lại chỉnh sửa" (return to step 5) or closes the dialog (nothing is recorded; the use case ends).<br><br><b>Step 7_Same request sent again</b><br>1. If the same request is sent twice, the system returns the existing receipt and records nothing new.</td></tr>
+<tr><td class="l">Exception Flow</td><td colspan="3"><b>Step 1_No permission</b><br>1. If the user is not Sales Staff or Shop Owner, the system displays “Bạn không có quyền thực hiện thao tác này” (GBR-PY-05). The use case ends.<br><br><b>Step 2_Payment information cannot be loaded</b><br>1. The system displays “Không tải được thông tin thanh toán của đơn.” The user reloads the page.<br><br><b>Step 6_Invalid amount</b><br>1. The dialog displays “Số tiền phải lớn hơn 0.” or “Số tiền vượt số còn phải trả (\&lt;số tiền\&gt;).” Return to step 5.<br><br><b>Step 8_Payment cannot be recorded</b><br>1. If the order changed meanwhile (cancelled, not found or another receipt reduced the balance), the system records nothing and displays “Đơn hàng không thể nhận thanh toán”, “Không tìm thấy đơn hàng” or “Số tiền vượt số còn phải trả” (GBR-PY-01, GBR-PY-02). Return to step 3.</td></tr>
+<tr><td class="l">Postconditions</td><td colspan="3">1. A new receipt is saved with the method, amount, recorder and time.<br>2. Cash is "Đã xác minh" and counted immediately; a bank transfer is "Chờ xác minh" and counted only after UC-13.1.<br>3. If the action fails or is cancelled, nothing is saved.</td></tr>
+</table>
+<h4>Business Rules</h4>
+<table>
+<tr><th>GBR-ID</th><th>Rule Statement</th><th>Applies To</th><th>Rationale</th><th>Enforced By</th></tr>
+<tr><td><b>GBR-PY-01</b></td><td>A payment can be recorded only for an existing, non-cancelled order with a total greater than 0.</td><td>UC-13.2 (step 3, step 8)</td><td>No collection for invalid orders.</td><td>System (payment service)</td></tr>
+<tr><td><b>GBR-PY-02</b></td><td>The amount cannot exceed the remaining balance (order total − verified receipts − pending COD).</td><td>UC-13.2 (step 6, step 8)</td><td>No over-collection.</td><td>System (payment service)</td></tr>
+<tr><td><b>GBR-PY-03</b></td><td>Cash is "Đã xác minh" immediately: it is added to the paid amount, updates the payment status (Partially / Fully paid) and is allocated to the oldest eligible invoices.</td><td>UC-13.2 (step 8)</td><td>Cash is already in hand.</td><td>System (payment service)</td></tr>
+<tr><td><b>GBR-PY-04</b></td><td>A bank transfer is "Chờ xác minh" and is not counted until an accountant verifies it (UC-13.1).</td><td>UC-13.2 (step 8)</td><td>The bank cannot be checked automatically.</td><td>System (payment service)</td></tr>
+<tr><td><b>GBR-PY-05</b></td><td>Only Sales Staff and the Shop Owner can record payments; an Accountant can only view them.</td><td>UC-13.2 (step 1)</td><td>Separate collecting from verifying.</td><td>System (role check)</td></tr>
+</table>
+<h4>Out of Scope (not supported by the current code or covered by another use case)</h4>
+<table>
+<tr><th>Item</th><th>Note</th></tr>
+<tr><td>Verifying or rejecting a pending bank transfer</td><td>Covered by the bank transfer verification use case performed by an accountant</td></tr>
+<tr><td>Allocating receipts to staged electronic invoices</td><td>Covered by the payment allocation use case; here only verified cash is allocated automatically</td></tr>
+<tr><td>Online payment (payment gateway) and cash on delivery (COD)</td><td>Separate use cases</td></tr>
+<tr><td>Uploading and viewing the bank transfer proof</td><td>Available on the order screen but a separate additional action outside the recording flow</td></tr>
+<tr><td>Editing, deleting or reversing a recorded receipt; refunds</td><td>Not available in the system</td></tr>
+</table>

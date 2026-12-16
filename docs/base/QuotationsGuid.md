@@ -92,9 +92,9 @@ Khi chuyển Báo giá thành Đơn hàng (`Order`), bảng `public.orders` nh�
 Hệ thống đã triển khai đầy đủ logic chuyển đổi trong `SalesOrderService`. Bạn chỉ cần inject service và gọi:
 
 ```java
-package com.aquasuite.ims.module.sales.internal.service;
+package com.aquasuite.ims.service.sales;
 
-import com.aquasuite.ims.module.sales.internal.payload.response.SalesOrderDetailResponse;
+import com.aquasuite.ims.dto.sales.response.SalesOrderDetailResponse;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import java.util.UUID;
@@ -119,12 +119,12 @@ public class OrderCheckoutService {
 Nếu bạn muốn tự viết luồng xử lý hoặc cần đọc dữ liệu để đối soát công nợ:
 
 ```java
-package com.aquasuite.ims.module.sales.example;
+package com.aquasuite.ims.service.sales.example;
 
-import com.aquasuite.ims.module.sales.internal.entity.Quotation;
-import com.aquasuite.ims.module.sales.internal.entity.QuotationPaymentMilestone;
-import com.aquasuite.ims.module.sales.internal.repository.QuotationRepository;
-import com.aquasuite.ims.module.sales.internal.repository.QuotationPaymentMilestoneRepository;
+import com.aquasuite.ims.entity.sales.Quotation;
+import com.aquasuite.ims.entity.sales.QuotationPaymentMilestone;
+import com.aquasuite.ims.repository.sales.QuotationRepository;
+import com.aquasuite.ims.repository.sales.QuotationPaymentMilestoneRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 

@@ -1,0 +1,29 @@
+<meta charset="utf-8"><style>table{border-collapse:collapse;width:100%;font-family:Arial;font-size:11pt;margin-bottom:24px}td,th{border:1px solid #000;padding:6px;vertical-align:top}td.l{width:14%}</style>
+<h3>UC-16.1 – Tra cứu tồn kho (Look up Inventory)</h3>
+<table>
+<tr><td class="l">Tác nhân chính</td><td>Chủ cửa hàng, Kế toán</td><td class="l">Tác nhân phụ</td><td>Không có</td></tr>
+<tr><td class="l">Người tạo</td><td>Pham Van Nam</td><td class="l">Ngày tạo</td><td>24/11/2026</td></tr>
+<tr><td class="l">Mô tả</td><td colspan="3">Là Chủ cửa hàng hoặc Kế toán, tôi muốn tra cứu tồn kho thời gian thực của từng SKU, tìm hàng sắp hết và xem lịch sử kho của một SKU, để biết hàng nào còn bán được và hàng nào cần đặt thêm. Use case không làm thay đổi tồn kho.</td></tr>
+<tr><td class="l">Điều kiện tiên quyết</td><td colspan="3">1. Người dùng đã đăng nhập với vai trò Chủ cửa hàng hoặc Kế toán.</td></tr>
+<tr><td class="l">Luồng chính</td><td colspan="3"><b>Tra cứu tồn kho</b><br>1. Người dùng mở trang Quản lý Tồn kho.<br>2. Hệ thống hiển thị các SKU (10 dòng mỗi trang) với Tồn thực tế, Đang giữ, Khả dụng, Đang về (PO), Ngưỡng min, Trạng thái và các thao tác.<br>3. Người dùng tìm theo tên sản phẩm hoặc mã SKU, lọc theo trạng thái hoặc chọn "Chỉ hàng tồn thấp".<br>4. Hệ thống hiển thị các SKU phù hợp kèm tồn khả dụng và trạng thái (GBR-IV-01, GBR-IV-02).<br>5. Người dùng chọn "Chi tiết" trên một SKU.<br>6. Hệ thống hiển thị số lượng của SKU và 20 biến động kho gần nhất, hoặc “Chưa có biến động tồn kho nào.” Use case kết thúc.</td></tr>
+<tr><td class="l">Luồng thay thế</td><td colspan="3"><b>Bước 4_Chuyển sang lập đơn mua hàng</b><br>1. Trên SKU "Sắp hết" hoặc "Hết hàng", người dùng chọn "Đặt mua" (hoặc "Đặt thêm" khi đã có hàng đang về).<br>2. Hệ thống mở màn hình tạo đơn mua hàng với SKU, số lượng gợi ý và nhà cung cấp ưu tiên được điền sẵn (GBR-IV-05). Đơn mua chỉ được tạo khi người dùng lưu. Use case kết thúc.</td></tr>
+<tr><td class="l">Luồng ngoại lệ</td><td colspan="3"><b>Bước 1_Không có quyền</b><br>1. Nếu người dùng không phải Chủ cửa hàng hoặc Kế toán, hệ thống hiển thị “Bạn không có quyền thực hiện thao tác này” và không hiển thị dữ liệu tồn kho. Use case kết thúc.<br><br><b>Bước 4_Không có kết quả</b><br>1. Hệ thống hiển thị “Không tìm thấy SKU phù hợp.” Người dùng chọn "Đặt lại". Quay lại bước 2.</td></tr>
+<tr><td class="l">Hậu điều kiện</td><td colspan="3">1. Danh sách tồn kho hoặc chi tiết SKU được hiển thị.<br>2. Không thay đổi số lượng tồn hay ngưỡng.</td></tr>
+</table>
+<h4>Quy tắc nghiệp vụ</h4>
+<table>
+<tr><th>GBR-ID</th><th>Nội dung quy tắc</th><th>Áp dụng cho</th><th>Lý do</th><th>Thực thi bởi</th></tr>
+<tr><td><b>GBR-IV-01</b></td><td>Tồn khả dụng = Tồn thực tế − Số đang giữ.</td><td>UC-16.1 (bước 4, bước 6)</td><td>Hàng đã giữ không được bán lại.</td><td>Hệ thống (dịch vụ tồn kho)</td></tr>
+<tr><td><b>GBR-IV-02</b></td><td>Trạng thái: "Hết hàng" khi khả dụng ≤ 0; "Sắp hết" khi ngưỡng tối thiểu &gt; 0 và khả dụng ≤ ngưỡng; còn lại là "Còn hàng". Ngưỡng tối thiểu 0 là không theo dõi.</td><td>UC-16.1 (bước 3, bước 4)</td><td>Thấy ngay hàng cần nhập.</td><td>Hệ thống (dịch vụ tồn kho)</td></tr>
+<tr><td><b>GBR-IV-05</b></td><td>Đơn mua được điền sẵn SKU, nhà cung cấp đang hoạt động cung cấp đủ các SKU đã chọn (nếu có) và số lượng gợi ý = ngưỡng tối đa (hoặc tối thiểu) − khả dụng − đang về, tối thiểu 1, làm tròn theo đơn vị. Người dùng quyết định đơn cuối cùng.</td><td>UC-16.1 ("Bước 4_Chuyển sang lập đơn mua hàng")</td><td>Nhập hàng nhanh, không đặt trùng.</td><td>Hệ thống (dịch vụ đơn mua)</td></tr>
+</table>
+<h4>Ngoài phạm vi (code hiện tại chưa hỗ trợ hoặc thuộc use case khác)</h4>
+<table>
+<tr><th>Nội dung</th><th>Ghi chú</th></tr>
+<tr><td>Cấu hình ngưỡng tối thiểu, tối đa của SKU</td><td>Thuộc UC-16.2 (nút "Ngưỡng" chỉ dành cho Chủ cửa hàng)</td></tr>
+<tr><td>Tạo, sửa và xác nhận đơn mua hàng</td><td>Thuộc use case quản lý đơn mua hàng; UC-16.1 chỉ chuyển ngữ cảnh và điền sẵn dữ liệu khởi tạo</td></tr>
+<tr><td>Điều chỉnh tồn kho thủ công, kiểm kê</td><td>Là các use case riêng</td></tr>
+<tr><td>Xem chi tiết các lượt giữ hàng của SKU</td><td>Thuộc use case quản lý giữ hàng</td></tr>
+<tr><td>Tra cứu theo nhiều kho</td><td>Hệ thống hiện chỉ có một kho chính</td></tr>
+<tr><td>Xuất danh sách tồn kho ra file</td><td>Chưa có</td></tr>
+</table>

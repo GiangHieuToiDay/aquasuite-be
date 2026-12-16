@@ -1,45 +1,44 @@
-# Module Contracts and Integration Conventions
+# Domain Contracts and Integration Conventions
 
 ## Purpose and Scope
 
-Tài liệu này quy định các tiêu chuẩn kỹ thuật khi thiết kế và hiện thực hóa các hợp đồng giao tiếp giữa các feature trong hệ thống AquaSuite. Giao tiếp giữa các module bao gồm hai hình thức chính: **Synchronous Java API** (gọi hàm trực tiếp qua Interface) và **Domain Events** (giao tiếp tách rời hướng tới tính nhất quán sau cùng - eventual consistency).
+Tài liệu này quy định các tiêu chuẩn kỹ thuật khi thiết kế và hiện thực hóa giao tiếp giữa các domain nghiệp vụ trong kiến trúc 3 tầng phân nhóm theo domain của AquaSuite (`com.aquasuite.ims.<layer>.<domain>`). Giao tiếp giữa các domain bao gồm hai hình thức chính: **Synchronous Service Call** (gọi qua Service interface / Integration adapter) và **Domain Events** (giao tiếp tách rời qua Spring Application Events hướng tới tính nhất quán sau cùng - eventual consistency).
 
 ---
 
 ## Synchronous Contract Specification
 
-### Java API Design Rules
+### Service Interface & Integration Design Rules
 
 1. **Vị trí và Đóng gói**:
-   - Mọi Interface công khai phải được đặt trong package `com.aquasuite.ims.module.<module_name>.api`.
-   - Các DTO dùng làm tham số đầu vào (`Request`) hoặc kết quả trả về (`Response`) phải nằm trong `com.aquasuite.ims.module.<module_name>.api.dto`.
-   - Các class triển khai nội bộ phải nằm trong `com.aquasuite.ims.module.<module_name>.internal..`.
-   - **Tuyệt đối không** dùng JPA Entity làm kiểu dữ liệu tham số hoặc trả về trong public API.
+   - Service interface đặt tại `com.aquasuite.ims.service.<domain>` và implementation đặt tại `com.aquasuite.ims.service.<domain>.impl`.
+   - Các adapter tích hợp dịch vụ ngoài hoặc đóng gói tương tác chuyên biệt đặt tại `com.aquasuite.ims.integration.<domain>`.
+   - DTO dùng làm đầu vào (`Request`) hoặc kết quả trả về (`Response`) đặt tại `com.aquasuite.ims.dto.<domain>`.
+   - Mã lỗi nghiệp vụ đặt tại `com.aquasuite.ims.exception.<domain>` kế thừa `com.aquasuite.ims.exception.BaseErrorCode` và ném ra qua `com.aquasuite.ims.exception.AppException`.
+   - **Không dùng JPA Entity** làm kiểu trả về ra Controller và tránh truyền Entity xuyên domain khi một DTO hoặc scalar ID là đủ.
 2. **Nguyên tắc Thiết kế và Ranh giới Kiến trúc**:
-   - Giao diện được tối ưu hóa theo nhu cầu của Consumer, không phơi bày toàn bộ cấu trúc bảng dữ liệu bên trong.
-   - Luôn định nghĩa rõ ràng các mã ngoại lệ nghiệp vụ có thể ném ra (`AppException` với `BaseErrorCode`).
-   - Interface chỉ thực hiện các thao tác đọc dữ liệu hoặc các tác vụ ghi mang tính bắt buộc đồng bộ cao (như kiểm tra điều kiện tiên quyết).
-   - **Phân biệt giữa Java Visibility và Architectural Visibility**: Một số class hoặc method trong `.internal` có thể bắt buộc phải khai báo `public` trong mã nguồn Java do yêu cầu của Spring Bean lifecycle, CGLIB proxies, hoặc JPA runtime reflection. Tuy nhiên, về mặt kiến trúc, các type này hoàn toàn là private đối với các module khác. Cấm các module bên ngoài import bất kỳ type nào từ `.internal`.
-   - **Kiểm định Kiến trúc qua ArchUnit**: Dependency và kiểm tra có phạm vi `BundleCoreBoundaryTest` đã tồn tại trong workspace. Các API mới tiếp tục phải tuân thủ ranh giới module; kết quả test này không chứng nhận toàn bộ mã legacy. IAM chia sẻ danh tính UUID qua `iam/api/IamFacade`, không chia sẻ entity hoặc mock actor.
+   - Thiết kế phương thức theo nhu cầu nghiệp vụ của Caller, tránh phơi bày chi tiết lưu trữ nội bộ.
+   - Không tạo phụ thuộc vòng tròn (circular dependency) giữa hai Service thuộc hai domain khác nhau; khi cần đồng bộ hai chiều, tách một chiều sang Domain Event hoặc service điều phối riêng.
+   - **Cấm liên kết JPA ORM chéo domain**: Mọi liên kết dữ liệu giữa hai `@Entity` thuộc hai domain khác nhau chỉ lưu bằng scalar ID (`UUID`, `Long`, `String`).
+   - **Kiểm định Kiến trúc qua ArchUnit**: `com.aquasuite.ims.architecture.ThreeLayerArchitectureTest` kiểm tra tự động 7 luật ranh giới tầng, cấm liên kết ORM chéo domain và cấm tham chiếu tới package legacy `com.aquasuite.ims.module..` / `com.aquasuite.ims.share..`.
 
-### Synchronous Interface Template
+### Synchronous Service Template
 
 ```java
-package com.aquasuite.ims.module.sample.api;
+package com.aquasuite.ims.service.sample;
 
-// Template pseudocode minh họa - ngoại lệ kế thừa BaseErrorCode (hiện trạng: com.aquasuite.ims.share.exception.AppException)
-import com.aquasuite.ims.share.exception.AppException;
-import com.aquasuite.ims.module.sample.api.dto.SampleQueryRequest;
-import com.aquasuite.ims.module.sample.api.dto.SampleResponse;
+import com.aquasuite.ims.dto.sample.request.SampleQueryRequest;
+import com.aquasuite.ims.dto.sample.response.SampleResponse;
+import com.aquasuite.ims.exception.AppException;
 
 /**
- * Public Contract Interface mẫu cho Module Sample (Architecture Template).
- * Được hiện thực hóa bởi service trong package internal của Module Sample.
+ * Service Interface mẫu cho domain Sample.
+ * Được hiện thực hóa tại com.aquasuite.ims.service.sample.impl.
  */
-public interface SampleApi {
+public interface SampleService {
 
     /**
-     * Tra cứu dữ liệu mẫu phục vụ Consumer.
+     * Tra cứu dữ liệu mẫu phục vụ Caller.
      *
      * @param request Thông tin truy vấn tối thiểu
      * @return DTO kết quả đã được đóng gói
@@ -51,19 +50,19 @@ public interface SampleApi {
 
 ### Required Fields in Synchronous Contract Documentation
 
-Khi lập đặc tả cho một phương thức Java API giữa các module, bản đặc tả bắt buộc phải thể hiện các yếu tố sau:
+Khi lập đặc tả cho một hợp đồng giao tiếp đồng bộ giữa các domain, bản đặc tả cần thể hiện rõ:
 
 | Field Name | Description | Mandatory |
 |---|---|---|
-| **Contract Name** | Tên interface và tên phương thức | Yes |
-| **Caller / Consumer** | Tên module hoặc thành phần gọi hàm | Yes |
-| **Callee / Provider** | Module sở hữu và thực thi interface | Yes |
-| **Input Parameters** | DTO đầu vào, các trường bắt buộc, ràng buộc validation | Yes |
+| **Contract Name** | Tên Service interface và tên phương thức | Yes |
+| **Caller / Consumer** | Domain hoặc thành phần gọi hàm | Yes |
+| **Callee / Provider** | Domain sở hữu và thực thi service | Yes |
+| **Input Parameters** | DTO đầu vào hoặc scalar ID, ràng buộc validation | Yes |
 | **Return Value** | DTO trả về, giá trị nullability | Yes |
-| **Error Conditions** | Danh sách lỗi nghiệp vụ (`ErrorCode`), HTTP status tương ứng nếu nổi lên controller | Yes |
-| **Authorization Context** | Yêu cầu về quyền (`Permission`), ngữ cảnh người dùng hiện tại (`CurrentUser`) | Yes |
-| **Transaction Behavior** | Chế độ transaction (`SUPPORTS`, `REQUIRED`, hay Read-Only) | Yes |
-| **Versioning & Compatibility** | Chiến lược tương thích khi thay đổi DTO đầu vào/đầu ra | Yes |
+| **Error Conditions** | Danh sách lỗi nghiệp vụ (`BaseErrorCode`), HTTP status tương ứng nếu nổi lên controller | Yes |
+| **Authorization Context** | Yêu cầu về quyền (`Permission`), ngữ cảnh người dùng hiện tại (`AppUserDetails`) | Yes |
+| **Transaction Behavior** | Chế độ transaction (`SUPPORTS`, `REQUIRED`, hay `readOnly = true`) | Yes |
+| **Compatibility** | Tác động tương thích khi thay đổi DTO đầu vào/đầu ra | Yes |
 
 ---
 
@@ -72,27 +71,27 @@ Khi lập đặc tả cho một phương thức Java API giữa các module, b�
 ### Event Design Rules
 
 1. **Vị trí và Kiểu dữ liệu**:
-   - Tất cả Domain Events công khai phải được khai báo bằng Java `record` và đặt trong `com.aquasuite.ims.module.<module_name>.api.event`.
-   - Tên event phải ở thể quá khứ (Past Tense), ví dụ: `OrderConfirmedEvent`, `DeliveryBatchDispatchedEvent`.
+   - Domain Events được khai báo dưới `com.aquasuite.ims.event.<domain>` (ưu tiên dùng Java `record`).
+   - Tên event nên ở thể quá khứ (Past Tense), ví dụ: `DeliveryCompleted`, `OrderPaymentRecorded`, `SalesInvoiceIssuedEvent`, `LowStockAlertEvent`.
 2. **Payload tối thiểu (Minimal Payload)**:
-   - Event chỉ chứa các khóa định danh chính (`orderId`, `customerId`), dấu thời gian (`occurredAt`), và các thông tin cần thiết nhất cho tác vụ kế tiếp.
-   - Tránh nhồi nhét toàn bộ snapshot dữ liệu lớn hoặc thông tin nhạy cảm (như mật khẩu, dữ liệu thẻ) vào payload.
+   - Event chỉ chứa các khóa định danh chính (`orderId`, `customerId`, `actorId`), dấu thời gian (`occurredAt`), và dữ liệu tối thiểu cần thiết cho Consumer.
+   - Không đưa thông tin nhạy cảm (mật khẩu, token, secret) vào event payload.
 3. **Idempotency & Deduplication**:
-   - Mỗi event bắt buộc phải có một mã định danh duy nhất (`eventId` kiểu `UUID`) hoặc khóa nghiệp vụ kết hợp (`orderId` + `phase`) để Consumer kiểm tra trùng lặp trước khi xử lý.
+   - Consumer phải xử lý an toàn khi sự kiện bị phát lại (dựa trên `eventId`, idempotency key, hoặc kiểm tra trạng thái đích trước khi ghi).
 4. **Phân biệt Chế độ Luồng và Giai đoạn Transaction**:
-   - **Chế độ thực thi luồng**: Mặc định trong Spring Framework, Application Events chạy **đồng bộ trên cùng thread của Publisher**. Việc thực thi bất đồng bộ đa luồng (multi-threaded async) đòi hỏi cấu hình `TaskExecutor` và `@Async` riêng biệt.
-   - **Giai đoạn kích hoạt Transaction**: Annotation `@TransactionalEventListener(phase = AFTER_COMMIT)` chỉ bảo đảm listener chạy sau khi transaction nguồn commit thành công. Nó **không biến event thành hàng đợi tin nhắn bền vững (durable message queue)**. Do đó, nếu tiến trình gặp sự cố, event có thể bị mất nếu không có hàng đợi hoặc bảng outbox chuyên dụng.
+   - **Chế độ thực thi luồng**: Mặc định trong Spring Framework, Application Events chạy **đồng bộ trên cùng thread của Publisher**. Khi cần bất đồng bộ, dùng `@Async` theo cấu hình `com.aquasuite.ims.config.AsyncConfig`.
+   - **Giai đoạn kích hoạt Transaction**: `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` chỉ bảo đảm listener chạy sau khi transaction nguồn commit thành công; nó **không** biến event thành durable message queue. Với luồng quan trọng (như tự giữ hàng sau xác minh cọc), cần kết hợp trạng thái bền vững trong DB để có thể đối soát hoặc chạy lại.
 
 ### Domain Event Template
 
 ```java
-package com.aquasuite.ims.module.sample.api.event;
+package com.aquasuite.ims.event.sample;
 
 import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Public Domain Event phát ra khi một sự kiện nghiệp vụ trong Module Sample hoàn tất.
+ * Domain Event phát ra khi một sự kiện nghiệp vụ trong domain Sample hoàn tất.
  */
 public record SampleBusinessCompletedEvent(
         UUID eventId,
@@ -108,31 +107,31 @@ public record SampleBusinessCompletedEvent(
 
 ### Required Fields in Event Contract Documentation
 
-Mỗi Domain Event trong hệ thống khi được đặc tả bắt buộc phải có đầy đủ các thông tin:
+Mỗi Domain Event khi được đặc tả cần ghi rõ:
 
 | Field Name | Description | Mandatory |
 |---|---|---|
-| **Event Name** | Tên đầy đủ của Java Record | Yes |
-| **Publisher** | Module phát sự kiện | Yes |
-| **Expected Consumers** | Danh sách các module lắng nghe sự kiện này | Yes |
-| **Payload Attributes** | Danh sách các trường dữ liệu trong record, kiểu dữ liệu và ý nghĩa | Yes |
+| **Event Name** | Tên đầy đủ của Event record trong `com.aquasuite.ims.event.<domain>` | Yes |
+| **Publisher** | Domain phát sự kiện | Yes |
+| **Expected Consumers** | Danh sách listener trong `com.aquasuite.ims.listener.<domain>` | Yes |
+| **Payload Attributes** | Danh sách các trường dữ liệu, kiểu dữ liệu và ý nghĩa | Yes |
 | **Publish Timing** | Thời điểm chính xác sự kiện được bắn ra trong use case của Publisher | Yes |
 | **Transaction Phase** | Giai đoạn transaction kích hoạt (mặc định: `TransactionPhase.AFTER_COMMIT`) | Yes |
-| **Idempotency Key** | Trường dữ liệu được Consumer sử dụng để lọc bản tin trùng lặp | Yes |
-| **Retry & Replay Policy** | Chính sách thử lại khi Consumer gặp lỗi (Dead Letter, retry count, backoff) | Yes |
-| **Failure Observability** | Cách thức ghi log cảnh báo hoặc lưu bản ghi lỗi khi listener thất bại | Yes |
-| **Pending Business State** | Trạng thái nghiệp vụ của thực thể trong thời gian chờ các Consumer xử lý | Yes |
+| **Idempotency Key** | Khóa dùng để chống xử lý trùng lặp | Yes |
+| **Retry & Replay Policy** | Chính sách thử lại hoặc đối soát khi Consumer gặp lỗi | Yes |
+| **Failure Observability** | Cách thức ghi log cảnh báo hoặc lưu vết lỗi khi listener thất bại | Yes |
+| **Pending Business State** | Trạng thái nghiệp vụ của thực thể trong thời gian chờ Consumer xử lý | Yes |
 
 ---
 
 ## Event Listener Implementation Guidelines
 
-Do `@TransactionalEventListener(phase = AFTER_COMMIT)` kích hoạt sau khi transaction nguồn đã kết thúc, thread hiện tại không còn transaction đang hoạt động. Nếu Listener cần ghi dữ liệu vào database, nó bắt buộc phải tạo transaction mới:
+Listener đặt tại `com.aquasuite.ims.listener.<domain>`. Do `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` kích hoạt sau khi transaction nguồn đã kết thúc, thread hiện tại không còn transaction đang hoạt động. Nếu Listener cần ghi dữ liệu vào database, nó bắt buộc phải tạo transaction mới:
 
 ```java
-package com.aquasuite.ims.module.sample.internal.listener;
+package com.aquasuite.ims.listener.sample;
 
-import com.aquasuite.ims.module.sample.api.event.SampleBusinessCompletedEvent;
+import com.aquasuite.ims.event.sample.SampleBusinessCompletedEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -153,36 +152,20 @@ public class SampleEventListener {
 
         // 1. Kiểm tra tính Idempotent (Deduplication)
         // 2. Thực hiện cập nhật nghiệp vụ
-        // 3. Bắt ngoại lệ và ghi log lỗi vận hành nếu thất bại, tránh ném lỗi làm chết thread ngoài ý muốn
+        // 3. Bắt ngoại lệ và ghi log lỗi vận hành nếu thất bại, tránh làm ảnh hưởng luồng chính
     }
 }
 ```
 
 ---
 
-## Open Consistency Decision Gates
+## Active Event Flows in Codebase
 
-Các luồng nghiệp vụ phức tạp dưới đây chưa có đủ dữ liệu kiểm chứng và yêu cầu thống nhất nghiệp vụ để quyết định kiến trúc cứng; chúng được ghi nhận là các điểm quyết định đang mở (`TBD`):
+Một số luồng event chính đang chạy thực tế trong mã nguồn:
 
-### 1. Order Confirmation and Stock Reservation (`sales` <-> `inventory`)
-- **Tình huống**: Khách hàng ấn xác nhận đơn hàng (`Confirm Order`).
-- **Lựa chọn 1 (Atomic Transaction)**: `sales` gọi đồng bộ `inventory.reserveStock()` trong cùng một transaction. Ưu điểm: Không có nguy cơ bán vượt tồn kho (overselling). Nhược điểm: Phụ thuộc chặt chẽ giữa hai service, thời gian giữ lock dài.
-- **Lựa chọn 2 (Eventual Consistency / SAGA Choreography)**: `sales` phát `OrderConfirmedEvent` với trạng thái đơn `PENDING_RESERVATION`. `inventory` lắng nghe và trừ tồn kho, sau đó phát lại sự kiện kết quả (`StockReservedEvent` hoặc `StockReservationFailedEvent`).
-- **Trạng thái**: `TBD`. Quyết định thuộc về Lead Developer và Product Owner dựa trên kịch bản flash-sale / đồng bộ ca bán hàng tại quầy.
-
-### 2. Payment Status and Finance Synchronization (`finance` -> `sales`, `crm`)
-- **Tình huống**: Kế toán xác nhận phiếu thu tiền mặt hoặc hệ thống nhận webhook thanh toán VietQR thành công.
-- **Cơ chế đề xuất**: `finance` lưu chứng từ thanh toán và phát `OrderPaymentStatusChangedEvent`. `sales` lắng nghe sự kiện để cập nhật `paymentStatus` của đơn hàng.
-- **Xử lý rủi ro**: Trong trường hợp listener của `sales` gặp lỗi, bảng đối soát của `finance` vẫn là nguồn sự thật (Single Source of Truth). Cần một tiến trình kiểm tra định kỳ (reconciliation batch job) để đồng bộ trạng thái bị lệch.
-- **Trạng thái**: `TBD` chi tiết cơ chế batch reconciliation.
-
-### 3. Outbound Delivery and Serial Number Tracking (`fulfillment` -> `inventory`, `sales`)
-- **Tình huống**: Kho xuất một đợt hàng có chứa sản phẩm quản lý số Serial (`isSerialTracked = true`).
-- **Cơ chế đề xuất**: `fulfillment` phát `DeliveryBatchDispatchedEvent` để `inventory` trừ số lượng thực tế (`physicalQty`) và giải phóng lượng đặt trước (`reservedQty`).
-- **Trạng thái**: `TBD` về cơ chế rollback khi đơn hàng bị Shipper hoàn trả do không giao được đến tay người nhận.
-
-### 4. Warranty Activation on Delivery (`fulfillment` -> `servicedesk`)
-- **Tình huống**: Shipper giao hàng thành công, kích hoạt sổ bảo hành điện tử.
-- **Cơ chế đề xuất**: Sự kiện `DeliveryBatchCompletedEvent` mang theo danh sách Serial numbers. `servicedesk` lắng nghe và tạo `WarrantyRecord`.
-- **Rủi ro**: Nếu việc tạo sổ bảo hành thất bại do lỗi hệ thống, đơn hàng vẫn phải được ghi nhận là giao thành công. Cần bảng hàng đợi công việc chờ xử lý (Outbox / Dead Letter Table) trong `servicedesk`.
-- **Trạng thái**: `TBD` đặc tả bảng lưu vết công việc bảo hành chờ retry.
+1. **Order Completion (`fulfillment` -> `sales`)**: `DeliveryCompleted` -> `OrderCompletionListener` kiểm tra điều kiện giao đủ và thanh toán đủ để tự động hoàn tất đơn hàng.
+2. **Deposit Reservation on Payment (`sales` / `finance` -> `sales`)**: `OrderPaymentRecorded` -> `DepositReservationPaymentListener` kích hoạt hàng đợi phân bổ/giữ hàng cho đơn có yêu cầu cọc giữ hàng.
+3. **Electronic Invoice Allocation (`sales` -> `finance`)**: `ElectronicInvoiceLinkedEvent` -> `ElectronicInvoiceAllocationListener` xử lý liên kết phân bổ thanh toán.
+4. **Order Modification Notification (`sales` -> `sales`)**: `OrderModificationResultEmailRequestedEvent` -> `OrderModificationResultEmailListener` gửi email kết quả duyệt yêu cầu sửa/hủy đơn.
+5. **Inventory Import & Low Stock (`catalog` / `inventory` -> `inventory`)**: `VariantsBulkImportedEvent` -> `InventoryImportEventListener`; `LowStockAlertEvent` -> `LowStockAlertListener`.
+6. **Audit Trail (`iam`, `catalog`, `crm`, `finance`, `inventory`, `sales`, `servicedesk` -> `audit`)**: Các `*AuditEvent` / `*ChangedEvent` -> `com.aquasuite.ims.listener.audit.*`.
