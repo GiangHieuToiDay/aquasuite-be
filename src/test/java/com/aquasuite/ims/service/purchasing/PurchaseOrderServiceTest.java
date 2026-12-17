@@ -105,7 +105,8 @@ class PurchaseOrderServiceTest {
                 iamApi,
                 poCodeGenerator,
                 calculator,
-                pdfService
+                pdfService, mock(com.aquasuite.ims.repository.audit.AuditLogRepository.class),
+                new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
         );
 
         supplierId = UUID.randomUUID();
@@ -401,7 +402,7 @@ class PurchaseOrderServiceTest {
         when(catalogApi.getSkuSummaries(List.of(variantId1))).thenReturn(Map.of(variantId1, skuDto1));
         when(purchaseOrderRepository.save(any(PurchaseOrder.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        PurchaseOrderResponse response = purchaseOrderService.confirmPurchaseOrder(poId);
+        PurchaseOrderResponse response = purchaseOrderService.confirmPurchaseOrder(poId, List.of(productId1));
 
         assertNotNull(response);
         assertEquals(PurchaseOrderStatus.CONFIRMED, response.getStatus());
@@ -431,7 +432,7 @@ class PurchaseOrderServiceTest {
         when(purchaseOrderRepository.findById(poId)).thenReturn(Optional.of(po));
         when(supplierRepository.findById(supplierId)).thenReturn(Optional.of(activeSupplier));
 
-        AppException ex = assertThrows(AppException.class, () -> purchaseOrderService.confirmPurchaseOrder(poId));
+        AppException ex = assertThrows(AppException.class, () -> purchaseOrderService.confirmPurchaseOrder(poId, List.of(productId1)));
         assertEquals(PurchasingErrorCode.PO_CONFIRM_MISSING_PRICE.getCode(), ex.getErrorCode().getCode());
     }
 
@@ -533,7 +534,7 @@ class PurchaseOrderServiceTest {
         when(catalogApi.getSkusByProductIds(List.of(productId1))).thenReturn(List.of(skuDto1, skuDto2));
 
         // variantId1: avail=4, min=10, max=null -> deficit 6
-        // variantId2: avail=10, min=10, max=null -> boundary -> suggests 1
+        // variantId2: avail=10, min=10, max=null -> boundary -> no deficit
         StockSummaryDto stock1 = StockSummaryDto.builder()
                 .variantId(variantId1)
                 .availableQty(new BigDecimal("4"))
@@ -557,7 +558,7 @@ class PurchaseOrderServiceTest {
 
         assertEquals(2, suggestions.size());
         assertEquals(new BigDecimal("6"), suggestions.get(0).getSuggestedQty());
-        assertEquals(new BigDecimal("1"), suggestions.get(1).getSuggestedQty());
+        assertEquals(BigDecimal.ZERO, suggestions.get(1).getSuggestedQty());
     }
 
     @Test
@@ -598,7 +599,10 @@ class PurchaseOrderServiceTest {
         when(supplierProductRepository.findByIdSupplierIdAndIdProductId(supplierId, productId1))
                 .thenReturn(Optional.empty());
 
-        purchaseOrderService.confirmPurchaseOrder(poId);
+        var denied = assertThrows(AppException.class, () -> purchaseOrderService.confirmPurchaseOrder(poId, List.of()));
+        assertEquals(PurchasingErrorCode.APPROVAL_REQUIRED, denied.getErrorCode());
+        verify(supplierProductRepository, never()).save(any());
+        purchaseOrderService.confirmPurchaseOrder(poId, List.of(productId1));
 
         ArgumentCaptor<SupplierProduct> captor = ArgumentCaptor.forClass(SupplierProduct.class);
         verify(supplierProductRepository).save(captor.capture());
@@ -655,7 +659,7 @@ class PurchaseOrderServiceTest {
     }
 
     @Test
-    @DisplayName("Restock Prefill - Out-of-stock SKU without threshold and without supplier still prefills SKU with suggestedQty=1")
+    @DisplayName("Restock Prefill - Out-of-stock SKU without threshold and without supplier still prefills SKU with suggestedQty=0")
     void testGetRestockPrefill_OutOfStock_NoThreshold_NoSupplier() {
         when(catalogApi.getSkuSummaries(List.of(variantId1))).thenReturn(Map.of(variantId1, skuDto1));
         StockSummaryDto stock = StockSummaryDto.builder()
@@ -679,7 +683,7 @@ class PurchaseOrderServiceTest {
 
         PurchaseOrderRestockPrefillResponse.PrefillItem item = response.getItems().get(0);
         assertEquals(variantId1, item.getVariantId());
-        assertEquals(BigDecimal.ONE, item.getSuggestedQty());
+        assertEquals(BigDecimal.ZERO, item.getSuggestedQty());
         assertFalse(item.isAlreadyCoveredByIncoming());
         assertNull(item.getLastSupplyPrice());
         assertTrue(item.getSupplierOptions().isEmpty());
@@ -711,7 +715,7 @@ class PurchaseOrderServiceTest {
 
         PurchaseOrderRestockPrefillResponse.PrefillItem item = response.getItems().get(0);
         assertTrue(item.isAlreadyCoveredByIncoming());
-        assertEquals(BigDecimal.ONE, item.getSuggestedQty());
+        assertEquals(BigDecimal.ZERO, item.getSuggestedQty());
         assertEquals(new BigDecimal("15"), item.getIncomingQty());
     }
 

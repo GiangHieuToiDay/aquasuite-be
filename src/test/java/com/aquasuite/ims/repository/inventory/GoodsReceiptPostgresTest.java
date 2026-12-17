@@ -57,6 +57,7 @@ import static org.mockito.Mockito.reset;
  * UC-32 trên PostgreSQL thật: nhận nhiều phiếu, chống ghi trùng, khóa PO khi nhận đồng thời,
  * cạnh tranh với hủy PO và cuộn ngược toàn bộ khi một bước lỗi.
  */
+@org.springframework.boot.autoconfigure.ImportAutoConfiguration(org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration.class)
 @DataJpaTest(showSql = false, properties = "spring.datasource.hikari.maximum-pool-size=6")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({GoodsReceiptServiceImpl.class, PurchaseOrderServiceImpl.class, PoCodeGenerator.class,

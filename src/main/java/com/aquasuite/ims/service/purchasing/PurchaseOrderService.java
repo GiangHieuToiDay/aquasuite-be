@@ -1,5 +1,7 @@
 package com.aquasuite.ims.service.purchasing;
 
+import com.aquasuite.ims.dto.purchasing.request.RestockRequest;
+import com.aquasuite.ims.dto.purchasing.response.RestockPreview;
 import com.aquasuite.ims.dto.catalog.response.CatalogCategorySummaryDto;
 import com.aquasuite.ims.dto.purchasing.request.CancelPurchaseOrderRequest;
 import com.aquasuite.ims.dto.purchasing.request.ClosePurchaseOrderRequest;
@@ -28,7 +30,11 @@ public interface PurchaseOrderService {
 
     PageResponse<PurchaseOrderListItemResponse> listPurchaseOrders(PurchaseOrderFilterRequest filter);
 
-    PurchaseOrderResponse confirmPurchaseOrder(UUID purchaseOrderId);
+    PurchaseOrderResponse confirmPurchaseOrder(UUID purchaseOrderId, List<UUID> approvedProductIds);
+
+    RestockPreview preview(RestockRequest request);
+
+    List<PurchaseOrderResponse> createBatch(UUID key, RestockRequest.Batch request);
 
     PurchaseOrderResponse cancelPurchaseOrder(UUID purchaseOrderId, CancelPurchaseOrderRequest request);
 

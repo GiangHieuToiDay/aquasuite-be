@@ -15,6 +15,8 @@ import java.util.UUID;
 public class PurchaseOrderItemResponse {
     private UUID poItemId;
     private UUID variantId;
+    private UUID productId;
+    private boolean linkedToSupplier;
     private String sku;
     private String productName;
     private String unit;

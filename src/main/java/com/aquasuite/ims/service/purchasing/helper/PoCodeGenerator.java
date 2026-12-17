@@ -17,10 +17,12 @@ public class PoCodeGenerator {
     /**
      * Tạo mã đơn mua hàng duy nhất theo định dạng PO-yyyyMM-xxxx (ví dụ: PO-202611-0001).
      */
-    public synchronized String generatePoCode() {
+    public String generatePoCode() {
         String monthPart = LocalDate.now().format(MONTH_FORMATTER);
         String prefix = "PO-" + monthPart + "-";
 
+        // Serialize monthly numbering until commit, including across backend instances.
+        purchaseOrderRepository.lockTransaction(prefix);
         long currentCount = purchaseOrderRepository.countByPoCodeStartingWith(prefix);
         long nextSequence = currentCount + 1;
 

@@ -18,6 +18,9 @@ import java.util.UUID;
 @Repository
 public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, UUID>, JpaSpecificationExecutor<PurchaseOrder> {
 
+    @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))) AS locked", nativeQuery = true)
+    int lockTransaction(@Param("key") String key);
+
     Optional<PurchaseOrder> findByPoCode(String poCode);
 
     boolean existsByPoCode(String poCode);
