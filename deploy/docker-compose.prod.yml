@@ -86,7 +86,7 @@ services:
     container_name: aquasuite-frontend
     restart: unless-stopped
     ports:
-      - "80:80"
+      - "127.0.0.1:3000:80" # Host nginx terminates TLS and proxies to this loopback port.
     extra_hosts:
       - "host.docker.internal:host-gateway"   # nginx.conf của FE proxy /api/ tới đây
     depends_on:
