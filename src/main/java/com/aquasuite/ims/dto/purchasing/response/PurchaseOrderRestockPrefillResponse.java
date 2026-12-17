@@ -55,6 +55,7 @@ public class PurchaseOrderRestockPrefillResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class ItemSupplierOption {
+        private String priceSource;
         private UUID supplierId;
         private String supplierCode;
         private String supplierName;
@@ -66,6 +67,8 @@ public class PurchaseOrderRestockPrefillResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class PrefillItem {
+        private BigDecimal referenceCost;
+        private boolean singleVariant;
         private UUID variantId;
         private UUID productId;
         private String sku;

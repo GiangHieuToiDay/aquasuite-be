@@ -73,6 +73,9 @@ public interface CatalogLookupService {
     /** Batch-resolve product summaries by productIds. */
     Map<UUID, CatalogProductSummaryDto> getProductSummaries(Collection<UUID> productIds);
 
+    /** Product-level supplier prices are safe only when there is no other variant. */
+    java.util.Set<UUID> singleVariantProducts(Collection<UUID> productIds);
+
     /** Active non-bundle products for supplier assignment and pickers. */
     List<CatalogProductSummaryDto> getActiveProducts();
 

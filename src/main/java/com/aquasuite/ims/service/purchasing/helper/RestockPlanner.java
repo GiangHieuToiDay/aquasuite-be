@@ -42,7 +42,14 @@ public final class RestockPlanner {
             var prices = purchases.getOrDefault(item.getVariantId(), Map.of());
             for (var option : options) {
                 var purchase = prices.get(option.getSupplierId());
-                option.setLastSupplyPrice(purchase == null ? null : purchase.getUnitCost());
+                if (purchase != null && purchase.getUnitCost() != null) {
+                    option.setLastSupplyPrice(purchase.getUnitCost());
+                    option.setPriceSource("PURCHASE_ORDER");
+                } else if (item.isSingleVariant() && option.getLastSupplyPrice() != null) {
+                    option.setPriceSource("SUPPLIER");
+                } else {
+                    option.setLastSupplyPrice(null);
+                }
             }
             var selected = options.stream().min(Comparator
                     .comparing((ItemSupplierOption o) -> !groups.containsKey(o.getSupplierId()))

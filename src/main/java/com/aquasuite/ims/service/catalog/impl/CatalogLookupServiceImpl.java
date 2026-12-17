@@ -138,6 +138,17 @@ public class CatalogLookupServiceImpl implements CatalogLookupService {
 
     @Override
     @Transactional(readOnly = true)
+    public java.util.Set<UUID> singleVariantProducts(Collection<UUID> productIds) {
+        if (productIds.isEmpty()) return java.util.Set.of();
+        var counts = new java.util.HashMap<UUID, Integer>();
+        productVariantRepository.findByProductIdIn(productIds)
+                .forEach(v -> counts.merge(v.getProductId(), 1, Integer::sum));
+        counts.values().removeIf(count -> count != 1);
+        return counts.keySet();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<CatalogSkuSummaryDto> getSkusByProductIds(Collection<UUID> productIds) {
         if (productIds == null || productIds.isEmpty()) return Collections.emptyList();
         List<ProductVariant> activeVariants = productVariantRepository.findByProductIdIn(productIds).stream()

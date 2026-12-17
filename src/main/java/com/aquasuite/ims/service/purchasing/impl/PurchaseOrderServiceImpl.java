@@ -98,7 +98,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                 throw new AppException(PurchasingErrorCode.DUPLICATE_SKU_IN_PO, item.getVariantId());
             }
         }
-        var prefill = getRestockPrefill(List.copyOf(quantities.keySet()));
+        var prefill = prepareRestock(List.copyOf(quantities.keySet()), true);
         for (var sku : prefill.getItems()) {
             if (!sku.isActive()) throw new AppException(PurchasingErrorCode.SKU_NOT_ACTIVE, sku.getSku());
             if (!calculator.isValidQuantity(quantities.get(sku.getVariantId()), sku.getUnit())) {
@@ -242,6 +242,10 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
 
             if (item.getLineTotal() != null) {
                 po.setTotalAmount(po.getTotalAmount().add(item.getLineTotal()));
+                if (po.getTotalAmount().compareTo(BigDecimal.TEN.pow(13)) >= 0) {
+                    throw new AppException(com.aquasuite.ims.exception.CommonErrorCode.INVALID_REQUEST_PARAM,
+                            "Tổng đơn mua phải nhỏ hơn 10.000.000.000.000 đồng");
+                }
             }
             po.addItem(item);
         }
@@ -701,6 +705,10 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
     @Override
     @Transactional(readOnly = true)
     public PurchaseOrderRestockPrefillResponse getRestockPrefill(List<UUID> variantIds) {
+        return prepareRestock(variantIds, false);
+    }
+
+    private PurchaseOrderRestockPrefillResponse prepareRestock(List<UUID> variantIds, boolean preview) {
         if (variantIds == null || variantIds.isEmpty()) {
             throw new AppException(
                     com.aquasuite.ims.exception.CommonErrorCode.INVALID_REQUEST_PARAM,
@@ -736,6 +744,10 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
                 .filter(Objects::nonNull)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
 
+        Set<UUID> singleVariants = preview ? catalogApi.singleVariantProducts(productIds) : Set.of();
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        boolean showCost = preview && auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> Set.of("ROLE_SHOP_OWNER", "ROLE_ACCOUNTANT").contains(a.getAuthority()));
         List<SupplierProduct> supplierProducts = productIds.isEmpty()
                 ? Collections.emptyList()
                 : supplierProductRepository.findByIdProductIdIn(productIds);
@@ -852,6 +864,8 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
             BigDecimal lastSupplyPrice = resolveLastSupplyPrice(itemSuppliers, preferredSupplierId);
 
             items.add(PurchaseOrderRestockPrefillResponse.PrefillItem.builder()
+                    .singleVariant(sku.productId() != null && singleVariants.contains(sku.productId()))
+                    .referenceCost(showCost ? sku.costPrice() : null)
                     .productId(sku.productId())
                     .variantId(sku.variantId())
                     .sku(sku.sku())

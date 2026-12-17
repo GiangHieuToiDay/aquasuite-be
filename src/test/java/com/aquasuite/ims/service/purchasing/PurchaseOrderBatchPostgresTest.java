@@ -73,6 +73,14 @@ class PurchaseOrderBatchPostgresTest extends PostgreSqlIntegrationTestSupport {
     }
 
     @Test
+    void rejectTotalOutsideDatabasePrecisionBeforeSave() {
+        when(iam.getCurrentUserId()).thenReturn(UUID.randomUUID());
+        var group = group();
+        group.getItems().getFirst().setUnitCost(new BigDecimal("5000000000000"));
+        assertThrows(AppException.class, () -> service.createDraft(group));
+    }
+
+    @Test
     void failureInSecondGroupRollsBackFirstDraft() {
         var actor = UUID.randomUUID();
         when(iam.getCurrentUserId()).thenReturn(actor);
