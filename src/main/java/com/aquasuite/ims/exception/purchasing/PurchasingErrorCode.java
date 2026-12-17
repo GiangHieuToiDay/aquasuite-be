@@ -9,6 +9,9 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum PurchasingErrorCode implements BaseErrorCode {
 
+    INVALID_BATCH("PO_023", "Kiểm tra nhóm NCC, kho và danh sách SKU (tối đa 500).", HttpStatus.BAD_REQUEST),
+    BATCH_CONFLICT("PO_024", "Khóa tạo đơn đã được sử dụng với dữ liệu khác.", HttpStatus.CONFLICT),
+    APPROVAL_REQUIRED("PO_025", "Cần đồng ý liên kết NCC với sản phẩm {0}.", HttpStatus.CONFLICT),
     PO_NOT_FOUND("PO_001", "Không tìm thấy đơn mua hàng yêu cầu", HttpStatus.NOT_FOUND),
     SUPPLIER_NOT_FOUND("PO_002", "Không tìm thấy nhà cung cấp: {0}", HttpStatus.NOT_FOUND),
     SUPPLIER_NOT_ACTIVE("PO_003", "Nhà cung cấp {0} không còn ở trạng thái hoạt động", HttpStatus.BAD_REQUEST),

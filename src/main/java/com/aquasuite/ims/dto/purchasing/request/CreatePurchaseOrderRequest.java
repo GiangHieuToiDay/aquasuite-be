@@ -54,5 +54,9 @@ public class CreatePurchaseOrderRequest {
         @DecimalMin(value = "0.01", message = "Số lượng phải lớn hơn 0")
         @Digits(integer = 10, fraction = 2, message = "Số lượng tối đa 10 chữ số nguyên và 2 chữ số thập phân")
         private BigDecimal quantity;
+
+        @DecimalMin("0.00")
+        @Digits(integer = 13, fraction = 2)
+        private BigDecimal unitCost;
     }
 }

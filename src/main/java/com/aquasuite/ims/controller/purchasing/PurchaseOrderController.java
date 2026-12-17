@@ -1,5 +1,7 @@
 package com.aquasuite.ims.controller.purchasing;
 
+import com.aquasuite.ims.dto.purchasing.request.RestockRequest;
+import com.aquasuite.ims.dto.purchasing.response.RestockPreview;
 import com.aquasuite.ims.dto.catalog.response.CatalogCategorySummaryDto;
 import com.aquasuite.ims.dto.purchasing.request.CancelPurchaseOrderRequest;
 import com.aquasuite.ims.dto.purchasing.request.ClosePurchaseOrderRequest;
@@ -40,9 +42,20 @@ public class PurchaseOrderController {
 
     private final PurchaseOrderService purchaseOrderService;
 
-    /**
-     * 1. Tạo đơn mua hàng nháp (Create DRAFT PO - không nhập đơn giá, total_amount = 0)
-     */
+    @PostMapping("/restock-preview")
+    @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT', 'SALES_STAFF')")
+    public ApiResponse<RestockPreview> preview(@Valid @RequestBody RestockRequest request) {
+        return ApiResponse.ok(purchaseOrderService.preview(request), "Đề xuất đơn mua hàng");
+    }
+
+    @PostMapping("/batch")
+    @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT', 'SALES_STAFF')")
+    public ResponseEntity<ApiResponse<List<PurchaseOrderResponse>>> createBatch(
+            @RequestHeader(value = "Idempotency-Key", required = false) UUID key, @Valid @RequestBody RestockRequest.Batch request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok(purchaseOrderService.createBatch(key, request), "Đã tạo đơn mua nháp"));
+    }
+
     @PostMapping
     @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT', 'SALES_STAFF')")
     public ResponseEntity<ApiResponse<PurchaseOrderResponse>> createDraft(
@@ -93,9 +106,11 @@ public class PurchaseOrderController {
      */
     @PostMapping("/{id}/confirm")
     @PreAuthorize("hasAnyRole('SHOP_OWNER', 'ACCOUNTANT')")
-    public ResponseEntity<ApiResponse<PurchaseOrderResponse>> confirmPurchaseOrder(@PathVariable UUID id) {
+    public ResponseEntity<ApiResponse<PurchaseOrderResponse>> confirmPurchaseOrder(@PathVariable UUID id,
+            @Valid @RequestBody(required = false) RestockRequest.Confirmation approval) {
         log.info("API: Confirm purchase order: {}", id);
-        PurchaseOrderResponse response = purchaseOrderService.confirmPurchaseOrder(id);
+        PurchaseOrderResponse response = purchaseOrderService.confirmPurchaseOrder(id,
+                approval == null ? List.of() : approval.approvedProductIds());
         return ResponseEntity.ok(ApiResponse.ok(response, "Xác nhận đơn mua hàng thành công"));
     }
 

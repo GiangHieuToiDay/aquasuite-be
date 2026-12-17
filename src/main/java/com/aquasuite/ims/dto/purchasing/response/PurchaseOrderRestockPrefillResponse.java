@@ -67,6 +67,7 @@ public class PurchaseOrderRestockPrefillResponse {
     @AllArgsConstructor
     public static class PrefillItem {
         private UUID variantId;
+        private UUID productId;
         private String sku;
         private String productName;
         private String unit;
