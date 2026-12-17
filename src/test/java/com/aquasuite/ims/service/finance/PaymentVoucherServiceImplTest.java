@@ -3,34 +3,24 @@ package com.aquasuite.ims.service.finance;
 import com.aquasuite.ims.dto.finance.request.ConfirmVoucherPaidRequest;
 import com.aquasuite.ims.dto.finance.request.CreatePaymentVoucherRequest;
 import com.aquasuite.ims.dto.finance.request.VoucherActionReasonRequest;
-import com.aquasuite.ims.dto.finance.request.VoucherSupplierAllocationItemRequest;
 import com.aquasuite.ims.dto.finance.response.PaymentVoucherDetailResponse;
 import com.aquasuite.ims.dto.iam.response.UserSummaryDto;
 import com.aquasuite.ims.entity.finance.CashAccount;
 import com.aquasuite.ims.entity.finance.PaymentReceiptRefundSettlement;
 import com.aquasuite.ims.entity.finance.PaymentVoucher;
-import com.aquasuite.ims.entity.finance.SupplierInvoice;
-import com.aquasuite.ims.entity.finance.SupplierPaymentAllocation;
 import com.aquasuite.ims.entity.finance.Transaction;
 import com.aquasuite.ims.enums.finance.CashAccountStatus;
 import com.aquasuite.ims.enums.finance.CashAccountType;
 import com.aquasuite.ims.enums.finance.PayeeType;
 import com.aquasuite.ims.enums.finance.PaymentVoucherCategory;
 import com.aquasuite.ims.enums.finance.PaymentVoucherStatus;
-import com.aquasuite.ims.enums.finance.SupplierAllocationStatus;
-import com.aquasuite.ims.enums.finance.SupplierInvoicePaymentStatus;
-import com.aquasuite.ims.enums.finance.SupplierInvoiceStatus;
-import com.aquasuite.ims.enums.finance.ThreeWayMatchStatus;
 import com.aquasuite.ims.enums.finance.VoucherPaymentMethod;
 import com.aquasuite.ims.exception.AppException;
-import com.aquasuite.ims.exception.finance.AccountsPayableErrorCode;
 import com.aquasuite.ims.exception.finance.PaymentVoucherErrorCode;
 import com.aquasuite.ims.repository.crm.CustomerRepository;
 import com.aquasuite.ims.repository.finance.CashAccountRepository;
 import com.aquasuite.ims.repository.finance.PaymentReceiptRefundSettlementRepository;
 import com.aquasuite.ims.repository.finance.PaymentVoucherRepository;
-import com.aquasuite.ims.repository.finance.SupplierInvoiceRepository;
-import com.aquasuite.ims.repository.finance.SupplierPaymentAllocationRepository;
 import com.aquasuite.ims.repository.finance.TransactionRepository;
 import com.aquasuite.ims.repository.inventory.SupplierRepository;
 import com.aquasuite.ims.repository.sales.OrderRepository;
@@ -72,8 +62,6 @@ class PaymentVoucherServiceImplTest {
 
     @Mock private CashAccountRepository cashAccountRepository;
     @Mock private PaymentVoucherRepository paymentVoucherRepository;
-    @Mock private SupplierInvoiceRepository supplierInvoiceRepository;
-    @Mock private SupplierPaymentAllocationRepository supplierPaymentAllocationRepository;
     @Mock private TransactionRepository transactionRepository;
     @Mock private PaymentSettlementServiceImpl paymentSettlementService;
     @Mock private IamQueryService iamQueryService;
@@ -136,10 +124,6 @@ class PaymentVoucherServiceImplTest {
         lenient().when(paymentVoucherRepository.saveAndFlush(any(PaymentVoucher.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         lenient().when(cashAccountRepository.save(any(CashAccount.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
-        lenient().when(supplierInvoiceRepository.save(any(SupplierInvoice.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
-        lenient().when(supplierPaymentAllocationRepository.saveAllAndFlush(anyCollection()))
                 .thenAnswer(inv -> inv.getArgument(0));
         lenient().when(iamQueryService.getUserById(accountantId)).thenReturn(
                 UserSummaryDto.builder().id(accountantId).username("ketoan1").fullName("Nguyễn Thị Kế Toán").build());
@@ -357,12 +341,11 @@ class PaymentVoucherServiceImplTest {
         assertThat(approved.getOfficialForm().getPrimaryFormCode()).isEqualTo("02-TT");
     }
 
-    // ── 4. confirmPaid Balance Deduction, AP Invoice Update & Guardrails ───────
+    // ── 4. confirmPaid Balance Deduction & Guardrails ────────────────────────
 
     @Test
-    void confirmPaidDeductsCashBalanceAndMarksSupplierInvoicePaid() {
+    void confirmPaidDeductsCashBalanceForSupplierPayment() {
         UUID voucherId = UUID.randomUUID();
-        UUID invoiceId = UUID.randomUUID();
 
         PaymentVoucher approvedVoucher = PaymentVoucher.builder()
                 .voucherId(voucherId)
@@ -379,45 +362,16 @@ class PaymentVoucherServiceImplTest {
                 .amount(new BigDecimal("19500000.00"))
                 .paymentDiscountAmount(new BigDecimal("500000.00"))
                 .recipientName("NCC Thiết bị Bể Bơi")
-                .reason("Thanh toán hóa đơn INV-01")
+                .reason("Thanh toán nhập hàng NCC")
                 .status(PaymentVoucherStatus.APPROVED)
                 .createdBy(accountantId)
                 .approvedBy(ownerId)
                 .build();
 
-        SupplierPaymentAllocation allocation = SupplierPaymentAllocation.builder()
-                .allocationId(UUID.randomUUID())
-                .voucherId(voucherId)
-                .supplierInvoiceId(invoiceId)
-                .allocatedAmount(new BigDecimal("19500000.00"))
-                .discountAmount(new BigDecimal("500000.00"))
-                .status(SupplierAllocationStatus.ACTIVE)
-                .build();
-
-        SupplierInvoice invoice = SupplierInvoice.builder()
-                .supplierInvoiceId(invoiceId)
-                .systemInvoiceCode("SINV-202612-0001")
-                .supplierId(supplierId)
-                .supplierInvoiceNo("000123")
-                .invoiceDate(LocalDate.of(2026, 12, 1))
-                .dueDate(LocalDate.of(2026, 12, 31))
-                .totalAmount(new BigDecimal("20000000.00"))
-                .paidAmount(BigDecimal.ZERO)
-                .matchingStatus(ThreeWayMatchStatus.MATCHED)
-                .discrepancyApproved(false)
-                .paymentStatus(SupplierInvoicePaymentStatus.UNPAID)
-                .status(SupplierInvoiceStatus.CONFIRMED)
-                .createdBy(accountantId)
-                .build();
-
         when(paymentVoucherRepository.findByIdForUpdate(voucherId)).thenReturn(Optional.of(approvedVoucher));
         when(iamQueryService.getCurrentUserId()).thenReturn(accountantId);
         when(cashAccountRepository.findByIdForUpdate(bankAccountId)).thenReturn(Optional.of(mainBank));
-        when(supplierPaymentAllocationRepository.findByVoucherIdAndStatus(voucherId, SupplierAllocationStatus.ACTIVE))
-                .thenReturn(List.of(allocation));
-        when(supplierInvoiceRepository.findByIdForUpdate(invoiceId)).thenReturn(Optional.of(invoice));
         when(cashAccountRepository.findAllById(any())).thenReturn(List.of(mainBank));
-        when(supplierInvoiceRepository.findAllById(any())).thenReturn(List.of(invoice));
 
         PaymentVoucherDetailResponse paid = service.confirmPaid(
                 voucherId, ConfirmVoucherPaidRequest.builder().bankReferenceNo("FT26339001").build());
@@ -426,8 +380,6 @@ class PaymentVoucherServiceImplTest {
         assertThat(paid.getVoucherCode()).startsWith("PC-");
         assertThat(paid.getBankReferenceNo()).isEqualTo("FT26339001");
         assertThat(mainBank.getCurrentBalance()).isEqualByComparingTo("180500000.00");
-        assertThat(invoice.getPaidAmount()).isEqualByComparingTo("20000000.00");
-        assertThat(invoice.getPaymentStatus()).isEqualTo(SupplierInvoicePaymentStatus.PAID);
     }
 
     @Test
@@ -512,61 +464,11 @@ class PaymentVoucherServiceImplTest {
                 eq(refundTxId), eq(accountantId), eq(paid.getVoucherCode()));
     }
 
-    // ── 6. Three-Way Mismatch Blocks SUPPLIER_PAYMENT ──────────────────────────
+    // ── 6. Void Voucher Restores Cash Balance ────────────────────────────────
 
     @Test
-    void createVoucherBlocksSupplierPaymentWhenInvoiceMismatchedWithoutApproval() {
-        UUID invoiceId = UUID.randomUUID();
-        SupplierInvoice mismatchedInvoice = SupplierInvoice.builder()
-                .supplierInvoiceId(invoiceId)
-                .systemInvoiceCode("SINV-202612-0009")
-                .supplierId(supplierId)
-                .supplierInvoiceNo("INV-MISMATCH")
-                .invoiceDate(LocalDate.now())
-                .dueDate(LocalDate.now().plusDays(15))
-                .totalAmount(new BigDecimal("10000000.00"))
-                .paidAmount(BigDecimal.ZERO)
-                .matchingStatus(ThreeWayMatchStatus.MISMATCHED)
-                .discrepancyApproved(false)
-                .paymentStatus(SupplierInvoicePaymentStatus.UNPAID)
-                .status(SupplierInvoiceStatus.CONFIRMED)
-                .createdBy(accountantId)
-                .build();
-
-        when(iamQueryService.getCurrentUserId()).thenReturn(accountantId);
-        when(paymentVoucherRepository.findByIdempotencyKey(any())).thenReturn(Optional.empty());
-        when(cashAccountRepository.findById(bankAccountId)).thenReturn(Optional.of(mainBank));
-        when(supplierRepository.existsById(supplierId)).thenReturn(true);
-        when(supplierInvoiceRepository.findById(invoiceId)).thenReturn(Optional.of(mismatchedInvoice));
-
-        CreatePaymentVoucherRequest request = CreatePaymentVoucherRequest.builder()
-                .idempotencyKey(UUID.randomUUID())
-                .voucherCategory(PaymentVoucherCategory.SUPPLIER_PAYMENT)
-                .payeeType(PayeeType.SUPPLIER)
-                .supplierId(supplierId)
-                .cashAccountId(bankAccountId)
-                .paymentMethod(VoucherPaymentMethod.BANK_TRANSFER)
-                .amount(new BigDecimal("10000000.00"))
-                .recipientName("NCC Lệch 3 chiều")
-                .reason("Chi trả hóa đơn lệch")
-                .supplierAllocations(List.of(
-                        VoucherSupplierAllocationItemRequest.builder()
-                                .supplierInvoiceId(invoiceId)
-                                .allocatedAmount(new BigDecimal("10000000.00"))
-                                .build()))
-                .build();
-
-        assertThatThrownBy(() -> service.createVoucher(request))
-                .isInstanceOf(AppException.class)
-                .extracting(ex -> ((AppException) ex).getErrorCode())
-                .isEqualTo(AccountsPayableErrorCode.PAYMENT_BLOCKED_BY_THREE_WAY_MISMATCH);
-        verify(paymentVoucherRepository, never()).saveAndFlush(any());
-    }
-
-    @Test
-    void voidVoucherRestoresCashAndReversesSupplierAllocations() {
+    void voidVoucherRestoresCashBalance() {
         UUID voucherId = UUID.randomUUID();
-        UUID invoiceId = UUID.randomUUID();
         mainBank.setCurrentBalance(new BigDecimal("190000000.00"));
 
         PaymentVoucher paidVoucher = PaymentVoucher.builder()
@@ -590,49 +492,16 @@ class PaymentVoucherServiceImplTest {
                 .paidBy(accountantId)
                 .build();
 
-        SupplierPaymentAllocation alloc = SupplierPaymentAllocation.builder()
-                .allocationId(UUID.randomUUID())
-                .voucherId(voucherId)
-                .supplierInvoiceId(invoiceId)
-                .allocatedAmount(new BigDecimal("10000000.00"))
-                .discountAmount(BigDecimal.ZERO)
-                .status(SupplierAllocationStatus.ACTIVE)
-                .build();
-
-        SupplierInvoice invoice = SupplierInvoice.builder()
-                .supplierInvoiceId(invoiceId)
-                .systemInvoiceCode("SINV-202612-0010")
-                .supplierId(supplierId)
-                .supplierInvoiceNo("INV-10")
-                .invoiceDate(LocalDate.now())
-                .dueDate(LocalDate.now().plusDays(10))
-                .totalAmount(new BigDecimal("10000000.00"))
-                .paidAmount(new BigDecimal("10000000.00"))
-                .matchingStatus(ThreeWayMatchStatus.MATCHED)
-                .paymentStatus(SupplierInvoicePaymentStatus.PAID)
-                .status(SupplierInvoiceStatus.CONFIRMED)
-                .createdBy(accountantId)
-                .build();
-
         when(paymentVoucherRepository.findByIdForUpdate(voucherId)).thenReturn(Optional.of(paidVoucher));
         when(iamQueryService.getCurrentUserId()).thenReturn(ownerId);
         when(cashAccountRepository.findByIdForUpdate(bankAccountId)).thenReturn(Optional.of(mainBank));
-        when(supplierPaymentAllocationRepository.findByVoucherIdAndStatus(voucherId, SupplierAllocationStatus.ACTIVE))
-                .thenReturn(List.of(alloc), List.of());
-        when(supplierInvoiceRepository.findByIdForUpdate(invoiceId)).thenReturn(Optional.of(invoice));
-        when(supplierPaymentAllocationRepository.findByVoucherIdAndStatus(voucherId, SupplierAllocationStatus.REVERSED))
-                .thenReturn(List.of(alloc));
         when(cashAccountRepository.findAllById(any())).thenReturn(List.of(mainBank));
-        when(supplierInvoiceRepository.findAllById(any())).thenReturn(List.of(invoice));
 
         PaymentVoucherDetailResponse voided = service.voidVoucher(
                 voucherId, VoucherActionReasonRequest.builder().reason("Chuyển nhầm TK ngân hàng").build());
 
         assertThat(voided.getStatus()).isEqualTo(PaymentVoucherStatus.VOIDED);
         assertThat(mainBank.getCurrentBalance()).isEqualByComparingTo("200000000.00");
-        assertThat(invoice.getPaidAmount()).isEqualByComparingTo("0.00");
-        assertThat(invoice.getPaymentStatus()).isEqualTo(SupplierInvoicePaymentStatus.UNPAID);
-        assertThat(alloc.getStatus()).isEqualTo(SupplierAllocationStatus.REVERSED);
     }
 
     // ── 7. PaymentSettlementServiceImpl FIFO Refund Settlement Tests ───────────

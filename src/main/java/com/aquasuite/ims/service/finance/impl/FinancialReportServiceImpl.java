@@ -17,21 +17,15 @@ import com.aquasuite.ims.entity.crm.Customer;
 import com.aquasuite.ims.entity.finance.PaymentInvoiceAllocation;
 import com.aquasuite.ims.entity.finance.PaymentReceiptRefundSettlement;
 import com.aquasuite.ims.entity.finance.PaymentVoucher;
-import com.aquasuite.ims.entity.finance.SupplierInvoice;
-import com.aquasuite.ims.entity.finance.SupplierPaymentAllocation;
 import com.aquasuite.ims.entity.finance.Transaction;
 import com.aquasuite.ims.entity.iam.User;
 import com.aquasuite.ims.entity.inventory.Inventory;
-import com.aquasuite.ims.entity.inventory.Supplier;
 import com.aquasuite.ims.entity.sales.Order;
 import com.aquasuite.ims.entity.sales.OrderItem;
 import com.aquasuite.ims.entity.sales.SalesInvoice;
 import com.aquasuite.ims.enums.finance.PaymentAllocationStatus;
 import com.aquasuite.ims.enums.finance.PaymentVoucherCategory;
 import com.aquasuite.ims.enums.finance.PaymentVoucherStatus;
-import com.aquasuite.ims.enums.finance.SupplierAllocationStatus;
-import com.aquasuite.ims.enums.finance.SupplierInvoicePaymentStatus;
-import com.aquasuite.ims.enums.finance.SupplierInvoiceStatus;
 import com.aquasuite.ims.exception.AppException;
 import com.aquasuite.ims.exception.CommonErrorCode;
 import com.aquasuite.ims.exception.finance.FinancialReportErrorCode;
@@ -43,12 +37,9 @@ import com.aquasuite.ims.repository.crm.CustomerRepository;
 import com.aquasuite.ims.repository.finance.PaymentInvoiceAllocationRepository;
 import com.aquasuite.ims.repository.finance.PaymentReceiptRefundSettlementRepository;
 import com.aquasuite.ims.repository.finance.PaymentVoucherRepository;
-import com.aquasuite.ims.repository.finance.SupplierInvoiceRepository;
-import com.aquasuite.ims.repository.finance.SupplierPaymentAllocationRepository;
 import com.aquasuite.ims.repository.finance.TransactionRepository;
 import com.aquasuite.ims.repository.iam.UserRepository;
 import com.aquasuite.ims.repository.inventory.InventoryRepository;
-import com.aquasuite.ims.repository.inventory.SupplierRepository;
 import com.aquasuite.ims.repository.sales.OrderItemRepository;
 import com.aquasuite.ims.repository.sales.OrderRepository;
 import com.aquasuite.ims.repository.sales.SalesInvoiceRepository;
@@ -104,10 +95,7 @@ public class FinancialReportServiceImpl implements FinancialReportService {
     private final BrandRepository brandRepository;
     private final InventoryRepository inventoryRepository;
     private final CustomerRepository customerRepository;
-    private final SupplierRepository supplierRepository;
     private final PaymentVoucherRepository paymentVoucherRepository;
-    private final SupplierInvoiceRepository supplierInvoiceRepository;
-    private final SupplierPaymentAllocationRepository supplierPaymentAllocationRepository;
     private final TransactionRepository transactionRepository;
     private final PaymentInvoiceAllocationRepository paymentInvoiceAllocationRepository;
     private final PaymentReceiptRefundSettlementRepository paymentReceiptRefundSettlementRepository;
@@ -240,7 +228,7 @@ public class FinancialReportServiceImpl implements FinancialReportService {
 
         BigDecimal baseNet = current.netRevenue();
         String opexDetailNote = String.format(
-                "Chi phí hoạt động: %s | Vận chuyển bán hàng: %s | Quỹ tiền mặt nhỏ: %s (Chỉ tính phiếu chi PAID có isPnlCounted=true; loại trừ trả nợ NCC & hoàn tiền khách)",
+                "Chi phí hoạt động: %s | Vận chuyển bán hàng: %s | Quỹ tiền mặt nhỏ: %s (Chỉ tính phiếu chi đã thực chi vào kết quả kinh doanh)",
                 formatPlainAmount(current.opexOperating()),
                 formatPlainAmount(current.opexFreight()),
                 formatPlainAmount(current.opexPettyCash()));
@@ -269,7 +257,7 @@ public class FinancialReportServiceImpl implements FinancialReportService {
                         current.financialIncome(), previous.financialIncome(), baseNet, true,
                         "Chiết khấu thanh toán sớm từ Nhà cung cấp"),
                 buildPnlLine("24", "Chi phí quản lý kinh doanh / bán hàng",
-                        "Tổng phiếu chi PAID có hạch toán P&L (isPnlCounted = true)",
+                        "Tổng phiếu chi đã thực chi tính vào chi phí kinh doanh",
                         current.operatingExpenses(), previous.operatingExpenses(), baseNet, true, opexDetailNote),
                 buildPnlLine("30", "Lợi nhuận thuần từ hoạt động kinh doanh",
                         "Mã số 30 = Mã số 20 + Mã số 21 - Mã số 24",
@@ -328,16 +316,12 @@ public class FinancialReportServiceImpl implements FinancialReportService {
         String resolvedType = (type == null || type.isBlank())
                 ? "AR"
                 : type.trim().toUpperCase(Locale.ROOT);
-        if (!"AR".equals(resolvedType) && !"AP".equals(resolvedType)) {
+        if (!"AR".equals(resolvedType)) {
             throw new AppException(CommonErrorCode.INVALID_REQUEST_PARAM,
-                    "Loại báo cáo tuổi nợ không hợp lệ (chỉ hỗ trợ AR hoặc AP): " + type);
+                    "Loại báo cáo tuổi nợ không hợp lệ (chỉ hỗ trợ AR): " + type);
         }
         LocalDate effectiveAsOf = asOfDate != null ? asOfDate : LocalDate.now(VIETNAM_ZONE);
-
-        if ("AR".equals(resolvedType)) {
-            return buildArAging(effectiveAsOf);
-        }
-        return buildApAging(effectiveAsOf);
+        return buildArAging(effectiveAsOf);
     }
 
     @Override
@@ -514,7 +498,9 @@ public class FinancialReportServiceImpl implements FinancialReportService {
 
         BigDecimal netRevenue = grossRevenue.subtract(deductions);
         BigDecimal grossProfit = netRevenue.subtract(cogs);
-        BigDecimal financialIncome = amount(supplierPaymentAllocationRepository.sumActivePaymentDiscountsBetween(from, to));
+        BigDecimal financialIncome = loadSupplierPaymentDiscounts(from, to).stream()
+                .map(v -> amount(v.getPaymentDiscountAmount()))
+                .reduce(ZERO, BigDecimal::add);
 
         List<PaymentVoucher> pnlVouchers = loadPnlExpenseVouchers(from, to);
         BigDecimal opexOperating = ZERO;
@@ -634,67 +620,35 @@ public class FinancialReportServiceImpl implements FinancialReportService {
         return result;
     }
 
-    private List<PnlDrilldownItemResponse> drilldownFinancialIncome(LocalDate from, LocalDate to) {
-        List<PaymentVoucher> paidVouchers = safeList(paymentVoucherRepository
-                .findByStatusAndVoucherDateBetweenOrderByVoucherDateAsc(PaymentVoucherStatus.PAID, from, to));
-        List<PaymentVoucher> filteredVouchers = paidVouchers.stream()
+    private List<PaymentVoucher> loadSupplierPaymentDiscounts(LocalDate from, LocalDate to) {
+        return safeList(paymentVoucherRepository
+                .findByStatusAndVoucherDateBetweenOrderByVoucherDateAsc(PaymentVoucherStatus.PAID, from, to))
+                .stream()
                 .filter(v -> v.getStatus() == PaymentVoucherStatus.PAID)
+                .filter(v -> v.getVoucherCategory() == PaymentVoucherCategory.SUPPLIER_PAYMENT)
                 .filter(v -> v.getVoucherDate() != null
                         && !v.getVoucherDate().isBefore(from) && !v.getVoucherDate().isAfter(to))
+                .filter(v -> amount(v.getPaymentDiscountAmount()).compareTo(ZERO) > 0)
                 .toList();
-        if (filteredVouchers.isEmpty()) {
+    }
+
+    private List<PnlDrilldownItemResponse> drilldownFinancialIncome(LocalDate from, LocalDate to) {
+        List<PaymentVoucher> discountVouchers = loadSupplierPaymentDiscounts(from, to);
+        if (discountVouchers.isEmpty()) {
             return List.of();
         }
-
-        Map<UUID, PaymentVoucher> vouchersById = filteredVouchers.stream()
-                .collect(Collectors.toMap(PaymentVoucher::getVoucherId, v -> v, (a, b) -> a));
-        List<SupplierPaymentAllocation> allocations = safeList(supplierPaymentAllocationRepository
-                .findByVoucherIdInAndStatus(vouchersById.keySet(), SupplierAllocationStatus.ACTIVE));
-
-        Set<UUID> invoiceIds = allocations.stream()
-                .map(SupplierPaymentAllocation::getSupplierInvoiceId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        Map<UUID, SupplierInvoice> invoicesById = invoiceIds.isEmpty()
-                ? Collections.emptyMap()
-                : safeList(supplierInvoiceRepository.findAllById(invoiceIds)).stream()
-                        .collect(Collectors.toMap(SupplierInvoice::getSupplierInvoiceId, i -> i, (a, b) -> a));
-
-        Set<UUID> supplierIds = invoicesById.values().stream()
-                .map(SupplierInvoice::getSupplierId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        Map<UUID, Supplier> suppliersById = loadSuppliersById(supplierIds);
-
-        List<PnlDrilldownItemResponse> result = new ArrayList<>();
-        for (SupplierPaymentAllocation allocation : allocations) {
-            if (allocation.getStatus() != SupplierAllocationStatus.ACTIVE) {
-                continue;
-            }
-            BigDecimal discount = amount(allocation.getDiscountAmount());
-            if (discount.compareTo(ZERO) <= 0) {
-                continue;
-            }
-            PaymentVoucher voucher = allocation.getVoucherId() != null ? vouchersById.get(allocation.getVoucherId()) : null;
-            if (voucher == null) {
-                continue;
-            }
-            SupplierInvoice invoice = allocation.getSupplierInvoiceId() != null ? invoicesById.get(allocation.getSupplierInvoiceId()) : null;
-            Supplier supplier = (invoice != null && invoice.getSupplierId() != null) ? suppliersById.get(invoice.getSupplierId()) : null;
-            String partnerName = supplier != null ? supplier.getSupplierName() : voucher.getRecipientName();
-            String invoiceRef = invoice != null ? invoice.getSystemInvoiceCode() : String.valueOf(allocation.getSupplierInvoiceId());
-
+        List<PnlDrilldownItemResponse> result = new ArrayList<>(discountVouchers.size());
+        for (PaymentVoucher voucher : discountVouchers) {
             result.add(PnlDrilldownItemResponse.builder()
                     .lineCode("21")
-                    .documentType("SUPPLIER_PAYMENT_ALLOCATION")
-                    .documentId(allocation.getAllocationId())
-                    .documentCode(voucher.getVoucherCode() + " / " + invoiceRef)
+                    .documentType("PAYMENT_VOUCHER")
+                    .documentId(voucher.getVoucherId())
+                    .documentCode(voucher.getVoucherCode())
                     .documentDate(voucher.getVoucherDate())
-                    .partnerName(partnerName)
+                    .partnerName(voucher.getRecipientName())
                     .categoryOrChannel("PAYMENT_DISCOUNT")
-                    .amount(discount)
-                    .description("Chiết khấu thanh toán NCC cho hóa đơn "
-                            + (invoice != null ? invoice.getSupplierInvoiceNo() : invoiceRef))
+                    .amount(amount(voucher.getPaymentDiscountAmount()))
+                    .description("Chiết khấu thanh toán NCC theo phiếu chi " + voucher.getVoucherCode())
                     .build());
         }
         result.sort(Comparator.comparing(PnlDrilldownItemResponse::documentDate, Comparator.nullsLast(Comparator.reverseOrder()))
@@ -1085,50 +1039,6 @@ public class FinancialReportServiceImpl implements FinancialReportService {
         return unallocatedByOrder;
     }
 
-    private DebtAgingReportResponse buildApAging(LocalDate asOfDate) {
-        List<SupplierInvoice> unpaidInvoices = safeList(supplierInvoiceRepository
-                .findByStatusAndPaymentStatusNotOrderByDueDateAscInvoiceDateAsc(
-                        SupplierInvoiceStatus.CONFIRMED, SupplierInvoicePaymentStatus.PAID));
-
-        List<SupplierInvoice> activeUnpaid = unpaidInvoices.stream()
-                .filter(inv -> inv.getStatus() == SupplierInvoiceStatus.CONFIRMED)
-                .filter(inv -> inv.getPaymentStatus() != SupplierInvoicePaymentStatus.PAID)
-                .filter(inv -> amount(inv.getTotalAmount()).subtract(amount(inv.getPaidAmount())).compareTo(ZERO) > 0)
-                .toList();
-
-        if (activeUnpaid.isEmpty()) {
-            return emptyDebtAging("AP", asOfDate);
-        }
-
-        Set<UUID> supplierIds = activeUnpaid.stream()
-                .map(SupplierInvoice::getSupplierId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        Map<UUID, Supplier> suppliersById = loadSuppliersById(supplierIds);
-        Map<UUID, AgingAccumulator> accumulators = new LinkedHashMap<>();
-
-        for (SupplierInvoice invoice : activeUnpaid) {
-            BigDecimal remaining = amount(invoice.getTotalAmount()).subtract(amount(invoice.getPaidAmount())).max(ZERO);
-            if (remaining.compareTo(ZERO) <= 0) {
-                continue;
-            }
-            LocalDate dueDate = invoice.getDueDate() != null
-                    ? invoice.getDueDate()
-                    : (invoice.getInvoiceDate() != null ? invoice.getInvoiceDate() : asOfDate);
-            long overdueDays = ChronoUnit.DAYS.between(dueDate, asOfDate);
-            UUID supplierId = invoice.getSupplierId();
-            Supplier supplier = suppliersById.get(supplierId);
-            String code = supplier != null ? supplier.getSupplierCode() : "NCC";
-            String name = supplier != null ? supplier.getSupplierName() : "Nhà cung cấp";
-            String phone = supplier != null ? supplier.getPhone() : null;
-
-            accumulators.computeIfAbsent(supplierId, id -> new AgingAccumulator(id, code, name, phone))
-                    .addInvoice(dueDate, overdueDays, remaining);
-        }
-
-        return assembleDebtAgingReport("AP", asOfDate, accumulators.values());
-    }
-
     private DebtAgingReportResponse assembleDebtAgingReport(
             String type,
             LocalDate asOfDate,
@@ -1260,14 +1170,6 @@ public class FinancialReportServiceImpl implements FinancialReportService {
         }
         return safeList(customerRepository.findAllById(customerIds)).stream()
                 .collect(Collectors.toMap(Customer::getCustomerId, c -> c, (a, b) -> a));
-    }
-
-    private Map<UUID, Supplier> loadSuppliersById(Set<UUID> supplierIds) {
-        if (supplierIds.isEmpty()) {
-            return Collections.emptyMap();
-        }
-        return safeList(supplierRepository.findAllById(supplierIds)).stream()
-                .collect(Collectors.toMap(Supplier::getSupplierId, s -> s, (a, b) -> a));
     }
 
     private Map<UUID, User> loadUsersById(Set<UUID> userIds) {

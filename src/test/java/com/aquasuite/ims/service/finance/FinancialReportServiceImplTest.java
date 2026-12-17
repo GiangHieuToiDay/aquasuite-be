@@ -19,12 +19,9 @@ import com.aquasuite.ims.entity.catalog.ProductVariant;
 import com.aquasuite.ims.entity.crm.Customer;
 import com.aquasuite.ims.entity.finance.PaymentInvoiceAllocation;
 import com.aquasuite.ims.entity.finance.PaymentVoucher;
-import com.aquasuite.ims.entity.finance.SupplierInvoice;
-import com.aquasuite.ims.entity.finance.SupplierPaymentAllocation;
 import com.aquasuite.ims.entity.finance.Transaction;
 import com.aquasuite.ims.entity.iam.User;
 import com.aquasuite.ims.entity.inventory.Inventory;
-import com.aquasuite.ims.entity.inventory.Supplier;
 import com.aquasuite.ims.entity.sales.Order;
 import com.aquasuite.ims.entity.sales.OrderItem;
 import com.aquasuite.ims.entity.sales.SalesInvoice;
@@ -38,9 +35,6 @@ import com.aquasuite.ims.enums.finance.PayeeType;
 import com.aquasuite.ims.enums.finance.PaymentAllocationStatus;
 import com.aquasuite.ims.enums.finance.PaymentVoucherCategory;
 import com.aquasuite.ims.enums.finance.PaymentVoucherStatus;
-import com.aquasuite.ims.enums.finance.SupplierAllocationStatus;
-import com.aquasuite.ims.enums.finance.SupplierInvoicePaymentStatus;
-import com.aquasuite.ims.enums.finance.SupplierInvoiceStatus;
 import com.aquasuite.ims.enums.finance.VoucherPaymentMethod;
 import com.aquasuite.ims.exception.AppException;
 import com.aquasuite.ims.exception.CommonErrorCode;
@@ -53,12 +47,9 @@ import com.aquasuite.ims.repository.crm.CustomerRepository;
 import com.aquasuite.ims.repository.finance.PaymentInvoiceAllocationRepository;
 import com.aquasuite.ims.repository.finance.PaymentReceiptRefundSettlementRepository;
 import com.aquasuite.ims.repository.finance.PaymentVoucherRepository;
-import com.aquasuite.ims.repository.finance.SupplierInvoiceRepository;
-import com.aquasuite.ims.repository.finance.SupplierPaymentAllocationRepository;
 import com.aquasuite.ims.repository.finance.TransactionRepository;
 import com.aquasuite.ims.repository.iam.UserRepository;
 import com.aquasuite.ims.repository.inventory.InventoryRepository;
-import com.aquasuite.ims.repository.inventory.SupplierRepository;
 import com.aquasuite.ims.repository.sales.OrderItemRepository;
 import com.aquasuite.ims.repository.sales.OrderRepository;
 import com.aquasuite.ims.repository.sales.SalesInvoiceRepository;
@@ -106,10 +97,7 @@ class FinancialReportServiceImplTest {
     @Mock private BrandRepository brandRepository;
     @Mock private InventoryRepository inventoryRepository;
     @Mock private CustomerRepository customerRepository;
-    @Mock private SupplierRepository supplierRepository;
     @Mock private PaymentVoucherRepository paymentVoucherRepository;
-    @Mock private SupplierInvoiceRepository supplierInvoiceRepository;
-    @Mock private SupplierPaymentAllocationRepository supplierPaymentAllocationRepository;
     @Mock private TransactionRepository transactionRepository;
     @Mock private PaymentInvoiceAllocationRepository paymentInvoiceAllocationRepository;
     @Mock private PaymentReceiptRefundSettlementRepository paymentReceiptRefundSettlementRepository;
@@ -227,10 +215,22 @@ class FinancialReportServiceImplTest {
             return List.of(prevItem);
         });
         when(productVariantRepository.findAllById(any())).thenReturn(List.of(variant));
-        when(supplierPaymentAllocationRepository.sumActivePaymentDiscountsBetween(from, to))
-                .thenReturn(new BigDecimal("400000"));
-        when(supplierPaymentAllocationRepository.sumActivePaymentDiscountsBetween(prevFrom, prevTo))
-                .thenReturn(BigDecimal.ZERO);
+        PaymentVoucher discountVoucher = PaymentVoucher.builder()
+                .voucherId(UUID.randomUUID()).voucherCode("PC-202612-0005")
+                .voucherCategory(PaymentVoucherCategory.SUPPLIER_PAYMENT)
+                .payeeType(PayeeType.SUPPLIER).cashAccountId(UUID.randomUUID())
+                .paymentMethod(VoucherPaymentMethod.BANK_TRANSFER).debitAccount("331").creditAccount("112")
+                .isPnlCounted(false).voucherDate(LocalDate.of(2026, 12, 5))
+                .amount(new BigDecimal("9600000")).paymentDiscountAmount(new BigDecimal("400000"))
+                .recipientName("NCC A").reason("Chiết khấu TT sớm")
+                .status(PaymentVoucherStatus.PAID).createdBy(UUID.randomUUID())
+                .build();
+        when(paymentVoucherRepository.findByStatusAndVoucherDateBetweenOrderByVoucherDateAsc(
+                PaymentVoucherStatus.PAID, from, to))
+                .thenReturn(List.of(discountVoucher));
+        when(paymentVoucherRepository.findByStatusAndVoucherDateBetweenOrderByVoucherDateAsc(
+                PaymentVoucherStatus.PAID, prevFrom, prevTo))
+                .thenReturn(List.of());
         when(paymentVoucherRepository.findByStatusAndIsPnlCountedTrueAndVoucherDateBetweenOrderByVoucherDateDesc(
                 PaymentVoucherStatus.PAID, from, to))
                 .thenReturn(List.of(opexVoucher, freightVoucher, supplierPaymentMustBeExcluded, customerRefundMustBeExcluded));
@@ -308,7 +308,6 @@ class FinancialReportServiceImplTest {
 
         UUID voucherId = UUID.randomUUID();
         UUID supplierId = UUID.randomUUID();
-        UUID supplierInvoiceId = UUID.randomUUID();
         PaymentVoucher apVoucher = PaymentVoucher.builder()
                 .voucherId(voucherId).voucherCode("PC-202612-0010")
                 .voucherCategory(PaymentVoucherCategory.SUPPLIER_PAYMENT)
@@ -316,27 +315,12 @@ class FinancialReportServiceImplTest {
                 .cashAccountId(UUID.randomUUID()).paymentMethod(VoucherPaymentMethod.BANK_TRANSFER)
                 .debitAccount("331").creditAccount("112").isPnlCounted(false)
                 .voucherDate(LocalDate.of(2026, 12, 4)).amount(new BigDecimal("10000000"))
-                .recipientName("NCC Viglacera").reason("Thanh toán NCC").status(PaymentVoucherStatus.PAID)
+                .paymentDiscountAmount(new BigDecimal("150000"))
+                .recipientName("Viglacera").reason("Thanh toán NCC").status(PaymentVoucherStatus.PAID)
                 .createdBy(UUID.randomUUID()).build();
-        SupplierPaymentAllocation alloc = SupplierPaymentAllocation.builder()
-                .allocationId(UUID.randomUUID()).voucherId(voucherId).supplierInvoiceId(supplierInvoiceId)
-                .allocatedAmount(new BigDecimal("10000000")).discountAmount(new BigDecimal("150000"))
-                .status(SupplierAllocationStatus.ACTIVE).build();
-        SupplierInvoice sInv = SupplierInvoice.builder()
-                .supplierInvoiceId(supplierInvoiceId).systemInvoiceCode("SINV-001")
-                .supplierInvoiceNo("HD-9988").supplierId(supplierId)
-                .invoiceDate(LocalDate.of(2026, 12, 1)).dueDate(LocalDate.of(2026, 12, 31))
-                .totalAmount(new BigDecimal("10000000")).createdBy(UUID.randomUUID()).build();
-        Supplier supplier = Supplier.builder()
-                .supplierId(supplierId).supplierCode("NCC-01").supplierName("Viglacera")
-                .build();
 
         when(paymentVoucherRepository.findByStatusAndVoucherDateBetweenOrderByVoucherDateAsc(
                 PaymentVoucherStatus.PAID, from, to)).thenReturn(List.of(apVoucher));
-        when(supplierPaymentAllocationRepository.findByVoucherIdInAndStatus(
-                any(), eq(SupplierAllocationStatus.ACTIVE))).thenReturn(List.of(alloc));
-        when(supplierInvoiceRepository.findAllById(any())).thenReturn(List.of(sInv));
-        when(supplierRepository.findAllById(any())).thenReturn(List.of(supplier));
 
         List<PnlDrilldownItemResponse> finIncomeDrill = service.getPnlDrilldown("21", from, to);
         assertEquals(1, finIncomeDrill.size());
@@ -437,7 +421,7 @@ class FinancialReportServiceImplTest {
     }
 
     @Test
-    void arAndApDebtAgingClassifyAllFiveBucketsCorrectly() {
+    void arDebtAgingClassifiesAllFiveBucketsCorrectly() {
         LocalDate asOfDate = LocalDate.of(2026, 12, 5);
         UUID customerId = UUID.randomUUID();
         UUID orderId = UUID.randomUUID();
@@ -517,37 +501,9 @@ class FinancialReportServiceImplTest {
         DebtAgingReportResponse arNoDoubleCount = service.getDebtAgingReport("AR", asOfDate);
         assertBigDecimalEquals("14500000", arNoDoubleCount.grandTotalRemaining());
 
-        // AP Aging test
-        UUID supplierId = UUID.randomUUID();
-        Supplier supplier = Supplier.builder()
-                .supplierId(supplierId).supplierCode("NCC-10").supplierName("Inax Việt Nam")
-                .phone("02838889999").build();
-        SupplierInvoice ap1 = SupplierInvoice.builder()
-                .supplierInvoiceId(UUID.randomUUID()).systemInvoiceCode("SINV-1")
-                .supplierInvoiceNo("AP-1").supplierId(supplierId)
-                .invoiceDate(asOfDate.minusDays(10)).dueDate(asOfDate.plusDays(5))
-                .totalAmount(new BigDecimal("3000000")).paidAmount(new BigDecimal("1000000"))
-                .paymentStatus(SupplierInvoicePaymentStatus.PARTIALLY_PAID)
-                .status(SupplierInvoiceStatus.CONFIRMED).createdBy(UUID.randomUUID()).build();
-        SupplierInvoice ap2 = SupplierInvoice.builder()
-                .supplierInvoiceId(UUID.randomUUID()).systemInvoiceCode("SINV-2")
-                .supplierInvoiceNo("AP-2").supplierId(supplierId)
-                .invoiceDate(asOfDate.minusDays(120)).dueDate(asOfDate.minusDays(95))
-                .totalAmount(new BigDecimal("6000000")).paidAmount(BigDecimal.ZERO)
-                .paymentStatus(SupplierInvoicePaymentStatus.UNPAID)
-                .status(SupplierInvoiceStatus.CONFIRMED).createdBy(UUID.randomUUID()).build();
-
-        when(supplierInvoiceRepository.findByStatusAndPaymentStatusNotOrderByDueDateAscInvoiceDateAsc(
-                SupplierInvoiceStatus.CONFIRMED, SupplierInvoicePaymentStatus.PAID))
-                .thenReturn(List.of(ap1, ap2));
-        when(supplierRepository.findAllById(any())).thenReturn(List.of(supplier));
-
-        DebtAgingReportResponse ap = service.getDebtAgingReport("AP", asOfDate);
-        assertEquals("AP", ap.agingType());
-        assertEquals(1, ap.totalPartners());
-        assertBigDecimalEquals("2000000", ap.totalCurrentAmount());
-        assertBigDecimalEquals("6000000", ap.totalOverdueOver90());
-        assertBigDecimalEquals("8000000", ap.grandTotalRemaining());
+        AppException invalidType = assertThrows(AppException.class,
+                () -> service.getDebtAgingReport("AP", asOfDate));
+        assertEquals(CommonErrorCode.INVALID_REQUEST_PARAM, invalidType.getErrorCode());
     }
 
     @Test
@@ -606,14 +562,12 @@ class FinancialReportServiceImplTest {
         assertEquals(1, whMainVal.totalSkuRows());
         assertBigDecimalEquals("15000000.00", whMainVal.totalInventoryValue());
 
-        // Test Excel & PDF export bytes for all 5 report types
+        // Test Excel & PDF export bytes for all 4 report types
         FinancialReportExportService exportService = new FinancialReportExportService(service);
 
-        when(supplierInvoiceRepository.findByStatusAndPaymentStatusNotOrderByDueDateAscInvoiceDateAsc(
-                SupplierInvoiceStatus.CONFIRMED, SupplierInvoicePaymentStatus.PAID)).thenReturn(List.of());
         when(salesInvoiceRepository.findAll()).thenReturn(List.of());
 
-        for (String exportType : List.of("REVENUE", "PNL", "AR_AGING", "AP_AGING", "INVENTORY")) {
+        for (String exportType : List.of("REVENUE", "PNL", "AR_AGING", "INVENTORY")) {
             StatementDocument xlsx = exportService.exportExcel(
                     exportType, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 5),
                     "DAY", LocalDate.of(2026, 12, 5), null, null, null, null);
