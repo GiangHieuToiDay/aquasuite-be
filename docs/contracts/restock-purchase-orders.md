@@ -12,9 +12,9 @@ Gửi `POST /restock-preview` sau khi chọn từ 1 đến 500 SKU khác nhau.
 {"items":[{"variantId":"10000000-0000-4000-8000-000000000001","quantity":12}]}
 ```
 
-Dữ liệu trả về gồm `groups[]` (supplierId, supplierName, items) và `unassignedItems[]`. Mỗi dòng có `quantity` đã chọn và đối tượng `sku` chứa variantId, productId, sku, suggestedQty, incomingQty, lastSupplyPrice và supplierOptions. Giá lấy theo đúng NCC và biến thể trên PO đã xác nhận còn hiệu lực. Khi đổi NCC dùng giá của lựa chọn mới, để trống nếu thiếu.
+Dữ liệu trả về gồm `groups[]` (supplierId, supplierName, items) và `unassignedItems[]`. Mỗi dòng có `quantity` đã chọn và đối tượng `sku` chứa variantId, productId, sku, suggestedQty, incomingQty, lastSupplyPrice và supplierOptions. priceSource của từng lựa chọn là PURCHASE_ORDER khi có giá mua theo đúng NCC và biến thể trên PO đã xác nhận còn hiệu lực, hoặc SUPPLIER nếu có giá NCC và sản phẩm chỉ có một biến thể. Chủ cửa hàng và kế toán có thể chủ động chọn referenceCost khi thiếu đơn giá. Khi đổi NCC dùng giá của lựa chọn mới, để trống nếu thiếu.
 
-FE phải giữ đủ các dòng đã chọn. Yêu cầu người dùng phân bổ hoặc chủ động bỏ từng dòng chưa có NCC. Preview không lưu trạng thái.
+Nếu còn dòng chưa phân bổ, FE hiển thị số SKU được mua và số SKU để lại. Chỉ gửi các nhóm đã phân bổ sau khi người dùng xác nhận. Preview không lưu trạng thái.
 
 ## 2. Tạo các PO nháp
 

@@ -33,6 +33,15 @@ class RestockPlannerTest {
     }
 
     @Test
+    void supplierPriceOnlyForAnUnambiguousVariant() {
+        var line = item(UUID.randomUUID());
+        line.setSingleVariant(true);
+        RestockPlanner.plan(List.of(line), quantities, List.of());
+        assertEquals(BigDecimal.ONE, line.getLastSupplyPrice());
+        assertEquals("SUPPLIER", line.getSupplierOptions().getFirst().getPriceSource());
+    }
+
+    @Test
     void keepsSeparateSuppliersAndReusesExistingGroup() {
         UUID a = UUID.randomUUID(), b = UUID.randomUUID(), c = UUID.randomUUID();
         var result = RestockPlanner.plan(List.of(item(a, c), item(b), item(a)), quantities, List.of());
