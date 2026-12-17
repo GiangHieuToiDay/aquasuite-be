@@ -4,6 +4,7 @@ import com.aquasuite.ims.dto.sales.response.*;
 import com.aquasuite.ims.entity.sales.Order;
 import com.aquasuite.ims.entity.sales.OrderItem;
 import com.aquasuite.ims.entity.sales.OrderPaymentMilestone;
+import com.aquasuite.ims.entity.sales.Quotation;
 import com.aquasuite.ims.entity.sales.SalesInvoice;
 import com.aquasuite.ims.enums.sales.OrderModificationRequestStatus;
 import com.aquasuite.ims.enums.sales.OrderStatus;
@@ -16,6 +17,8 @@ import com.aquasuite.ims.repository.sales.OrderItemRepository;
 import com.aquasuite.ims.repository.sales.OrderModificationRequestRepository;
 import com.aquasuite.ims.repository.sales.OrderPaymentMilestoneRepository;
 import com.aquasuite.ims.repository.sales.OrderRepository;
+import com.aquasuite.ims.repository.sales.QuotationRepository;
+import com.aquasuite.ims.repository.sales.SalesInvoiceItemRepository;
 import com.aquasuite.ims.repository.sales.SalesInvoiceRepository;
 import com.aquasuite.ims.service.sales.SalesQueryService;
 import lombok.RequiredArgsConstructor;
@@ -42,7 +45,9 @@ import java.util.stream.Collectors;
 public class SalesQueryServiceImpl implements SalesQueryService {
 
     private final OrderRepository orderRepository;
+    private final QuotationRepository quotationRepository;
     private final SalesInvoiceRepository salesInvoiceRepository;
+    private final SalesInvoiceItemRepository salesInvoiceItemRepository;
     private final OrderPaymentMilestoneRepository orderPaymentMilestoneRepository;
     private final OrderItemRepository orderItemRepository;
     private final OrderModificationRequestRepository orderModificationRequestRepository;
@@ -66,7 +71,7 @@ public class SalesQueryServiceImpl implements SalesQueryService {
         if (orderId == null) {
             return Optional.empty();
         }
-        return orderRepository.findForPaymentUpdate(orderId).map(this::toPaymentInfo);
+        return orderRepository.findByIdForUpdate(orderId).map(this::toPaymentInfo);
     }
 
     @Override
@@ -170,7 +175,7 @@ public class SalesQueryServiceImpl implements SalesQueryService {
             throw new AppException(SalesErrorCode.INVALID_PAYMENT_STATUS, paymentStatus);
         }
 
-        Order order = orderRepository.findForPaymentUpdate(orderId)
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new AppException(SalesErrorCode.ORDER_NOT_FOUND));
 
         order.setPaymentStatus(resolvedStatus.name());
@@ -304,19 +309,18 @@ public class SalesQueryServiceImpl implements SalesQueryService {
     @Override
     @Transactional(readOnly = true)
     public List<InvoiceSummary> issuedInvoices(UUID orderId) {
-        return jdbcTemplate.query("select invoice_id,invoice_code,order_id,invoice_type,status from public.sales_invoices"
-                        + " where order_id=? and status='ISSUED' order by invoice_code,invoice_id",
-                (rs, n) -> new InvoiceSummary(rs.getObject(1, UUID.class), rs.getString(2),
-                        rs.getObject(3, UUID.class), rs.getString(4), rs.getString(5)), orderId);
+        return salesInvoiceRepository.findIssuedDeliveryHeaders(orderId).stream()
+                .map(invoice -> new InvoiceSummary(invoice.getInvoiceId(), invoice.getInvoiceCode(),
+                        invoice.getOrderId(), invoice.getInvoiceType(), invoice.getStatus()))
+                .toList();
     }
 
     @Override
     @Transactional(readOnly = true)
     public Invoice invoiceForOrder(UUID orderId) {
-        var ids = jdbcTemplate.query("select invoice_id from public.sales_invoices where order_id=? and status='ISSUED'",
-                (rs, n) -> rs.getObject(1, UUID.class), orderId);
-        if (ids.size() != 1) throw new AppException(CommonErrorCode.DATA_INTEGRITY_VIOLATION);
-        return invoiceSnapshot(ids.getFirst(), false);
+        var invoices = salesInvoiceRepository.findIssuedDeliveryHeaders(orderId);
+        if (invoices.size() != 1) throw new AppException(CommonErrorCode.DATA_INTEGRITY_VIOLATION);
+        return invoiceSnapshot(invoices.getFirst().getInvoiceId(), false);
     }
 
     @Override
@@ -326,15 +330,14 @@ public class SalesQueryServiceImpl implements SalesQueryService {
     }
 
     private Invoice invoiceSnapshot(UUID id, boolean lock) {
-        var headers = jdbcTemplate.query("select invoice_id,invoice_code,order_id,invoice_type,status from public.sales_invoices where invoice_id=?"
-                + (lock ? " for update" : ""), (rs, n) -> new Invoice(rs.getObject(1, UUID.class), rs.getString(2),
-                rs.getObject(3, UUID.class), rs.getString(4), rs.getString(5), List.of()), id);
-        if (headers.isEmpty()) throw new AppException(CommonErrorCode.RESOURCE_NOT_FOUND);
-        var h = headers.getFirst();
-        var lines = jdbcTemplate.query("select order_item_id,variant_id,quantity,description from public.sales_invoice_items where invoice_id=? order by invoice_item_id"
-                + (lock ? " for update" : ""), (rs, n) -> new Line(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
-                rs.getBigDecimal(3), null, rs.getString(4)), id);
-        return new Invoice(h.invoiceId(), h.invoiceCode(), h.orderId(), h.type(), h.status(), lines);
+        var header = (lock ? salesInvoiceRepository.lockDeliveryHeader(id) : salesInvoiceRepository.findDeliveryHeader(id))
+                .orElseThrow(() -> new AppException(CommonErrorCode.RESOURCE_NOT_FOUND));
+        var rows = lock ? salesInvoiceItemRepository.lockDeliveryLines(id) : salesInvoiceItemRepository.findDeliveryLines(id);
+        var lines = rows.stream()
+                .map(row -> new Line(row.getOrderItemId(), row.getVariantId(), row.getQuantity(), null, row.getDescription()))
+                .toList();
+        return new Invoice(header.getInvoiceId(), header.getInvoiceCode(), header.getOrderId(),
+                header.getInvoiceType(), header.getStatus(), lines);
     }
 
     @Override
@@ -355,7 +358,8 @@ public class SalesQueryServiceImpl implements SalesQueryService {
                 OrderModificationRequestStatus.PENDING_REVIEW, OrderModificationRequestStatus.PENDING_CANCEL));
         var lines = orderItemRepository.findByOrderId(o.getOrderId()).stream().map(i -> new Line(i.getOrderItemId(),
                 i.getVariantId(), i.getQuantity(), i.getSku(), i.getProductName())).toList();
-        return new Snapshot(o.getOrderId(), o.getOrderCode(), o.getOrderStatus(), o.getDeliveryAddress(), pending, lines, o.getTotalAmount());
+        return new Snapshot(o.getOrderId(), o.getOrderCode(), o.getOrderStatus(), o.getDeliveryAddress(),
+                pending, lines, o.getTotalAmount(), o.getFulfillmentMethod());
     }
 
     // ── Helper mappers ──────────────────────────────────────────────────────
@@ -383,6 +387,62 @@ public class SalesQueryServiceImpl implements SalesQueryService {
         return new SalesOrderDebtDto(order.getOrderId(), order.getCustomerId(), order.getOrderCode(),
                 order.getOrderChannel(), order.getOrderStatus(), order.getPaymentStatus(),
                 order.getSubtotal(), order.getDiscountAmount(), order.getTotalAmount(), order.getDueDate());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CustomerOrderSummaryDto> findCustomerOrderSummaries(UUID customerId) {
+        if (customerId == null) {
+            return List.of();
+        }
+        return orderRepository.findByCustomerIdOrderByOrderDateDesc(customerId).stream()
+                .map(o -> CustomerOrderSummaryDto.builder()
+                        .orderId(o.getOrderId())
+                        .orderCode(o.getOrderCode())
+                        .orderChannel(o.getOrderChannel())
+                        .orderType(o.getOrderType())
+                        .orderDate(o.getOrderDate())
+                        .dueDate(o.getDueDate())
+                        .orderStatus(o.getOrderStatus())
+                        .paymentStatus(o.getPaymentStatus())
+                        .totalAmount(o.getTotalAmount())
+                        .quotationCode(o.getQuotationCode())
+                        .projectName(o.getProjectName())
+                        .build())
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CustomerQuotationSummaryDto> findCustomerQuotationSummaries(UUID customerId) {
+        if (customerId == null || quotationRepository == null) {
+            return List.of();
+        }
+        List<Quotation> quotations = quotationRepository.findByCustomerIdOrderByCreatedAtDesc(customerId);
+        if (quotations.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> quotationIds = quotations.stream().map(Quotation::getQuotationId).toList();
+        Map<UUID, Order> ordersByQuotationId = orderRepository.findByQuotationIdIn(quotationIds).stream()
+                .collect(Collectors.toMap(Order::getQuotationId, o -> o, (a, b) -> a));
+
+        return quotations.stream()
+                .map(q -> {
+                    Order linkedOrder = ordersByQuotationId.get(q.getQuotationId());
+                    return CustomerQuotationSummaryDto.builder()
+                            .quotationId(q.getQuotationId())
+                            .quotationCode(q.getQuotationCode())
+                            .revisionNo(q.getRevisionNo())
+                            .projectName(q.getProjectName())
+                            .quotationDate(q.getQuotationDate())
+                            .validUntil(q.getValidUntil())
+                            .status(q.getStatus() != null ? q.getStatus().name() : null)
+                            .totalAmount(q.getTotalAmount())
+                            .orderId(linkedOrder != null ? linkedOrder.getOrderId() : null)
+                            .orderCode(linkedOrder != null ? linkedOrder.getOrderCode() : null)
+                            .build();
+                })
+                .toList();
     }
 
     private SalesInvoiceDebtDto toInvoiceDto(SalesInvoice invoice) {

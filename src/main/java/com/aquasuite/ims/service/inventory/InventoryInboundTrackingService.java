@@ -14,7 +14,7 @@ import java.util.UUID;
 /**
  * Dịch vụ chỉ đọc cung cấp dữ liệu điều phối Đơn mua hàng đang về (PO), Phiếu nhập kho (GRN)
  * và Thẻ kho tường minh cho màn Quản lý Tồn kho.
- * Tách độc lập với {@link InventoryService} để bảo toàn nguyên vẹn hợp đồng và sơ đồ của UC-17.1 / UC-17.2.
+ * Tách độc lập với {@link InventoryService} để bảo toàn nguyên vẹn hợp đồng và sơ đồ của UC-16.1 / UC-16.2.
  */
 public interface InventoryInboundTrackingService {
 

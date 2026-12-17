@@ -11,6 +11,8 @@ import com.aquasuite.ims.service.finance.CreditControlService;
 import com.aquasuite.ims.dto.finance.response.CreditAuthorizationDecision;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.service.inventory.InventoryService;
+import com.aquasuite.ims.dto.inventory.command.StockAdjustCommand;
+import com.aquasuite.ims.enums.inventory.StockMovementType;
 import com.aquasuite.ims.entity.sales.OnlinePayosPayment;
 import com.aquasuite.ims.entity.sales.Order;
 import com.aquasuite.ims.entity.sales.OrderItem;
@@ -241,6 +243,9 @@ class SalesOrderServiceTest {
         assertThat(response).isNotNull();
         assertThat(response.getOrderCode()).isEqualTo("SO-20261103-0001");
         assertThat(response.getOrderChannel()).isEqualTo("COUNTER");
+        assertThat(response.getFulfillmentMethod()).isEqualTo(FulfillmentMethod.IN_STORE_PICKUP.name());
+        assertThat(response.getPaymentMethod()).isEqualTo(PaymentMethod.CASH.name());
+        assertThat(response.getDeliveryAddress()).isNull();
         assertThat(response.getStoreInvoiceId()).isNotNull();
         assertThat(response.getOrderStatus()).isEqualTo(OrderStatus.PROCESSING.name());
         assertThat(response.getPaymentStatus()).isEqualTo(PaymentStatus.UNPAID.name());
@@ -854,44 +859,170 @@ class SalesOrderServiceTest {
     }
 
     @Test
-    @DisplayName("UC-21.2: Xác nhận hoàn tất đơn hàng thành công khi đơn đang PROCESSING và đã thanh toán đủ (PAID)")
+    @DisplayName("UC-21.2: Xác nhận bàn giao tại quầy thành công khi đơn IN_STORE_PICKUP đang PROCESSING, PAID và hóa đơn đã ISSUED (trừ tồn vật lý & nhả tồn giữ chỗ)")
     void completeSalesOrder_Success_WhenProcessingAndPaid() {
         UUID orderId = UUID.randomUUID();
         Order processingPaidOrder = Order.builder()
                 .orderId(orderId)
                 .orderCode("SO-20261111-0003")
                 .customerId(customerId)
+                .orderChannel(OrderChannel.COUNTER.name())
+                .fulfillmentMethod(FulfillmentMethod.IN_STORE_PICKUP.name())
                 .orderStatus(OrderStatus.PROCESSING.name())
                 .paymentStatus(PaymentStatus.PAID.name())
+                .paymentMethod(PaymentMethod.CASH.name())
                 .build();
 
+        OrderItem pickupItem = OrderItem.builder()
+                .orderItemId(UUID.randomUUID())
+                .orderId(orderId)
+                .variantId(variantId)
+                .sku("TOTO-CS886-W")
+                .productName("Bồn cầu TOTO CS886")
+                .variantName("Trắng sứ")
+                .quantity(new BigDecimal("2"))
+                .unitPrice(new BigDecimal("15500000"))
+                .lineTotal(new BigDecimal("31000000"))
+                .build();
+
+        SalesInvoice issuedStoreInvoice = SalesInvoice.builder()
+                .invoiceId(UUID.randomUUID())
+                .invoiceCode("STORE-" + orderId)
+                .orderId(orderId)
+                .invoiceType("STORE")
+                .status("ISSUED")
+                .build();
+
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(processingPaidOrder));
         when(orderRepository.findById(orderId)).thenReturn(Optional.of(processingPaidOrder));
+        when(salesInvoiceRepository.findByOrderIdOrderByBatchNoAscCreatedAtAsc(orderId))
+                .thenReturn(List.of(issuedStoreInvoice));
+        when(orderItemRepository.findByOrderId(orderId)).thenReturn(List.of(pickupItem));
+        when(crmApi.getCustomerById(customerId)).thenReturn(Optional.of(customerDto));
+
+        SalesOrderDetailResponse response = salesOrderService.completeSalesOrder(orderId);
+
+        assertThat(response).isNotNull();
+        assertThat(response.getFulfillmentMethod()).isEqualTo(FulfillmentMethod.IN_STORE_PICKUP.name());
+        assertThat(processingPaidOrder.getOrderStatus()).isEqualTo(OrderStatus.COMPLETED.name());
+        verify(orderRepository).save(processingPaidOrder);
+
+        ArgumentCaptor<StockAdjustCommand> adjustCaptor = ArgumentCaptor.forClass(StockAdjustCommand.class);
+        verify(inventoryApi).adjustPhysicalStock(adjustCaptor.capture());
+        StockAdjustCommand cmd = adjustCaptor.getValue();
+        assertThat(cmd.variantId()).isEqualTo(variantId);
+        assertThat(cmd.movementType()).isEqualTo(StockMovementType.STOCK_DISPATCH);
+        assertThat(cmd.deltaQty()).isEqualByComparingTo("-2");
+        assertThat(cmd.releaseFromReserved()).isTrue();
+        assertThat(cmd.referenceType()).isEqualTo("POS_PICKUP");
+        assertThat(cmd.referenceId()).isEqualTo(orderId.toString());
+    }
+
+    @Test
+    @DisplayName("UC-21.2: Cho phép bàn giao tại quầy cho đơn công nợ CREDIT khi hóa đơn đã ISSUED dù chưa PAID")
+    void completeSalesOrder_Success_WhenCreditOrderAndInvoiceIssued() {
+        UUID orderId = UUID.randomUUID();
+        Order creditPickupOrder = Order.builder()
+                .orderId(orderId)
+                .orderCode("SO-20261111-0005")
+                .customerId(customerId)
+                .orderChannel(OrderChannel.COUNTER.name())
+                .fulfillmentMethod(FulfillmentMethod.IN_STORE_PICKUP.name())
+                .orderStatus(OrderStatus.PROCESSING.name())
+                .paymentStatus(PaymentStatus.UNPAID.name())
+                .paymentMethod(PaymentMethod.CREDIT.name())
+                .build();
+
+        SalesInvoice issuedStoreInvoice = SalesInvoice.builder()
+                .invoiceId(UUID.randomUUID())
+                .invoiceCode("STORE-" + orderId)
+                .orderId(orderId)
+                .invoiceType("STORE")
+                .status("ISSUED")
+                .build();
+
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(creditPickupOrder));
+        when(orderRepository.findById(orderId)).thenReturn(Optional.of(creditPickupOrder));
+        when(salesInvoiceRepository.findByOrderIdOrderByBatchNoAscCreatedAtAsc(orderId))
+                .thenReturn(List.of(issuedStoreInvoice));
         when(orderItemRepository.findByOrderId(orderId)).thenReturn(List.of());
         when(crmApi.getCustomerById(customerId)).thenReturn(Optional.of(customerDto));
 
         SalesOrderDetailResponse response = salesOrderService.completeSalesOrder(orderId);
 
         assertThat(response).isNotNull();
-        assertThat(processingPaidOrder.getOrderStatus()).isEqualTo(OrderStatus.COMPLETED.name());
-        verify(orderRepository).save(processingPaidOrder);
+        assertThat(creditPickupOrder.getOrderStatus()).isEqualTo(OrderStatus.COMPLETED.name());
     }
 
     @Test
-    @DisplayName("UC-21.2: Báo lỗi khi hoàn tất đơn hàng mà chưa thanh toán đủ (UNPAID hoặc PARTIALLY_PAID)")
+    @DisplayName("UC-21.2: Báo lỗi khi bàn giao tại quầy mà đơn chưa thanh toán đủ (CASH/BANK_TRANSFER đang UNPAID)")
     void completeSalesOrder_Throws_WhenNotPaid() {
         UUID orderId = UUID.randomUUID();
         Order unpaidOrder = Order.builder()
                 .orderId(orderId)
                 .orderCode("SO-20261111-0004")
+                .fulfillmentMethod(FulfillmentMethod.IN_STORE_PICKUP.name())
                 .orderStatus(OrderStatus.PROCESSING.name())
                 .paymentStatus(PaymentStatus.UNPAID.name())
+                .paymentMethod(PaymentMethod.CASH.name())
                 .build();
 
-        when(orderRepository.findById(orderId)).thenReturn(Optional.of(unpaidOrder));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(unpaidOrder));
 
         assertThatThrownBy(() -> salesOrderService.completeSalesOrder(orderId))
                 .isInstanceOf(AppException.class)
                 .hasFieldOrPropertyWithValue("errorCode", SalesErrorCode.ORDER_CANNOT_COMPLETE);
+        verify(inventoryApi, never()).adjustPhysicalStock(any());
+    }
+
+    @Test
+    @DisplayName("UC-21.2: Báo lỗi khi bàn giao tại quầy nhưng hóa đơn bán hàng vẫn đang ở trạng thái DRAFT")
+    void completeSalesOrder_Throws_WhenInvoiceStillDraft() {
+        UUID orderId = UUID.randomUUID();
+        Order draftInvoiceOrder = Order.builder()
+                .orderId(orderId)
+                .orderCode("SO-20261111-0006")
+                .fulfillmentMethod(FulfillmentMethod.IN_STORE_PICKUP.name())
+                .orderStatus(OrderStatus.PROCESSING.name())
+                .paymentStatus(PaymentStatus.PAID.name())
+                .paymentMethod(PaymentMethod.CASH.name())
+                .build();
+
+        SalesInvoice draftInvoice = SalesInvoice.builder()
+                .invoiceId(UUID.randomUUID())
+                .orderId(orderId)
+                .invoiceType("STORE")
+                .status("DRAFT")
+                .build();
+
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(draftInvoiceOrder));
+        when(salesInvoiceRepository.findByOrderIdOrderByBatchNoAscCreatedAtAsc(orderId))
+                .thenReturn(List.of(draftInvoice));
+
+        assertThatThrownBy(() -> salesOrderService.completeSalesOrder(orderId))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", SalesErrorCode.ORDER_HANDOVER_INVOICE_NOT_ISSUED);
+        verify(inventoryApi, never()).adjustPhysicalStock(any());
+    }
+
+    @Test
+    @DisplayName("UC-21.2: Chặn gọi hoàn tất tại quầy đối với đơn giao hàng tận nơi (SCHEDULED_DELIVERY)")
+    void completeSalesOrder_Throws_WhenScheduledDelivery() {
+        UUID orderId = UUID.randomUUID();
+        Order deliveryOrder = Order.builder()
+                .orderId(orderId)
+                .orderCode("SO-20261111-0007")
+                .fulfillmentMethod(FulfillmentMethod.SCHEDULED_DELIVERY.name())
+                .orderStatus(OrderStatus.PROCESSING.name())
+                .paymentStatus(PaymentStatus.PAID.name())
+                .build();
+
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(deliveryOrder));
+
+        assertThatThrownBy(() -> salesOrderService.completeSalesOrder(orderId))
+                .isInstanceOf(AppException.class)
+                .hasFieldOrPropertyWithValue("errorCode", SalesErrorCode.ORDER_PICKUP_COMPLETION_ONLY);
+        verify(inventoryApi, never()).adjustPhysicalStock(any());
     }
 
     @Test

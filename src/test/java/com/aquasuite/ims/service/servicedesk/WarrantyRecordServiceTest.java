@@ -468,5 +468,31 @@ class WarrantyRecordServiceTest {
         assertThat(issued).isFalse();
         verify(warrantyRecordRepository, never()).saveAndFlush(any());
     }
+
+    @Test
+    @DisplayName("autoIssueIfEligible: quantity = 3 và chưa đủ 3 thẻ -> cho phép cấp thêm thẻ thứ 2, đủ 3 thì dừng")
+    void autoIssueAllowsMultipleRecordsUpToQuantity() {
+        UUID deliveryId = UUID.randomUUID();
+        LocalDate orderDate = LocalDate.of(2026, 11, 12);
+        var snapshot = SalesOrderItemWarrantySnapshotDto.builder()
+                .orderItemId(orderItemId).orderId(orderId).orderStatus("COMPLETED")
+                .customerId(customerId).variantId(variantId).quantity(BigDecimal.valueOf(3)).build();
+        var policy = CatalogWarrantyPolicyDto.builder()
+                .variantId(variantId).warrantyPolicyId(policyId).warrantyMonths(12)
+                .serialTracking(false).policyStatus("ACTIVE").build();
+
+        when(salesWarrantyApi.lockOrderItemForWarranty(orderItemId)).thenReturn(Optional.of(snapshot));
+        when(catalogWarrantyApi.getWarrantyInfoByVariantId(variantId)).thenReturn(Optional.of(policy));
+        when(warrantyRecordRepository.countByOrderItemId(orderItemId)).thenReturn(1L, 3L);
+        when(warrantyRecordRepository.countByOrderItemIdAndStatus(orderItemId, WarrantyStatus.ACTIVE))
+                .thenReturn(1L);
+        when(warrantyCodeGenerator.nextCode(orderDate)).thenReturn("WAR-202611-0101");
+
+        assertThat(service.autoIssueIfEligible(new AutoIssueWarrantyCommand(
+                deliveryId, orderItemId, null, orderDate, null))).isTrue();
+        assertThat(service.autoIssueIfEligible(new AutoIssueWarrantyCommand(
+                deliveryId, orderItemId, null, orderDate, null))).isFalse();
+        verify(warrantyRecordRepository).saveAndFlush(any(WarrantyRecord.class));
+    }
 }
 

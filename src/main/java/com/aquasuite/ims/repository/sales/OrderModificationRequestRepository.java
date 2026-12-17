@@ -2,6 +2,7 @@ package com.aquasuite.ims.repository.sales;
 
 import com.aquasuite.ims.entity.sales.OrderModificationRequest;
 import com.aquasuite.ims.enums.sales.OrderModificationRequestStatus;
+import com.aquasuite.ims.enums.sales.OrderModificationRequestType;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -19,6 +20,10 @@ public interface OrderModificationRequestRepository extends JpaRepository<OrderM
     java.util.List<OrderModificationRequest> findByOrderIdOrderByCreatedAtAsc(UUID orderId);
 
     boolean existsByOrderIdAndRequestStatusIn(UUID orderId, Collection<OrderModificationRequestStatus> statuses);
+
+    boolean existsByOrderIdAndRequestStatusInAndRequestTypeIn(
+            UUID orderId, Collection<OrderModificationRequestStatus> statuses,
+            Collection<OrderModificationRequestType> types);
 
     java.util.List<OrderModificationRequest> findByCustomerIdAndRequestStatusInOrderByCreatedAtDesc(
             UUID customerId, Collection<OrderModificationRequestStatus> statuses);

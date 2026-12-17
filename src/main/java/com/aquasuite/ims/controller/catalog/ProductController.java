@@ -110,7 +110,7 @@ public class ProductController {
             @RequestParam(required = false) UUID brandId,
             @RequestParam(required = false) ProductStatus status,
             @RequestParam(required = false) ProductType productType,
-            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
+            @PageableDefault(size = 12, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
         Page<ProductSummaryResponse> response = productService.listProducts(
                 keyword, categoryId, brandId, status, productType, pageable);
         return ResponseEntity.ok(ApiResponse.ok(response));
@@ -421,6 +421,7 @@ public class ProductController {
             log.warn("Could not load published bundles into sales catalog: {}", ex.getMessage());
         }
 
+        result.sort(Comparator.comparingInt(item -> (item.imageUrl() != null && !item.imageUrl().isBlank()) ? 0 : 1));
         return ResponseEntity.ok(ApiResponse.ok(result));
     }
 }

@@ -38,9 +38,13 @@ public interface SalesQueryService {
 
     void updatePaymentStatus(UUID orderId, String paymentStatus);
 
-    // ── Customer Trust Query (CRM) ──────────────────────────────────────────
+    // ── Customer Trust & 360 Queries (CRM) ──────────────────────────────────
 
     long countQualifiedOrders(UUID customerId);
+
+    List<CustomerOrderSummaryDto> findCustomerOrderSummaries(UUID customerId);
+
+    List<CustomerQuotationSummaryDto> findCustomerQuotationSummaries(UUID customerId);
 
     // ── Warranty Queries (ServiceDesk) ──────────────────────────────────────
 
@@ -77,5 +81,10 @@ public interface SalesQueryService {
     record Line(UUID orderItemId, UUID variantId, BigDecimal quantity, String sku, String productName) {}
 
     record Snapshot(UUID orderId, String orderCode, String status, String deliveryAddress,
-                    boolean modificationPending, List<Line> lines, BigDecimal totalAmount) {}
+                    boolean modificationPending, List<Line> lines, BigDecimal totalAmount, String fulfillmentMethod) {
+        public Snapshot(UUID orderId, String orderCode, String status, String deliveryAddress,
+                        boolean modificationPending, List<Line> lines, BigDecimal totalAmount) {
+            this(orderId, orderCode, status, deliveryAddress, modificationPending, lines, totalAmount, "SCHEDULED_DELIVERY");
+        }
+    }
 }

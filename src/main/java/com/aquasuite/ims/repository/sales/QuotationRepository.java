@@ -26,6 +26,8 @@ public interface QuotationRepository extends JpaRepository<Quotation, UUID>, Jpa
 
     List<Quotation> findByQuotationCodeAndQuotationIdNot(String quotationCode, UUID quotationId);
 
+    List<Quotation> findByCustomerIdOrderByCreatedAtDesc(UUID customerId);
+
     List<Quotation> findByCustomerIdAndStatusNotInOrderByCreatedAtDesc(
             UUID customerId, Collection<QuotationStatus> excludedStatuses);
 }

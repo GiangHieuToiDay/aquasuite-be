@@ -1,6 +1,7 @@
 package com.aquasuite.ims.service.catalog;
 
 import com.aquasuite.ims.dto.catalog.response.CatalogBundleSummaryDto;
+import com.aquasuite.ims.dto.catalog.response.CatalogProductSummaryDto;
 import com.aquasuite.ims.dto.catalog.response.CatalogSkuSummaryDto;
 import com.aquasuite.ims.dto.catalog.response.CatalogBrandSummaryDto;
 import com.aquasuite.ims.dto.catalog.response.CatalogCategorySummaryDto;
@@ -65,4 +66,21 @@ public interface CatalogLookupService {
 
     /** SKU variants that currently reference the supplied warranty-policy ID. */
     List<CatalogVariantWarrantyReferenceDto> getVariantsByWarrantyPolicyId(UUID warrantyPolicyId);
+
+    /** Resolve a product summary by productId. */
+    Optional<CatalogProductSummaryDto> getProductSummary(UUID productId);
+
+    /** Batch-resolve product summaries by productIds. */
+    Map<UUID, CatalogProductSummaryDto> getProductSummaries(Collection<UUID> productIds);
+
+    /** Product-level supplier prices are safe only when there is no other variant. */
+    java.util.Set<UUID> singleVariantProducts(Collection<UUID> productIds);
+
+    /** Active non-bundle products for supplier assignment and pickers. */
+    List<CatalogProductSummaryDto> getActiveProducts();
+
+    /** Batch-resolve productId -> categoryId for cross-module replenishment filtering. */
+    default Map<UUID, UUID> getProductCategoryIds(Collection<UUID> productIds) {
+        return java.util.Collections.emptyMap();
+    }
 }

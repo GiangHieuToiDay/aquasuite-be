@@ -1,6 +1,5 @@
 package com.aquasuite.ims.service.sales;
 import com.aquasuite.ims.service.sales.helper.ReservationActorNames;
-import com.aquasuite.ims.repository.sales.store.ReservationReleaseStore;
 
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.dto.iam.response.UserSummaryDto;
@@ -30,10 +29,11 @@ class ReservationManagementTest {
     OrderRepository orders = mock(OrderRepository.class);
     OrderModificationRequestRepository decisions = mock(OrderModificationRequestRepository.class);
     OrderModificationRequestItemRepository items = mock(OrderModificationRequestItemRepository.class);
-    ReservationReleaseStore releases = mock(ReservationReleaseStore.class);
+    ReservationRepository reservations = mock(ReservationRepository.class);
+    ObjectMapper json = new ObjectMapper().findAndRegisterModules();
     StockReservationService inventory = mock(StockReservationService.class);
     IamQueryService iam = mock(IamQueryService.class);
-    OrderReservationServiceImpl service = new OrderReservationServiceImpl(orders, mock(OrderItemRepository.class), mock(com.aquasuite.ims.repository.sales.store.OrderStockReservationStore.class), mock(com.aquasuite.ims.service.finance.PaymentService.class), inventory, iam, new ObjectMapper(), decisions, items, releases, new ReservationActorNames(iam));
+    OrderReservationServiceImpl service = new OrderReservationServiceImpl(orders, mock(OrderItemRepository.class), reservations, mock(com.aquasuite.ims.service.finance.PaymentService.class), inventory, iam, json, decisions, items, new ReservationActorNames(iam));
     UUID order = UUID.randomUUID(), item = UUID.randomUUID(), variant = UUID.randomUUID(),
             reservation = UUID.randomUUID(), decisionId = UUID.randomUUID(), owner = UUID.randomUUID();
     OrderModificationRequest decision;
@@ -73,14 +73,15 @@ class ReservationManagementTest {
                 e -> assertThat(e.getErrorCode()).isEqualTo(code));
     }
 
-    @Test void fullReleaseUsesServerQuantityActorAndStableKey() {
+    @Test void fullReleaseUsesServerQuantityActorAndStableKey() throws Exception {
         var result = service.release(order, decisionId);
         assertThat(result.lines().getFirst().releasedQty()).isEqualByComparingTo("5");
         verify(inventory).release(argThat(c -> c.reservationId().equals(reservation)
                 && c.quantity().compareTo(new BigDecimal("5")) == 0 && c.actorId().equals(owner)
                 && c.reason().contains(decisionId.toString())));
-        verify(releases).save(result);
-        when(releases.find(decisionId)).thenReturn(Optional.of(result));
+        verify(reservations).recordRelease(eq(decisionId), eq(order), eq(owner), eq(result.executedAt()),
+                startsWith("UC36_RELEASE:"));
+        when(reservations.operation(decisionId)).thenReturn(Optional.of("UC36_RELEASE:" + json.writeValueAsString(result)));
         assertThat(service.release(order, decisionId)).isEqualTo(result);
         verify(inventory, times(1)).release(any());
     }
@@ -93,7 +94,8 @@ class ReservationManagementTest {
         var result = service.release(order, decisionId);
         assertThat(result.lines().getFirst().releasedQty()).isZero();
         verify(inventory, never()).release(any());
-        verify(releases).save(result);
+        verify(reservations).recordRelease(eq(decisionId), eq(order), eq(owner), eq(result.executedAt()),
+                startsWith("UC36_RELEASE:"));
     }
     @Test void pendingRejectedAndPendingCancelCannotRelease() {
         for (var status : List.of(OrderModificationRequestStatus.PENDING_REVIEW,
@@ -122,7 +124,7 @@ class ReservationManagementTest {
         line.setChangeAction(OrderModificationItemAction.REDUCE);
         when(inventory.findByOrder(order)).thenReturn(List.of(stock("5", "1")));
         error(() -> service.release(order, decisionId), REVIEW_REQUIRED);
-        verify(releases, never()).save(any());
+        verify(reservations, never()).recordRelease(any(), any(), any(), any(), any());
     }
     @Test void everyStaffRoleCanReadOtherOrdersWithoutFinanceFields() throws Exception {
         for (String role : List.of("SALES_STAFF", "ACCOUNTANT", "SHOP_OWNER")) {
@@ -139,9 +141,9 @@ class ReservationManagementTest {
         UUID creator = decision.getRequestedBy(), executor = UUID.randomUUID(), unrelated = UUID.randomUUID();
         when(inventory.history(reservation)).thenReturn(List.of(new Activity(UUID.randomUUID(), reservation,
                 "RESERVE", BigDecimal.ZERO, BigDecimal.ONE, creator, null, Instant.now())));
-        when(releases.find(decisionId)).thenReturn(Optional.of(
+        when(reservations.operation(decisionId)).thenReturn(Optional.of("UC36_RELEASE:" + json.writeValueAsString(
                 new com.aquasuite.ims.dto.sales.response.ReservationManagementView.ReleaseResult(
-                        decisionId, order, executor, Instant.now(), List.of())));
+                        decisionId, order, executor, Instant.now(), List.of()))));
         var names = Map.of(creator, "Creator name", owner, "Reviewer name", executor, "Executor name");
         names.forEach((id,name) -> when(iam.getUserById(id)).thenReturn(UserSummaryDto.builder().id(id).fullName(name).build()));
         var result = service.history(order);

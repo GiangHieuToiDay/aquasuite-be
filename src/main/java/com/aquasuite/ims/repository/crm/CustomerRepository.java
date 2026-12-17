@@ -1,6 +1,7 @@
 package com.aquasuite.ims.repository.crm;
 
 import com.aquasuite.ims.entity.crm.Customer;
+import com.aquasuite.ims.enums.crm.CustomerType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import jakarta.persistence.LockModeType;
@@ -46,20 +47,30 @@ public interface CustomerRepository extends JpaRepository<Customer, UUID> {
 
     boolean existsByPhone(String phone);
 
+    boolean existsByPhoneAndCustomerIdNot(String phone, UUID customerId);
+
     List<Customer> findByStatusIgnoreCaseOrderByCustomerNameAsc(String status);
 
     @Query("""
         SELECT c FROM Customer c
         WHERE (:keyword IS NULL OR LOWER(c.customerName) LIKE LOWER(CONCAT('%', :keyword, '%'))
                OR LOWER(c.phone) LIKE LOWER(CONCAT('%', :keyword, '%'))
-               OR LOWER(c.customerCode) LIKE LOWER(CONCAT('%', :keyword, '%')))
+               OR LOWER(c.customerCode) LIKE LOWER(CONCAT('%', :keyword, '%'))
+               OR (c.companyName IS NOT NULL AND LOWER(c.companyName) LIKE LOWER(CONCAT('%', :keyword, '%')))
+               OR (c.taxCode IS NOT NULL AND LOWER(c.taxCode) LIKE LOWER(CONCAT('%', :keyword, '%'))))
+          AND (:customerType IS NULL OR c.customerType = :customerType)
           AND (:status IS NULL OR LOWER(c.status) = LOWER(:status))
     """)
     Page<Customer> searchCustomers(
             @Param("keyword") String keyword,
+            @Param("customerType") CustomerType customerType,
             @Param("status") String status,
             Pageable pageable
     );
+
+    default Page<Customer> searchCustomers(String keyword, String status, Pageable pageable) {
+        return searchCustomers(keyword, null, status, pageable);
+    }
 
     @Query("""
         SELECT c.customerId FROM Customer c

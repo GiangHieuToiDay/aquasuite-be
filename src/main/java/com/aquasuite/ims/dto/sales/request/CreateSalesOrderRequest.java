@@ -43,9 +43,8 @@ public class CreateSalesOrderRequest {
     @Builder.Default
     private OrderChannel orderChannel = OrderChannel.COUNTER;
 
-    /** Phương thức nhận hàng: IN_STORE_PICKUP (mặc định) hoặc SCHEDULED_DELIVERY */
-    @Builder.Default
-    private FulfillmentMethod fulfillmentMethod = FulfillmentMethod.IN_STORE_PICKUP;
+    /** Phương thức nhận hàng: IN_STORE_PICKUP hoặc SCHEDULED_DELIVERY (nếu bỏ trống sẽ suy luận từ deliveryAddress) */
+    private FulfillmentMethod fulfillmentMethod;
 
     /** Hình thức thanh toán dự kiến; CARD không được hỗ trợ. */
     @NotNull

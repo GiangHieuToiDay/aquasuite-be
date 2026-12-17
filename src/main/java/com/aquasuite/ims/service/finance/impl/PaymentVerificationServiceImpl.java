@@ -105,7 +105,7 @@ public class PaymentVerificationServiceImpl {
         }
         UUID actorId = Objects.requireNonNull(iam.getCurrentUserId(), "Authenticated actor required");
 
-        // Khóa đơn trước (giống UC-23) để tuần tự hóa với ghi tiền và xác minh khác cùng đơn.
+        // Khóa đơn trước để tuần tự hóa với ghi tiền và xác minh khác cùng đơn.
         SalesOrderPaymentInfoDto order = sales.lockOrderPaymentInfo(orderId)
                 .orElseThrow(() -> new AppException(OrderPaymentErrorCode.ORDER_NOT_FOUND));
         if (!order.validForPayment() || order.totalAmount() == null) {

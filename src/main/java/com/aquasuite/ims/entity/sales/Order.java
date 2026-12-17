@@ -30,6 +30,7 @@ import java.util.UUID;
                 @Index(name = "idx_orders_order_status", columnList = "order_status"),
                 @Index(name = "idx_orders_payment_status", columnList = "payment_status"),
                 @Index(name = "idx_orders_order_type", columnList = "order_type"),
+                @Index(name = "idx_orders_fulfillment_method", columnList = "fulfillment_method"),
                 @Index(name = "idx_orders_order_date", columnList = "order_date")
         }
 )
@@ -68,6 +69,10 @@ public class Order {
 
     @Column(name = "order_channel", nullable = false, length = 32)
     private String orderChannel;
+
+    @Column(name = "fulfillment_method", nullable = false, length = 32)
+    @Builder.Default
+    private String fulfillmentMethod = "SCHEDULED_DELIVERY";
 
     @Column(name = "order_status", nullable = false, length = 32)
     private String orderStatus;
@@ -175,6 +180,9 @@ public class Order {
         }
         if (this.orderType == null || this.orderType.isBlank()) {
             this.orderType = "RETAIL";
+        }
+        if (this.fulfillmentMethod == null || this.fulfillmentMethod.isBlank()) {
+            this.fulfillmentMethod = "SCHEDULED_DELIVERY";
         }
     }
 

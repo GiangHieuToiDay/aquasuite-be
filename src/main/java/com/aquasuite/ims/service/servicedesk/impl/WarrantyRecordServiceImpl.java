@@ -376,6 +376,10 @@ public class WarrantyRecordServiceImpl implements WarrantyRecordService {
             return false;
         }
 
+        int maxAllowed = snapshot.quantity() != null && snapshot.quantity().intValue() > 0
+                ? snapshot.quantity().intValue()
+                : 1;
+
         if (command.deliveryId() != null) {
             if (normalizedSerial != null) {
                 if (warrantyRecordRepository.existsByOrderItemIdAndDeliveryIdAndSerialNumberIgnoreCase(
@@ -388,12 +392,20 @@ public class WarrantyRecordServiceImpl implements WarrantyRecordService {
                             snapshot.variantId(), normalizedSerial);
                     return false;
                 }
-            } else if (warrantyRecordRepository.existsByOrderItemIdAndDeliveryIdAndSerialNumberIsNull(
-                    command.orderItemId(), command.deliveryId())) {
+            } else if (maxAllowed <= 1) {
+                if (warrantyRecordRepository.existsByOrderItemIdAndDeliveryIdAndSerialNumberIsNull(
+                        command.orderItemId(), command.deliveryId())) {
+                    return false;
+                }
+            } else if (warrantyRecordRepository.countByOrderItemId(command.orderItemId()) >= maxAllowed) {
                 return false;
             }
         } else {
-            if (warrantyRecordRepository.existsByOrderItemId(command.orderItemId())) {
+            if (maxAllowed <= 1) {
+                if (warrantyRecordRepository.existsByOrderItemId(command.orderItemId())) {
+                    return false;
+                }
+            } else if (warrantyRecordRepository.countByOrderItemId(command.orderItemId()) >= maxAllowed) {
                 return false;
             }
             if (normalizedSerial != null && warrantyRecordRepository.existsActiveByVariantIdAndSerialNumber(
@@ -402,9 +414,6 @@ public class WarrantyRecordServiceImpl implements WarrantyRecordService {
             }
         }
 
-        int maxAllowed = snapshot.quantity() != null && snapshot.quantity().intValue() > 0
-                ? snapshot.quantity().intValue()
-                : 1;
         long existingActiveCount = warrantyRecordRepository.countByOrderItemIdAndStatus(
                 snapshot.orderItemId(), WarrantyStatus.ACTIVE);
         if (existingActiveCount >= maxAllowed) {

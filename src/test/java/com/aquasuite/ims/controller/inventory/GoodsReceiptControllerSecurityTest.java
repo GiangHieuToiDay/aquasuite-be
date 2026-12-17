@@ -6,6 +6,7 @@ import com.aquasuite.ims.security.AccessAuthenticationConverter;
 import com.aquasuite.ims.security.AuthSecurityConfig;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.service.inventory.GoodsReceiptService;
+import com.aquasuite.ims.service.inventory.helper.GoodsReceiptPdfService;
 import com.aquasuite.ims.service.purchasing.PurchaseOrderService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,6 +56,7 @@ class GoodsReceiptControllerSecurityTest {
 
     @Autowired private MockMvc mockMvc;
     @MockBean private GoodsReceiptService goodsReceiptService;
+    @MockBean private GoodsReceiptPdfService goodsReceiptPdfService;
     @MockBean private PurchaseOrderService purchaseOrderService;
     @MockBean private IamQueryService iamApi;
 
@@ -94,7 +96,24 @@ class GoodsReceiptControllerSecurityTest {
                 .andExpect(status().isForbidden());
         mockMvc.perform(get(URL)).andExpect(status().isForbidden());
         mockMvc.perform(get(URL + "/receivable/{id}", UUID.randomUUID())).andExpect(status().isForbidden());
+        mockMvc.perform(get(URL + "/{id}/pdf", UUID.randomUUID())).andExpect(status().isForbidden());
         verify(goodsReceiptService, never()).createAndConfirm(any(), any());
+        verify(goodsReceiptPdfService, never()).generate(any());
+    }
+
+    @Test
+    @WithMockUser(roles = "ACCOUNTANT")
+    void accountantCanExportReceiptPdf() throws Exception {
+        UUID id = UUID.randomUUID();
+        when(goodsReceiptPdfService.generate(id)).thenReturn(
+                new GoodsReceiptPdfService.GoodsReceiptPdfDocument("phieu-nhap-kho-GRN001.pdf", "%PDF-1.4".getBytes()));
+
+        mockMvc.perform(get(URL + "/{id}/pdf", id))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .contentType(MediaType.APPLICATION_PDF))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Content-Disposition", org.hamcrest.Matchers.containsString("phieu-nhap-kho-GRN001.pdf")));
     }
 
     @Test

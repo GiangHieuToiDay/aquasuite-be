@@ -18,6 +18,10 @@ public interface WarrantyRecordRepository extends JpaRepository<WarrantyRecord, 
 
     long countByOrderItemIdAndStatus(UUID orderItemId, WarrantyStatus status);
 
+    long countByOrderItemId(UUID orderItemId);
+
+    long countByOrderItemIdAndDeliveryIdAndSerialNumberIsNull(UUID orderItemId, UUID deliveryId);
+
     @Query("select count(w) > 0 from WarrantyRecord w where w.variantId = :variantId "
             + "and upper(trim(w.serialNumber)) = upper(trim(:serialNumber)) and w.status = :status")
     boolean existsActiveByVariantIdAndSerialNumber(@Param("variantId") UUID variantId,

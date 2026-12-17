@@ -1,14 +1,19 @@
 package com.aquasuite.ims.service.purchasing;
 
+import com.aquasuite.ims.dto.purchasing.request.RestockRequest;
+import com.aquasuite.ims.dto.purchasing.response.RestockPreview;
+import com.aquasuite.ims.dto.catalog.response.CatalogCategorySummaryDto;
 import com.aquasuite.ims.dto.purchasing.request.CancelPurchaseOrderRequest;
 import com.aquasuite.ims.dto.purchasing.request.ClosePurchaseOrderRequest;
 import com.aquasuite.ims.dto.purchasing.request.CreatePurchaseOrderRequest;
 import com.aquasuite.ims.dto.purchasing.request.PurchaseOrderFilterRequest;
+import com.aquasuite.ims.dto.purchasing.request.ReplenishmentCandidateFilterRequest;
 import com.aquasuite.ims.dto.purchasing.request.UpdatePurchaseOrderRequest;
 import com.aquasuite.ims.dto.purchasing.response.LowStockSuggestionResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderListItemResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderRestockPrefillResponse;
+import com.aquasuite.ims.dto.purchasing.response.ReplenishmentCandidateResponse;
 import com.aquasuite.ims.dto.purchasing.response.SupplierItemOptionResponse;
 import com.aquasuite.ims.common.PageResponse;
 
@@ -25,7 +30,11 @@ public interface PurchaseOrderService {
 
     PageResponse<PurchaseOrderListItemResponse> listPurchaseOrders(PurchaseOrderFilterRequest filter);
 
-    PurchaseOrderResponse confirmPurchaseOrder(UUID purchaseOrderId);
+    PurchaseOrderResponse confirmPurchaseOrder(UUID purchaseOrderId, List<UUID> approvedProductIds);
+
+    RestockPreview preview(RestockRequest request);
+
+    List<PurchaseOrderResponse> createBatch(UUID key, RestockRequest.Batch request);
 
     PurchaseOrderResponse cancelPurchaseOrder(UUID purchaseOrderId, CancelPurchaseOrderRequest request);
 
@@ -36,6 +45,10 @@ public interface PurchaseOrderService {
     List<LowStockSuggestionResponse> getLowStockSuggestions(UUID supplierId);
 
     PurchaseOrderRestockPrefillResponse getRestockPrefill(List<UUID> variantIds);
+
+    PageResponse<ReplenishmentCandidateResponse> getReplenishmentCandidates(ReplenishmentCandidateFilterRequest filter);
+
+    List<CatalogCategorySummaryDto> getReplenishmentCategories();
 
     List<SupplierItemOptionResponse> getSupplierItems(UUID supplierId, boolean all);
 

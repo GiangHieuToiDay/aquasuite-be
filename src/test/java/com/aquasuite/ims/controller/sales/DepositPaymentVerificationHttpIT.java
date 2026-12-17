@@ -1,6 +1,6 @@
 package com.aquasuite.ims.controller.sales;
 import com.aquasuite.ims.service.sales.helper.ReservationAllocationRunner;
-import com.aquasuite.ims.repository.sales.store.ReservationAllocationStore;
+import com.aquasuite.ims.repository.sales.ReservationRepository;
 
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.dto.iam.response.UserSummaryDto;
@@ -41,7 +41,7 @@ class DepositPaymentVerificationHttpIT extends PostgreSqlIntegrationTestSupport 
     @MockBean IamQueryService iam;
     @SpyBean com.aquasuite.ims.service.inventory.impl.StockReservationServiceImpl stock;
     @SpyBean com.aquasuite.ims.service.sales.helper.ReservationAllocationRunner runner;
-    @Autowired com.aquasuite.ims.repository.sales.store.ReservationAllocationStore jobs;
+    @Autowired com.aquasuite.ims.repository.sales.ReservationRepository jobs;
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     @Autowired com.aquasuite.ims.service.finance.PaymentService verifications;
     UUID order, item, actor, inventory, customer, variant;
@@ -319,16 +319,16 @@ class DepositPaymentVerificationHttpIT extends PostgreSqlIntegrationTestSupport 
         doNothing().when(runner).attempt(any()); // Simulate loss of the immediate after-commit wakeup.
         decide(payment,true);
         UUID id=UUID.fromString(reservation().path("allocationId").asText());
-        assertThat(jobs.find(id).orElseThrow().status()).isEqualTo("PENDING");
+        assertThat(jobs.findAllocation(id).orElseThrow().getStatus()).isEqualTo("PENDING");
         assertThat(held()).isZero();
         doCallRealMethod().when(runner).attempt(any());
         var selectedActor=iam.getCurrentUser();
         when(iam.getCurrentUser()).thenReturn(null);
-        assertThat(jobs.due()).contains(id);
+        assertThat(jobs.dueAllocations(java.util.List.of("PENDING", "FAILED"), 50)).contains(id);
         runner.attempt(id);
         runner.attempt(id);
         assertThat(held()).isEqualByComparingTo("4");
-        assertThat(jobs.find(id).orElseThrow().status()).isEqualTo("DONE");
+        assertThat(jobs.findAllocation(id).orElseThrow().getStatus()).isEqualTo("DONE");
         when(iam.getCurrentUser()).thenReturn(selectedActor);
     }
 
@@ -394,7 +394,7 @@ class DepositPaymentVerificationHttpIT extends PostgreSqlIntegrationTestSupport 
         doCallRealMethod().when(runner).attempt(any());
         runner.attempt(id);
         assertThat(held()).isZero();
-        assertThat(jobs.find(id).orElseThrow().status()).isEqualTo("FAILED");
+        assertThat(jobs.findAllocation(id).orElseThrow().getStatus()).isEqualTo("FAILED");
         assertThat(jdbc.queryForObject("SELECT status FROM transactions WHERE transaction_id=?",String.class,payment)).isEqualTo("VERIFIED");
     }
 
@@ -478,17 +478,17 @@ class DepositPaymentVerificationHttpIT extends PostgreSqlIntegrationTestSupport 
         assertThat(jdbc.queryForObject("SELECT reserved_qty FROM inventories WHERE variant_id=?", BigDecimal.class, variant2))
                 .isEqualByComparingTo("3");
 
-        // Reduce variant1 (6 -> 2) and remove variant2 -> excess holds are released cleanly
+        // Reduce variant1 to three units and remove variant2, leaving a total of 30 against 24 verified.
         String reduceBody = json.writeValueAsString(Map.of(
                 "batchName", "Đợt 1 (Giảm)",
                 "discountAmount", 0,
-                "items", List.of(Map.of("variantId", variant, "quantity", 2, "discountAmount", 0))));
+                "items", List.of(Map.of("variantId", variant, "quantity", 3, "discountAmount", 0))));
         http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                         .put("/api/v1/sales/invoices/" + invoiceId)
                         .with(user("sales").roles("SALES_STAFF"))
                         .contentType(MediaType.APPLICATION_JSON).content(reduceBody))
                 .andExpect(status().isOk());
-        assertThat(held()).isEqualByComparingTo("2");
+        assertThat(held()).isEqualByComparingTo("3");
         assertThat(jdbc.queryForObject("SELECT reserved_qty FROM inventories WHERE variant_id=?", BigDecimal.class, variant2))
                 .isZero();
         assertThat(reservation().path("status").asText()).isEqualTo("HELD");

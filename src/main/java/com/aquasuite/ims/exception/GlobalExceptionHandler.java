@@ -9,12 +9,14 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.List;
 
@@ -194,6 +196,27 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.error(
                         CommonErrorCode.MULTIPART_TOO_LARGE.getCode(),
                         CommonErrorCode.MULTIPART_TOO_LARGE.getMessage()
+                ));
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleNoResourceFound(NoResourceFoundException ex) {
+        log.warn("Resource not found: {}", ex.getResourcePath());
+        return ResponseEntity
+                .status(CommonErrorCode.RESOURCE_NOT_FOUND.getStatus())
+                .body(ApiResponse.error(
+                        CommonErrorCode.RESOURCE_NOT_FOUND.getCode(),
+                        CommonErrorCode.RESOURCE_NOT_FOUND.getMessage()
+                ));
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMethodNotSupported(HttpRequestMethodNotSupportedException ex) {
+        return ResponseEntity
+                .status(org.springframework.http.HttpStatus.METHOD_NOT_ALLOWED)
+                .body(ApiResponse.error(
+                        CommonErrorCode.INVALID_REQUEST_PARAM.getCode(),
+                        "Phương thức HTTP không được hỗ trợ cho đường dẫn này"
                 ));
     }
 

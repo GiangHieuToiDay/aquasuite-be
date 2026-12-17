@@ -17,16 +17,6 @@ import java.util.UUID;
 
 @Repository
 public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecificationExecutor<Order> {
-
-    /**
-     * Khóa dòng đơn đến hết transaction khi Finance ghi nhận thanh toán.
-     * @param orderId mã đơn cần khóa
-     * @return đơn được khóa nếu tồn tại
-     */
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT o FROM Order o WHERE o.orderId = :orderId")
-    Optional<Order> findForPaymentUpdate(@Param("orderId") UUID orderId);
-
     Optional<Order> findByOrderCode(String orderCode);
 
     Optional<Order> findByOrderIdAndCustomerId(UUID orderId, UUID customerId);

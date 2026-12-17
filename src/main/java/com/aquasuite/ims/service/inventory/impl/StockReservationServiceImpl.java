@@ -7,7 +7,7 @@ import com.aquasuite.ims.entity.inventory.Inventory;
 import com.aquasuite.ims.exception.inventory.InventoryErrorCode;
 import com.aquasuite.ims.exception.inventory.ReservationErrorCode;
 import com.aquasuite.ims.repository.inventory.InventoryRepository;
-import com.aquasuite.ims.repository.inventory.store.StockReservationStore;
+import com.aquasuite.ims.repository.inventory.StockReservationRepository;
 import com.aquasuite.ims.exception.AppException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -23,29 +23,55 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class StockReservationServiceImpl implements StockReservationService {
     private final InventoryRepository inventories;
-    private final StockReservationStore store;
+    private final StockReservationRepository store;
     private final ObjectMapper json;
     private final ApplicationEventPublisher events;
     private static final BigDecimal MAX = new BigDecimal("9999999999.99");
 
+    /**
+     * Giữ hàng theo dòng và giới hạn số giữ tăng thêm bằng tồn khả dụng.
+     *
+     * @param c lệnh giữ hàng theo dòng đơn và kho
+     * @return trạng thái bản ghi giữ hàng
+     */
     @Override
     @Transactional
     public Reservation reserve(Reserve c) {
         return allocate(c,false,false);
     }
 
+    /**
+     * Giữ hàng cho đơn đủ cọc sau khi đối chiếu tổng tồn giữ với sổ theo dòng.
+     *
+     * @param c lệnh giữ hàng theo dòng đơn và kho
+     * @return trạng thái bản ghi giữ hàng
+     */
     @Override
     @Transactional
     public Reservation reserveForDeposit(Reserve c) {
         return allocate(c,true,false);
     }
 
+    /**
+     * Giữ sau cọc và bảo toàn phần tồn giữ legacy khi tổng giữ đủ bao phủ sổ theo dòng.
+     *
+     * @param c lệnh giữ hàng theo dòng đơn và kho
+     * @return trạng thái bản ghi giữ hàng
+     */
     @Override
     @Transactional
     public Reservation reserveDeferredDeposit(Reserve c) {
         return allocate(c,true,true);
     }
 
+    /**
+     * Tính phần còn cần giữ, khóa tồn và ghi số đã giữ cùng lịch sử thao tác.
+     *
+     * @param c lệnh giữ hàng theo dòng đơn và kho
+     * @param checked true để đối chiếu tồn giữ với sổ
+     * @param preserveLegacy true để bảo toàn phần giữ tổng hợp chưa gắn dòng
+     * @return trạng thái bản ghi giữ hàng
+     */
     private Reservation allocate(Reserve c, boolean checked, boolean preserveLegacy) {
         if (c == null || c.requestId() == null || c.orderId() == null || c.orderItemId() == null
                 || c.variantId() == null || c.actorId() == null || c.warehouseCode() == null
@@ -58,14 +84,14 @@ public class StockReservationServiceImpl implements StockReservationService {
         Reservation replay = replay(c.requestId(), payload);
         if (replay != null) return replay;
         sourceLock(c.orderId(), c.orderItemId());
-        List<Reservation> line = store.line(c.orderId(), c.orderItemId());
+        List<Reservation> line = store.line(c.orderId(), c.orderItemId()).stream().map(StockReservationServiceImpl::reservation).toList();
         if (line.stream().anyMatch(r -> !r.variantId().equals(c.variantId())
                 || r.requestedQty().compareTo(c.requestedQty()) != 0)) conflict();
         if (checked) {
             store.lockInventories(c.variantId());
-            boolean consistent = preserveLegacy ? store.coversRecordedHolds(c.variantId())
-                    : store.reconciled(c.variantId());
-            if (!consistent) throw new AppException(ReservationErrorCode.INCONSISTENT);
+            if (!hasConsistentHolds(store.heldQuantities(c.variantId()), preserveLegacy)) {
+                throw new AppException(ReservationErrorCode.INCONSISTENT);
+            }
         }
         Inventory inventory = inventory(c.variantId(), warehouse);
         BigDecimal allocated = line.stream().map(r -> r.heldQty().add(r.consumedQty()).add(r.releasedQty()))
@@ -79,11 +105,12 @@ public class StockReservationServiceImpl implements StockReservationService {
                 existing == null ? BigDecimal.ZERO : existing.consumedQty(),
                 existing == null ? BigDecimal.ZERO : existing.releasedQty(),
                 c.requestedQty().subtract(allocated).subtract(increment).max(BigDecimal.ZERO));
-        if (existing == null) store.insert(result, inventory.getInventoryId());
-        else store.quantities(result);
+        if (existing == null) insert(store, result, inventory.getInventoryId());
+        else store.quantities(result.reservationId(), result.heldQty(), result.releasedQty());
         inventory.setReservedQty(inventory.getReservedQty().add(increment));
         inventories.saveAndFlush(inventory);
-        store.record(c.requestId(), result, "RESERVE", payload, encode(result), before, c.actorId(), null);
+        store.record(c.requestId(), result.reservationId(), "RESERVE", payload, encode(result), before,
+                result.heldQty(), c.actorId(), null);
         if (increment.signum() > 0 && inventory.isLowStock()) {
             events.publishEvent(new LowStockAlertEvent(inventory.getVariantId(), inventory.getOnHandQty(),
                     inventory.getAvailableQty(), inventory.getMinimumQty()));
@@ -91,6 +118,12 @@ public class StockReservationServiceImpl implements StockReservationService {
         return result;
     }
 
+    /**
+     * Nhả phần hàng đang giữ về tồn khả dụng và ghi lịch sử RELEASE.
+     *
+     * @param c lệnh nhả hàng gồm mã bản ghi, số lượng và lý do
+     * @return bản ghi giữ hàng sau khi nhả
+     */
     @Override
     @Transactional
     public Reservation release(Release c) {
@@ -115,13 +148,25 @@ public class StockReservationServiceImpl implements StockReservationService {
                 current.variantId(), current.warehouseCode(), current.requestedQty(),
                 current.heldQty().subtract(c.quantity()), current.consumedQty(), current.releasedQty().add(c.quantity()),
                 current.waitingQty());
-        store.quantities(result);
+        store.quantities(result.reservationId(), result.heldQty(), result.releasedQty());
         inventory.setReservedQty(inventory.getReservedQty().subtract(c.quantity()));
         inventories.saveAndFlush(inventory);
-        store.record(c.requestId(), result, "RELEASE", payload, encode(result), current.heldQty(), c.actorId(), c.reason().trim());
+        store.record(c.requestId(), result.reservationId(), "RELEASE", payload, encode(result), current.heldQty(),
+                result.heldQty(), c.actorId(), c.reason().trim());
         return result;
     }
 
+    /**
+     * Đồng bộ mục tiêu giữ của dòng đã chỉnh sửa và nhả phần đang giữ vượt mục tiêu.
+     *
+     * @param requestId mã thao tác đồng bộ
+     * @param orderId mã định danh đơn hàng
+     * @param orderItemId mã dòng đơn
+     * @param variantId mã biến thể hàng
+     * @param targetActiveQty mục tiêu gồm lượng đang giữ và đã xuất
+     * @param reason lý do đồng bộ
+     * @param actorId mã người thực hiện
+     */
     @Override
     @Transactional
     public void syncOrderLineTarget(UUID requestId, UUID orderId, UUID orderItemId, UUID variantId,
@@ -133,7 +178,7 @@ public class StockReservationServiceImpl implements StockReservationService {
             invalid();
         }
         sourceLock(orderId, orderItemId);
-        List<Reservation> line = store.line(orderId, orderItemId);
+        List<Reservation> line = store.line(orderId, orderItemId).stream().map(StockReservationServiceImpl::reservation).toList();
         if (line.isEmpty()) return;
         store.lockInventories(variantId);
 
@@ -157,7 +202,7 @@ public class StockReservationServiceImpl implements StockReservationService {
             idx++;
         }
 
-        List<Reservation> refreshed = store.line(orderId, orderItemId);
+        List<Reservation> refreshed = store.line(orderId, orderItemId).stream().map(StockReservationServiceImpl::reservation).toList();
         BigDecimal afterHeld = refreshed.stream().map(Reservation::heldQty).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal afterConsumed = refreshed.stream().map(Reservation::consumedQty).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal afterReleased = refreshed.stream().map(Reservation::releasedQty).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -168,26 +213,51 @@ public class StockReservationServiceImpl implements StockReservationService {
         }
     }
 
+    /**
+     * Đọc tồn theo kho cho một biến thể.
+     *
+     * @param variantId mã biến thể hàng
+     * @return số lượng tồn và giữ theo kho
+     */
     @Override
     @Transactional(readOnly = true)
     public List<SkuReservationStock> stockByVariant(UUID variantId) {
         if (variantId == null) invalid();
-        return store.stockByVariant(variantId);
+        return store.stockByVariant(variantId).stream()
+                .map(row -> new SkuReservationStock(row.getVariantId(), row.getWarehouseCode(),
+                        row.getOnHandQty(), row.getReservedQty(),
+                        row.getOnHandQty().subtract(row.getReservedQty()).max(BigDecimal.ZERO)))
+                .toList();
     }
 
+    /**
+     * Đọc các bản ghi giữ hàng của đơn.
+     *
+     * @param orderId mã định danh đơn hàng
+     * @return danh sách bản ghi theo dòng và kho
+     */
     @Override
     @Transactional(readOnly = true)
     public List<Reservation> findByOrder(UUID orderId) {
         if (orderId == null) invalid();
-        return store.order(orderId);
+        return store.order(orderId).stream().map(StockReservationServiceImpl::reservation).toList();
     }
 
+    /**
+     * Đọc các thao tác đã ghi cho một bản ghi giữ hàng.
+     *
+     * @param reservationId mã bản ghi giữ hàng
+     * @return lịch sử thao tác
+     */
     @Override
     @Transactional(readOnly = true)
     public List<Activity> history(UUID reservationId) {
         if (reservationId == null) invalid();
         required(reservationId);
-        return store.history(reservationId);
+        return store.history(reservationId).stream()
+                .map(row -> new Activity(row.getRequestId(), reservationId, row.getAction(), row.getHeldBefore(),
+                        row.getHeldAfter(), row.getActorId(), row.getReason(), row.getCreatedAt()))
+                .toList();
     }
 
     private void sourceLock(UUID order, UUID item) { store.lock("stock-reservation:line:" + order + ":" + item); }
@@ -196,16 +266,16 @@ public class StockReservationServiceImpl implements StockReservationService {
                 .orElseThrow(() -> new AppException(InventoryErrorCode.INVENTORY_NOT_FOUND, variant));
     }
     private Reservation required(UUID id) {
-        Reservation result = store.find(id);
+        Reservation result = store.reservation(id).map(StockReservationServiceImpl::reservation).orElse(null);
         if (result == null) throw new AppException(ReservationErrorCode.NOT_FOUND);
         return result;
     }
     private Reservation replay(UUID request, String payload) {
         store.lock("stock-reservation:request:" + request);
-        List<String> prior = store.operation(request);
+        var prior = store.operation(request);
         if (prior.isEmpty()) return null;
-        if (!prior.getFirst().equals(payload)) conflict();
-        try { return json.readValue(prior.get(1), Reservation.class); }
+        if (!prior.orElseThrow().getPayload().equals(payload)) conflict();
+        try { return json.readValue(prior.orElseThrow().getResultJson(), Reservation.class); }
         catch (JsonProcessingException e) { throw new IllegalStateException("Invalid reservation ledger result", e); }
     }
     private String encode(Object value) {
@@ -218,4 +288,27 @@ public class StockReservationServiceImpl implements StockReservationService {
     }
     private void invalid() { throw new AppException(ReservationErrorCode.INVALID); }
     private void conflict() { throw new AppException(ReservationErrorCode.CONFLICT); }
+
+    static Reservation reservation(StockReservationRepository.ReservationRow row) {
+        BigDecimal waiting = row.getRequestedQty().subtract(row.getLineHeldQty())
+                .subtract(row.getLineConsumedQty()).subtract(row.getLineReleasedQty()).max(BigDecimal.ZERO);
+        return new Reservation(row.getReservationId(), row.getOrderId(), row.getOrderItemId(), row.getVariantId(),
+                row.getWarehouseCode(), row.getRequestedQty(), row.getHeldQty(), row.getConsumedQty(),
+                row.getReleasedQty(), waiting);
+    }
+
+    static boolean hasConsistentHolds(List<StockReservationRepository.HeldQuantityRow> quantities,
+                                      boolean preserveLegacy) {
+        return quantities.stream().allMatch(row -> {
+            BigDecimal recorded = row.getRecordedHeldQty() == null ? BigDecimal.ZERO : row.getRecordedHeldQty();
+            BigDecimal reserved = row.getReservedQty();
+            int comparison = reserved.compareTo(recorded);
+            return preserveLegacy ? reserved.signum() >= 0 && comparison >= 0 : comparison == 0;
+        });
+    }
+
+    static void insert(StockReservationRepository repository, Reservation row, UUID inventoryId) {
+        repository.insert(row.reservationId(), inventoryId, row.orderId(), row.orderItemId(), row.variantId(),
+                row.warehouseCode(), row.requestedQty(), row.heldQty(), row.consumedQty(), row.releasedQty());
+    }
 }

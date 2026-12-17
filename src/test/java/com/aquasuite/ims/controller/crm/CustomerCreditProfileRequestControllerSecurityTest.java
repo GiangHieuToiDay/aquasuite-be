@@ -4,6 +4,7 @@ import com.aquasuite.ims.enums.crm.CustomerCreditProfileRequestStatus;
 import com.aquasuite.ims.dto.crm.response.CustomerCreditProfileRequestResponse;
 import com.aquasuite.ims.repository.crm.CustomerRepository;
 import com.aquasuite.ims.service.crm.CustomerCreditProfileService;
+import com.aquasuite.ims.service.crm.CustomerDashboardService;
 import com.aquasuite.ims.integration.crm.CreditEvidenceStorageService;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.security.AccessAuthenticationConverter;
@@ -52,6 +53,7 @@ class CustomerCreditProfileRequestControllerSecurityTest {
     @Autowired private MockMvc mockMvc;
     @MockBean private CustomerRepository customerRepository;
     @MockBean private CustomerCreditProfileService customerCreditProfileService;
+    @MockBean private CustomerDashboardService customerDashboardService;
     @MockBean private CreditEvidenceStorageService creditEvidenceStorageService;
     @MockBean private IamQueryService iamApi;
 

@@ -1,13 +1,13 @@
 package com.aquasuite.ims.repository.fulfillment;
 
+import com.aquasuite.ims.service.fulfillment.impl.DeliveryIssueServiceImpl;
+
 import com.aquasuite.ims.service.inventory.impl.StockReservationServiceImpl;
 
 import com.aquasuite.ims.service.fulfillment.DeliveryIssueService;
-import com.aquasuite.ims.repository.fulfillment.store.DeliveryIssueStore;
 import com.aquasuite.ims.dto.fulfillment.request.DeliveryIssueRequest;
 import com.aquasuite.ims.service.inventory.*;
 import com.aquasuite.ims.service.inventory.impl.*;
-import com.aquasuite.ims.repository.inventory.store.StockReservationStore;
 import com.aquasuite.ims.service.sales.impl.SalesQueryServiceImpl;
 import com.aquasuite.ims.service.sales.impl.SalesOrderServiceImpl;
 import com.aquasuite.ims.service.finance.CodService;
@@ -28,6 +28,8 @@ import org.springframework.context.annotation.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.*;
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.*;
@@ -35,11 +37,13 @@ import static org.mockito.Mockito.*;
 
 @DataJpaTest(showSql=false,properties="spring.datasource.hikari.maximum-pool-size=4")
 @AutoConfigureTestDatabase(replace=AutoConfigureTestDatabase.Replace.NONE)
-@Import({DeliveryIssueService.class,com.aquasuite.ims.service.fulfillment.DeliveryCodQueryService.class,com.aquasuite.ims.service.fulfillment.DeliveryService.class,DeliveryIssueStore.class,SalesQueryServiceImpl.class,SalesOrderServiceImpl.class,
-        CodService.class,InventoryDispatchService.class,StockReservationStore.class,
+@Import({DeliveryIssueServiceImpl.class,com.aquasuite.ims.service.fulfillment.impl.DeliveryCodQueryServiceImpl.class,com.aquasuite.ims.service.fulfillment.impl.DeliveryServiceImpl.class,SalesQueryServiceImpl.class,SalesOrderServiceImpl.class,
+        CodService.class,InventoryDispatchService.class,
         StockReservationServiceImpl.class,InventoryServiceImpl.class,DeliveryIssuePostgresTest.Json.class})
 @Transactional(propagation=Propagation.NOT_SUPPORTED)
 class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
+    private final OffsetDateTime scheduledDate = OffsetDateTime.now().plusDays(1).truncatedTo(ChronoUnit.MICROS);
+
     @org.junit.jupiter.api.AfterEach
     void clearCommittedFixtures() {
         com.aquasuite.ims.testsupport.CommittedFixtureCleaner.clear(jdbc);
@@ -55,6 +59,8 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
 
         @Autowired
         DeliveryIssueService service;
+        @Autowired
+        DeliveryItemRepository deliveryItems;
         @Autowired
         com.aquasuite.ims.service.fulfillment.DeliveryService deliveryService;
         @Autowired
@@ -134,14 +140,14 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
         }
 
         DeliveryIssueRequest request(UUID id, String qty, String cod) {
-                return new DeliveryIssueRequest(id, "WH_MAIN", "Recipient", "0900000000", "Test address", null,
+                return new DeliveryIssueRequest(id, "WH_MAIN", "Recipient", "0900000000", "Test address", scheduledDate,
                                 new BigDecimal(cod), null,
                                 List.of(new DeliveryIssueRequest.Line(item, new BigDecimal(qty))));
         }
 
         UUID draft(String qty, String cod) {
                 UUID id = UUID.randomUUID();
-                service.create(order, request(id, qty, cod));
+                service.create(order, DeliveryIssueService.DraftSource.ORDER, request(id, qty, cod));
                 return id;
         }
 
@@ -157,6 +163,40 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
         }
 
         @Test
+        void confirmationRequiresCurrentScheduledDateBeforeIssuingStock() {
+                UUID id = draft("2", "0");
+                jdbc.update("update deliveries set scheduled_date=null where delivery_id=?", id);
+                assertThatThrownBy(() -> service.confirm(id)).isInstanceOfSatisfying(AppException.class,
+                                e -> assertThat(e.getErrorCode().getCode()).isEqualTo("FUL_011"));
+
+                jdbc.update("update deliveries set scheduled_date=? where delivery_id=?",
+                                OffsetDateTime.now().minusDays(1), id);
+                assertThatThrownBy(() -> service.confirm(id)).isInstanceOfSatisfying(AppException.class,
+                                e -> assertThat(e.getErrorCode().getCode()).isEqualTo("FUL_012"));
+                assertThat(jdbc.queryForObject("select delivery_status from deliveries where delivery_id=?",
+                                String.class, id)).isEqualTo("DRAFT");
+                assertThat(number("on_hand_qty")).isEqualByComparingTo("20");
+                assertThat(movements()).isZero();
+
+                service.update(id, request(id, "2", "0"));
+                assertThat(service.confirm(id).deliveryStatus()).isEqualTo("DISPATCHED");
+        }
+
+        @Test
+        void nonPositiveQuantitiesAreRejectedBeforeSavingDraft() {
+                UUID id = UUID.randomUUID();
+                UUID invoiceId = service.issuedInvoices(order).getFirst().invoiceId();
+                for (String quantity : List.of("0", "-1")) {
+                        assertThatThrownBy(() -> service.create(invoiceId, DeliveryIssueService.DraftSource.INVOICE, request(id, quantity, "0")))
+                                .isInstanceOfSatisfying(AppException.class, error ->
+                                        assertThat(error.getErrorCode()).isEqualTo(
+                                                com.aquasuite.ims.exception.CommonErrorCode.INVALID_REQUEST_PARAM));
+                }
+                assertThat(jdbc.queryForObject("select count(*) from deliveries where delivery_id=?",
+                                Integer.class, id)).isZero();
+        }
+
+        @Test
         void creationAndEditRespectCurrentCodCapacity() {
                 assertThat(service.candidates(order).maxCodAmount()).isEqualByComparingTo("100");
                 assertThatThrownBy(() -> draft("1", "101")).isInstanceOfSatisfying(AppException.class,
@@ -167,7 +207,7 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
                                 BigDecimal.class, id))
                                 .isEqualByComparingTo("2");
                 service.update(id, new DeliveryIssueRequest(id, "WH_MAIN", "New recipient", "0911111111", "New address",
-                                null, new BigDecimal("50"), "edited",
+                                scheduledDate, new BigDecimal("50"), "edited",
                                 List.of(new DeliveryIssueRequest.Line(item, new BigDecimal("3")))));
                 assertThat(jdbc.queryForObject("select recipient_name from deliveries where delivery_id=?",
                                 String.class, id))
@@ -259,15 +299,15 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
         void draftAndCancelNeverChangeStockAndReplayIsStable() {
                 UUID id = UUID.randomUUID();
                 var r = request(id, "5", "40");
-                assertThat(service.create(order, r).batchNo()).isEqualTo(1);
-                assertThat(service.create(order, r).deliveryId()).isEqualTo(id);
-                assertThatThrownBy(() -> service.create(order, request(id, "6", "40")))
+                assertThat(service.create(order, DeliveryIssueService.DraftSource.ORDER, r).batchNo()).isEqualTo(1);
+                assertThat(service.create(order, DeliveryIssueService.DraftSource.ORDER, r).deliveryId()).isEqualTo(id);
+                assertThatThrownBy(() -> service.create(order, DeliveryIssueService.DraftSource.ORDER, request(id, "6", "40")))
                                 .isInstanceOf(AppException.class);
                 assertThat(number("on_hand_qty")).isEqualByComparingTo("20");
                 assertThat(service.cancel(id).deliveryStatus()).isEqualTo("CANCELLED");
                 assertThat(service.cancel(id).deliveryStatus()).isEqualTo("CANCELLED");
                 assertThatThrownBy(() -> service.confirm(id)).isInstanceOf(AppException.class);
-                assertThat(service.create(order, request(UUID.randomUUID(), "5", "0")).batchNo()).isEqualTo(2);
+                assertThat(service.create(order, DeliveryIssueService.DraftSource.ORDER, request(UUID.randomUUID(), "5", "0")).batchNo()).isEqualTo(2);
                 assertThat(movements()).isZero();
         }
 
@@ -481,8 +521,8 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
                                 Optional.of(CatalogSkuSummaryDto.builder().variantId(otherVariant).serialTracking(false)
                                                 .build()));
                 UUID id = UUID.randomUUID();
-                service.create(order,
-                                new DeliveryIssueRequest(id, "WH_MAIN", "Recipient", "0900000000", "Address", null,
+                service.create(order, DeliveryIssueService.DraftSource.ORDER,
+                                new DeliveryIssueRequest(id, "WH_MAIN", "Recipient", "0900000000", "Address", scheduledDate,
                                                 BigDecimal.ZERO,
                                                 null,
                                                 List.of(new DeliveryIssueRequest.Line(item, new BigDecimal("5")),
@@ -529,7 +569,7 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
                 jdbc.update("update sales_invoices set status='DRAFT' where invoice_id=?", draftInvoice);
                 assertThat(service.issuedInvoices(order)).extracting(i -> i.invoiceId()).containsExactly(invoice);
                 assertThatThrownBy(() -> service.invoiceCandidates(draftInvoice)).isInstanceOf(AppException.class);
-                assertThatThrownBy(() -> service.createFromInvoice(draftInvoice, request(UUID.randomUUID(), "1", "0")))
+                assertThatThrownBy(() -> service.create(draftInvoice, DeliveryIssueService.DraftSource.INVOICE, request(UUID.randomUUID(), "1", "0")))
                                 .isInstanceOf(AppException.class);
                 assertThat(service.candidates(order).salesInvoiceId()).isEqualTo(invoice);
         }
@@ -538,7 +578,7 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
         void orderWithoutIssuedInvoiceHasEmptyPickerAndCannotIssue() {
                 jdbc.update("update sales_invoices set status='DRAFT' where invoice_id=?", invoice);
                 assertThat(service.issuedInvoices(order)).isEmpty();
-                assertThatThrownBy(() -> service.create(order, request(UUID.randomUUID(), "1", "0")))
+                assertThatThrownBy(() -> service.create(order, DeliveryIssueService.DraftSource.ORDER, request(UUID.randomUUID(), "1", "0")))
                                 .isInstanceOf(AppException.class);
                 assertThat(movements()).isZero();
         }
@@ -578,6 +618,7 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
         void issuedInvoiceCanFlowThroughPhotoCompletionWithoutPayingOrCompletingOrder() throws Exception {
                 UUID id = draft("4", "50");
                 service.confirm(id);
+                assertThat(deliveryItems.sumQuantitiesByOrderAndStatus(order, "DELIVERED")).isEmpty();
                 assignToShipper(id);
                 deliveryService.start(id);
                 var image = new java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_RGB);
@@ -589,6 +630,10 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
                                 bytes.toByteArray());
                 var completed = deliveryService.complete(id, List.of(photo));
                 assertThat(completed.deliveryStatus()).isEqualTo("DELIVERED");
+                assertThat(deliveryItems.sumQuantitiesByOrderAndStatus(order, "DELIVERED")).singleElement().satisfies(quantity -> {
+                        assertThat(quantity.getOrderItemId()).isEqualTo(item);
+                        assertThat(quantity.getDeliveredQty()).isEqualByComparingTo("4");
+                });
                 assertThat(completed.deliveredAt()).isNotNull();
                 assertThat(deliveryService.complete(id, List.of()).deliveredAt()).isEqualTo(completed.deliveredAt());
                 assertThat(serviceHistoryStatus()).isEqualTo("PROCESSING/UNPAID");
@@ -665,9 +710,9 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
                 jdbc.update("update sales_invoice_items set quantity=3 where invoice_id=?", invoice);
                 assertThat(service.invoiceCandidates(invoice).items().getFirst().remainingQty())
                                 .isEqualByComparingTo("3");
-                assertThatThrownBy(() -> service.createFromInvoice(invoice, request(UUID.randomUUID(), "4", "0")))
+                assertThatThrownBy(() -> service.create(invoice, DeliveryIssueService.DraftSource.INVOICE, request(UUID.randomUUID(), "4", "0")))
                                 .isInstanceOf(AppException.class);
-                var d = service.createFromInvoice(invoice, request(UUID.randomUUID(), "3", "0"));
+                var d = service.create(invoice, DeliveryIssueService.DraftSource.INVOICE, request(UUID.randomUUID(), "3", "0"));
                 assertThat(d.salesInvoiceId()).isEqualTo(invoice);
                 service.confirm(d.deliveryId());
                 assertThat(jdbc.queryForObject("select sales_invoice_id from deliveries where delivery_id=?",
@@ -699,8 +744,8 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
         void multipleInvoicesCannotShipMoreThanOrderAndRequireExplicitInvoice() {
                 UUID second = addInvoice(order, new BigDecimal("7"), "NORMAL");
                 assertThatThrownBy(() -> draft("1", "0")).isInstanceOf(AppException.class);
-                var a = service.createFromInvoice(invoice, request(UUID.randomUUID(), "6", "0"));
-                var b = service.createFromInvoice(second, request(UUID.randomUUID(), "6", "0"));
+                var a = service.create(invoice, DeliveryIssueService.DraftSource.INVOICE, request(UUID.randomUUID(), "6", "0"));
+                var b = service.create(second, DeliveryIssueService.DraftSource.INVOICE, request(UUID.randomUUID(), "6", "0"));
                 service.confirm(a.deliveryId());
                 assertThatThrownBy(() -> service.confirm(b.deliveryId())).isInstanceOf(AppException.class);
                 assertThat(number("on_hand_qty")).isEqualByComparingTo("14");
@@ -721,8 +766,8 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
         void splitInvoicesFourAndSixCanEachDeliverTheirOwnPart() {
                 UUID first = addInvoice(order, new BigDecimal("4"), "NORMAL");
                 UUID second = addInvoice(order, new BigDecimal("6"), "NORMAL");
-                var a = service.createFromInvoice(first, request(UUID.randomUUID(), "4", "0"));
-                var b = service.createFromInvoice(second, request(UUID.randomUUID(), "6", "0"));
+                var a = service.create(first, DeliveryIssueService.DraftSource.INVOICE, request(UUID.randomUUID(), "4", "0"));
+                var b = service.create(second, DeliveryIssueService.DraftSource.INVOICE, request(UUID.randomUUID(), "6", "0"));
                 service.confirm(a.deliveryId());
                 service.confirm(b.deliveryId());
                 assertThat(service.invoiceCandidates(first).items().getFirst().remainingQty())

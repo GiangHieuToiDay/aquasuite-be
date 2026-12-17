@@ -237,7 +237,7 @@ public class SalesOrderPostmanSimulationTest {
             UUID id = inv.getArgument(0);
             return Optional.ofNullable(orderStore.get(id));
         });
-        org.mockito.Mockito.lenient().when(orderRepository.findForPaymentUpdate(any(UUID.class))).thenAnswer(inv -> {
+        org.mockito.Mockito.lenient().when(orderRepository.findByIdForUpdate(any(UUID.class))).thenAnswer(inv -> {
             UUID id = inv.getArgument(0);
             return Optional.ofNullable(orderStore.get(id));
         });

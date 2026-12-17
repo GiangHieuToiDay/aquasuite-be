@@ -874,14 +874,14 @@ class QuotationServiceTest {
     // =========================================================================
 
     @Test
-    @DisplayName("createRevision: Tạo Rev 2 thành công từ bản SENT, làm mới giá và tồn kho")
+    @DisplayName("createRevision: Tạo Rev 2 thành công từ bản LOST, làm mới giá và tồn kho")
     void testCreateRevision_Success() {
         UUID sourceId = UUID.randomUUID();
         Quotation sourceQuotation = Quotation.builder()
                 .quotationId(sourceId)
                 .quotationCode("QT-202610-0010")
                 .revisionNo(1)
-                .status(QuotationStatus.SENT)
+                .status(QuotationStatus.LOST)
                 .createdBy(currentUserId)
                 .customerId(customerId)
                 .projectName("Dự án Bitexco")
@@ -983,26 +983,69 @@ class QuotationServiceTest {
     }
 
     @Test
-    @DisplayName("createRevision: Đã có Revision đang xử lý (DRAFT) -> Ném REVISION_ALREADY_EXISTS")
-    void testCreateRevision_OpenRevisionExists_ThrowsException() {
+    @DisplayName("createRevision: Bản nguồn đang SENT (chưa LOST) -> Ném QUOTATION_NOT_SENT")
+    void testCreateRevision_SourceSentNotLost_ThrowsException() {
         UUID sourceId = UUID.randomUUID();
         Quotation sourceQuotation = Quotation.builder()
                 .quotationId(sourceId)
-                .quotationCode("QT-DUPLICATE")
+                .quotationCode("QT-SENT")
                 .status(QuotationStatus.SENT)
                 .createdBy(currentUserId)
                 .build();
 
         when(quotationRepository.findById(sourceId)).thenReturn(Optional.of(sourceQuotation));
         when(iamApi.getCurrentUserId()).thenReturn(currentUserId);
-        when(quotationRepository.existsByQuotationCodeAndStatusIn(eq("QT-DUPLICATE"), anyList())).thenReturn(true);
+
+        AppException ex = assertThrows(AppException.class, () -> quotationService.createRevision(sourceId));
+        assertEquals(SalesErrorCode.QUOTATION_NOT_SENT, ex.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("createRevision: Đã có Revision đang xử lý (DRAFT) -> Ném REVISION_ALREADY_EXISTS")
+    void testCreateRevision_OpenRevisionExists_ThrowsException() {
+        UUID sourceId = UUID.randomUUID();
+        Quotation sourceQuotation = Quotation.builder()
+                .quotationId(sourceId)
+                .quotationCode("QT-DUPLICATE")
+                .status(QuotationStatus.LOST)
+                .createdBy(currentUserId)
+                .build();
+
+        when(quotationRepository.findById(sourceId)).thenReturn(Optional.of(sourceQuotation));
+        when(iamApi.getCurrentUserId()).thenReturn(currentUserId);
+        when(quotationRepository.existsByQuotationCodeAndStatusIn(
+                eq("QT-DUPLICATE"), eq(List.of(QuotationStatus.ACCEPTED)))).thenReturn(false);
+        when(quotationRepository.existsByQuotationCodeAndStatusIn(
+                eq("QT-DUPLICATE"),
+                eq(List.of(QuotationStatus.DRAFT, QuotationStatus.PENDING_APPROVAL, QuotationStatus.APPROVED, QuotationStatus.SENT))))
+                .thenReturn(true);
 
         AppException ex = assertThrows(AppException.class, () -> quotationService.createRevision(sourceId));
         assertEquals(SalesErrorCode.REVISION_ALREADY_EXISTS, ex.getErrorCode());
     }
 
     @Test
-    @DisplayName("markAccepted: Chốt thành công từ bản SENT, đổi các bản cũ sang SUPERSEDED")
+    @DisplayName("sendQuotation: Mã báo giá đã có phiên bản ACCEPTED -> Chặn không cho gửi rev cũ")
+    void testSendQuotation_WhenAcceptedRevisionExists_ThrowsException() {
+        UUID rev1Id = UUID.randomUUID();
+        Quotation rev1 = Quotation.builder()
+                .quotationId(rev1Id)
+                .quotationCode("QT-LOCKED")
+                .revisionNo(1)
+                .status(QuotationStatus.APPROVED)
+                .createdBy(currentUserId)
+                .build();
+
+        when(quotationRepository.findById(rev1Id)).thenReturn(Optional.of(rev1));
+        when(quotationRepository.existsByQuotationCodeAndStatusIn(
+                eq("QT-LOCKED"), eq(List.of(QuotationStatus.ACCEPTED)))).thenReturn(true);
+
+        AppException ex = assertThrows(AppException.class, () -> quotationService.sendQuotation(rev1Id));
+        assertEquals(SalesErrorCode.QUOTATION_STATE_LOCKED, ex.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("markAccepted: Chốt thành công từ bản SENT, đổi các bản cũ (kể cả LOST) sang SUPERSEDED")
     void testMarkAccepted_Success() {
         UUID quotationId = UUID.randomUUID();
         Quotation quotation = Quotation.builder()
@@ -1016,7 +1059,7 @@ class QuotationServiceTest {
         Quotation oldRev1 = Quotation.builder()
                 .quotationId(UUID.randomUUID())
                 .quotationCode("QT-SUCCESS")
-                .status(QuotationStatus.SENT)
+                .status(QuotationStatus.LOST)
                 .build();
 
         when(quotationRepository.findById(quotationId)).thenReturn(Optional.of(quotation));

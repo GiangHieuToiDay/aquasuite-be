@@ -13,6 +13,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -94,13 +95,16 @@ public class WarrantyAutoIssuanceServiceImpl implements WarrantyAutoIssuanceServ
                     }
                 }
             } else {
-                if (issueSafely(new AutoIssueWarrantyCommand(
-                        candidate.deliveryId(),
-                        candidate.orderItemId(),
-                        null,
-                        activationDate,
-                        null))) {
-                    issued++;
+                int targetCount = resolveIssueCount(candidate.quantity());
+                for (int i = 0; i < targetCount; i++) {
+                    if (issueSafely(new AutoIssueWarrantyCommand(
+                            candidate.deliveryId(),
+                            candidate.orderItemId(),
+                            null,
+                            activationDate,
+                            null))) {
+                        issued++;
+                    }
                 }
             }
         }
@@ -121,13 +125,16 @@ public class WarrantyAutoIssuanceServiceImpl implements WarrantyAutoIssuanceServ
                 continue;
             }
             LocalDate activationDate = toStoreLocalDate(candidate.orderDate(), candidate.updatedAt());
-            if (issueSafely(new AutoIssueWarrantyCommand(
-                    null,
-                    candidate.orderItemId(),
-                    null,
-                    activationDate,
-                    null))) {
-                issued++;
+            int targetCount = resolveIssueCount(candidate.quantity());
+            for (int i = 0; i < targetCount; i++) {
+                if (issueSafely(new AutoIssueWarrantyCommand(
+                        null,
+                        candidate.orderItemId(),
+                        null,
+                        activationDate,
+                        null))) {
+                    issued++;
+                }
             }
         }
         return issued;
@@ -164,6 +171,13 @@ public class WarrantyAutoIssuanceServiceImpl implements WarrantyAutoIssuanceServ
         ZoneId zone = clock.getZone();
         OffsetDateTime chosen = primary != null ? primary : fallback;
         return chosen != null ? chosen.atZoneSameInstant(zone).toLocalDate() : LocalDate.now(clock);
+    }
+
+    private int resolveIssueCount(BigDecimal quantity) {
+        if (quantity == null || quantity.intValue() <= 0) {
+            return 1;
+        }
+        return quantity.intValue();
     }
 
     private Set<String> normalizeSerialList(List<String> serialNumbers) {

@@ -13,6 +13,8 @@ No new business tables, trip/stop model, order completion, payment mutation, aut
 - GET /orders/{orderId}/delivery-candidates: ordered/issued/remaining, own held and free stock; eligible is advisory.
 - POST /orders/{orderId}/deliveries: create immutable DRAFT. Same deliveryId/actor/payload replays; changed payload conflicts.
 - POST /deliveries/{id}/confirm-issue: empty body. DRAFT -> DISPATCHED, confirmedBy/At and dispatchDate set.
+  First confirmation requires a stored scheduledDate at or after the current time. A missing date returns
+  FUL_011/400 and a past date returns FUL_012/400. Update the draft before retrying.
 - POST /deliveries/{id}/cancel-draft: empty body. DRAFT -> CANCELLED, no stock effect.
 
 Mutation response fields: deliveryId, deliveryCode, orderId, batchNo, deliveryStatus, confirmedAt, salesInvoiceId.

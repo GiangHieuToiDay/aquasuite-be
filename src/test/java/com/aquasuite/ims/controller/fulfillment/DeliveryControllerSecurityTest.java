@@ -2,7 +2,7 @@ package com.aquasuite.ims.controller.fulfillment;
 
 import com.aquasuite.ims.controller.fulfillment.*;
 import com.aquasuite.ims.service.fulfillment.DeliveryService;
-import com.aquasuite.ims.service.fulfillment.helper.DeliveryIssueNotePdfService;
+import com.aquasuite.ims.service.fulfillment.DeliveryIssueNotePdfService;
 import com.aquasuite.ims.exception.*;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;

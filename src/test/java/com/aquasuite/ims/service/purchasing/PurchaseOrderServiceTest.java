@@ -1,6 +1,7 @@
 package com.aquasuite.ims.service.purchasing;
 
 import com.aquasuite.ims.service.catalog.CatalogLookupService;
+import com.aquasuite.ims.dto.catalog.response.CatalogCategorySummaryDto;
 import com.aquasuite.ims.dto.catalog.response.CatalogSkuSummaryDto;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.dto.iam.response.UserSummaryDto;
@@ -16,11 +17,14 @@ import com.aquasuite.ims.service.purchasing.PurchaseOrderService;
 import com.aquasuite.ims.entity.purchasing.PurchaseOrder;
 import com.aquasuite.ims.entity.purchasing.PurchaseOrderItem;
 import com.aquasuite.ims.enums.purchasing.PurchaseOrderStatus;
+import com.aquasuite.ims.enums.purchasing.StockConditionFilter;
 import com.aquasuite.ims.exception.purchasing.PurchasingErrorCode;
+import com.aquasuite.ims.common.PageResponse;
 import com.aquasuite.ims.dto.purchasing.request.*;
 import com.aquasuite.ims.dto.purchasing.response.LowStockSuggestionResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderResponse;
 import com.aquasuite.ims.dto.purchasing.response.PurchaseOrderRestockPrefillResponse;
+import com.aquasuite.ims.dto.purchasing.response.ReplenishmentCandidateResponse;
 import com.aquasuite.ims.dto.purchasing.response.SupplierItemOptionResponse;
 import com.aquasuite.ims.repository.purchasing.PurchaseOrderItemRepository;
 import com.aquasuite.ims.repository.purchasing.PurchaseOrderRepository;
@@ -101,7 +105,8 @@ class PurchaseOrderServiceTest {
                 iamApi,
                 poCodeGenerator,
                 calculator,
-                pdfService
+                pdfService, mock(com.aquasuite.ims.repository.audit.AuditLogRepository.class),
+                new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
         );
 
         supplierId = UUID.randomUUID();
@@ -339,6 +344,39 @@ class PurchaseOrderServiceTest {
     }
 
     @Test
+    @DisplayName("Update PO - Inactive supplier throws SUPPLIER_NOT_ACTIVE")
+    void testUpdateDraft_InactiveSupplier_Throws() {
+        UUID poId = UUID.randomUUID();
+        PurchaseOrder po = PurchaseOrder.builder()
+                .purchaseOrderId(poId)
+                .supplierId(supplierId)
+                .status(PurchaseOrderStatus.DRAFT)
+                .version(0)
+                .build();
+        Supplier inactiveSupplier = Supplier.builder()
+                .supplierId(supplierId)
+                .supplierName("Inactive Supplier")
+                .status(SupplierStatus.INACTIVE)
+                .build();
+
+        when(purchaseOrderRepository.findById(poId)).thenReturn(Optional.of(po));
+        when(supplierRepository.findById(supplierId)).thenReturn(Optional.of(inactiveSupplier));
+
+        UpdatePurchaseOrderRequest request = UpdatePurchaseOrderRequest.builder()
+                .version(0)
+                .items(List.of(
+                        UpdatePurchaseOrderRequest.UpdatePurchaseOrderItemRequest.builder()
+                                .variantId(variantId1)
+                                .quantity(BigDecimal.ONE)
+                                .build()
+                ))
+                .build();
+
+        AppException ex = assertThrows(AppException.class, () -> purchaseOrderService.updateDraft(poId, request));
+        assertEquals(PurchasingErrorCode.SUPPLIER_NOT_ACTIVE.getCode(), ex.getErrorCode().getCode());
+    }
+
+    @Test
     @DisplayName("Confirm PO - Phase 3: Transition DRAFT -> CONFIRMED, all items have prices")
     void testConfirm_Success() {
         UUID poId = UUID.randomUUID();
@@ -364,7 +402,7 @@ class PurchaseOrderServiceTest {
         when(catalogApi.getSkuSummaries(List.of(variantId1))).thenReturn(Map.of(variantId1, skuDto1));
         when(purchaseOrderRepository.save(any(PurchaseOrder.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        PurchaseOrderResponse response = purchaseOrderService.confirmPurchaseOrder(poId);
+        PurchaseOrderResponse response = purchaseOrderService.confirmPurchaseOrder(poId, List.of(productId1));
 
         assertNotNull(response);
         assertEquals(PurchaseOrderStatus.CONFIRMED, response.getStatus());
@@ -394,7 +432,7 @@ class PurchaseOrderServiceTest {
         when(purchaseOrderRepository.findById(poId)).thenReturn(Optional.of(po));
         when(supplierRepository.findById(supplierId)).thenReturn(Optional.of(activeSupplier));
 
-        AppException ex = assertThrows(AppException.class, () -> purchaseOrderService.confirmPurchaseOrder(poId));
+        AppException ex = assertThrows(AppException.class, () -> purchaseOrderService.confirmPurchaseOrder(poId, List.of(productId1)));
         assertEquals(PurchasingErrorCode.PO_CONFIRM_MISSING_PRICE.getCode(), ex.getErrorCode().getCode());
     }
 
@@ -496,7 +534,7 @@ class PurchaseOrderServiceTest {
         when(catalogApi.getSkusByProductIds(List.of(productId1))).thenReturn(List.of(skuDto1, skuDto2));
 
         // variantId1: avail=4, min=10, max=null -> deficit 6
-        // variantId2: avail=10, min=10, max=null -> boundary -> suggests 1
+        // variantId2: avail=10, min=10, max=null -> boundary -> no deficit
         StockSummaryDto stock1 = StockSummaryDto.builder()
                 .variantId(variantId1)
                 .availableQty(new BigDecimal("4"))
@@ -520,7 +558,7 @@ class PurchaseOrderServiceTest {
 
         assertEquals(2, suggestions.size());
         assertEquals(new BigDecimal("6"), suggestions.get(0).getSuggestedQty());
-        assertEquals(new BigDecimal("1"), suggestions.get(1).getSuggestedQty());
+        assertEquals(BigDecimal.ZERO, suggestions.get(1).getSuggestedQty());
     }
 
     @Test
@@ -561,7 +599,10 @@ class PurchaseOrderServiceTest {
         when(supplierProductRepository.findByIdSupplierIdAndIdProductId(supplierId, productId1))
                 .thenReturn(Optional.empty());
 
-        purchaseOrderService.confirmPurchaseOrder(poId);
+        var denied = assertThrows(AppException.class, () -> purchaseOrderService.confirmPurchaseOrder(poId, List.of()));
+        assertEquals(PurchasingErrorCode.APPROVAL_REQUIRED, denied.getErrorCode());
+        verify(supplierProductRepository, never()).save(any());
+        purchaseOrderService.confirmPurchaseOrder(poId, List.of(productId1));
 
         ArgumentCaptor<SupplierProduct> captor = ArgumentCaptor.forClass(SupplierProduct.class);
         verify(supplierProductRepository).save(captor.capture());
@@ -618,7 +659,7 @@ class PurchaseOrderServiceTest {
     }
 
     @Test
-    @DisplayName("Restock Prefill - Out-of-stock SKU without threshold and without supplier still prefills SKU with suggestedQty=1")
+    @DisplayName("Restock Prefill - Out-of-stock SKU without threshold and without supplier still prefills SKU with suggestedQty=0")
     void testGetRestockPrefill_OutOfStock_NoThreshold_NoSupplier() {
         when(catalogApi.getSkuSummaries(List.of(variantId1))).thenReturn(Map.of(variantId1, skuDto1));
         StockSummaryDto stock = StockSummaryDto.builder()
@@ -642,7 +683,7 @@ class PurchaseOrderServiceTest {
 
         PurchaseOrderRestockPrefillResponse.PrefillItem item = response.getItems().get(0);
         assertEquals(variantId1, item.getVariantId());
-        assertEquals(BigDecimal.ONE, item.getSuggestedQty());
+        assertEquals(BigDecimal.ZERO, item.getSuggestedQty());
         assertFalse(item.isAlreadyCoveredByIncoming());
         assertNull(item.getLastSupplyPrice());
         assertTrue(item.getSupplierOptions().isEmpty());
@@ -674,7 +715,7 @@ class PurchaseOrderServiceTest {
 
         PurchaseOrderRestockPrefillResponse.PrefillItem item = response.getItems().get(0);
         assertTrue(item.isAlreadyCoveredByIncoming());
-        assertEquals(BigDecimal.ONE, item.getSuggestedQty());
+        assertEquals(BigDecimal.ZERO, item.getSuggestedQty());
         assertEquals(new BigDecimal("15"), item.getIncomingQty());
     }
 
@@ -789,5 +830,140 @@ class PurchaseOrderServiceTest {
 
         assertEquals(1, filtered.size());
         assertEquals("SKU-INAX-01", filtered.get(0).getSku());
+    }
+
+    @Test
+    @DisplayName("Replenishment Candidates - Filters LOW_STOCK, flags coveredByIncoming, and sorts zero-stock first")
+    void testGetReplenishmentCandidates_LowStockAndIncomingCoverage() {
+        UUID catId = UUID.randomUUID();
+        UUID productId2 = UUID.randomUUID();
+        CatalogSkuSummaryDto otherSku = CatalogSkuSummaryDto.builder()
+                .variantId(variantId2)
+                .productId(productId2)
+                .sku("SKU-OUT-02")
+                .variantName("Bồn cầu 2 khối")
+                .productName("Bồn cầu 2 khối")
+                .unit("cái")
+                .status("ACTIVE")
+                .build();
+
+        when(catalogApi.getAllActiveSkus()).thenReturn(List.of(skuDto1, otherSku));
+        when(catalogApi.getProductCategoryIds(anyCollection()))
+                .thenReturn(Map.of(productId1, catId, productId2, catId));
+        when(catalogApi.getActiveCategories()).thenReturn(List.of(
+                CatalogCategorySummaryDto.builder()
+                        .categoryId(catId)
+                        .categoryCode("CAT-01")
+                        .categoryName("Thiết bị vệ sinh")
+                        .status("ACTIVE")
+                        .build()));
+        when(inventoryApi.getStockSummaries(anyList())).thenReturn(Map.of(
+                variantId1, StockSummaryDto.builder()
+                        .variantId(variantId1)
+                        .onHandQty(new BigDecimal("3"))
+                        .reservedQty(BigDecimal.ZERO)
+                        .availableQty(new BigDecimal("3"))
+                        .minimumQty(new BigDecimal("5"))
+                        .maximumQty(new BigDecimal("10"))
+                        .build(),
+                variantId2, StockSummaryDto.builder()
+                        .variantId(variantId2)
+                        .onHandQty(BigDecimal.ZERO)
+                        .reservedQty(BigDecimal.ZERO)
+                        .availableQty(BigDecimal.ZERO)
+                        .minimumQty(new BigDecimal("4"))
+                        .maximumQty(new BigDecimal("12"))
+                        .build()));
+        PurchaseOrderItem openItemForV1 = PurchaseOrderItem.builder()
+                .variantId(variantId1)
+                .quantityOrdered(new BigDecimal("10"))
+                .quantityReceived(new BigDecimal("2"))
+                .build();
+        when(purchaseOrderItemRepository.findOpenItemsByVariantIds(anyList(), any()))
+                .thenReturn(List.of(openItemForV1));
+
+        PageResponse<ReplenishmentCandidateResponse> page = purchaseOrderService.getReplenishmentCandidates(
+                ReplenishmentCandidateFilterRequest.builder()
+                        .categoryId(catId)
+                        .stockCondition(StockConditionFilter.LOW_STOCK)
+                        .page(0)
+                        .size(20)
+                        .build());
+
+        assertEquals(2, page.getTotalElements());
+        // variantId2 (available 0) sorted before variantId1 (available 3)
+        ReplenishmentCandidateResponse first = page.getItems().get(0);
+        assertEquals(variantId2, first.variantId());
+        assertEquals(new BigDecimal("12"), first.suggestedQty());
+        assertFalse(first.coveredByIncoming());
+
+        ReplenishmentCandidateResponse second = page.getItems().get(1);
+        assertEquals(variantId1, second.variantId());
+        assertTrue(second.coveredByIncoming());
+        assertEquals(new BigDecimal("8"), second.incomingQty());
+    }
+
+    @Test
+    @DisplayName("Replenishment Candidates - Supplier filter respects includeUnlinkedSkus and BELOW_QTY threshold")
+    void testGetReplenishmentCandidates_SupplierAndBelowQty() {
+        UUID productId2 = UUID.randomUUID();
+        CatalogSkuSummaryDto unlinkedSku = CatalogSkuSummaryDto.builder()
+                .variantId(variantId2)
+                .productId(productId2)
+                .sku("SKU-UNLINKED")
+                .variantName("Sen tắm")
+                .productName("Sen tắm")
+                .unit("bộ")
+                .status("ACTIVE")
+                .build();
+
+        when(supplierProductRepository.findByIdSupplierId(supplierId)).thenReturn(List.of(
+                SupplierProduct.builder()
+                        .id(SupplierProductId.builder().supplierId(supplierId).productId(productId1).build())
+                        .build()));
+        when(catalogApi.getAllActiveSkus()).thenReturn(List.of(skuDto1, unlinkedSku));
+        when(catalogApi.getProductCategoryIds(anyCollection())).thenReturn(Collections.emptyMap());
+        when(catalogApi.getActiveCategories()).thenReturn(Collections.emptyList());
+        when(inventoryApi.getStockSummaries(anyList())).thenReturn(Map.of(
+                variantId1, StockSummaryDto.builder()
+                        .variantId(variantId1)
+                        .onHandQty(new BigDecimal("8"))
+                        .reservedQty(BigDecimal.ZERO)
+                        .availableQty(new BigDecimal("8"))
+                        .minimumQty(new BigDecimal("2"))
+                        .build(),
+                variantId2, StockSummaryDto.builder()
+                        .variantId(variantId2)
+                        .onHandQty(new BigDecimal("15"))
+                        .reservedQty(BigDecimal.ZERO)
+                        .availableQty(new BigDecimal("15"))
+                        .minimumQty(new BigDecimal("2"))
+                        .build()));
+        when(purchaseOrderItemRepository.findOpenItemsByVariantIds(anyList(), any()))
+                .thenReturn(Collections.emptyList());
+
+        PageResponse<ReplenishmentCandidateResponse> linkedOnly = purchaseOrderService.getReplenishmentCandidates(
+                ReplenishmentCandidateFilterRequest.builder()
+                        .supplierId(supplierId)
+                        .stockCondition(StockConditionFilter.BELOW_QTY)
+                        .thresholdQty(new BigDecimal("10"))
+                        .includeUnlinkedSkus(false)
+                        .build());
+
+        assertEquals(1, linkedOnly.getTotalElements());
+        assertEquals(variantId1, linkedOnly.getItems().get(0).variantId());
+        assertTrue(linkedOnly.getItems().get(0).linkedToSupplier());
+
+        PageResponse<ReplenishmentCandidateResponse> withUnlinked = purchaseOrderService.getReplenishmentCandidates(
+                ReplenishmentCandidateFilterRequest.builder()
+                        .supplierId(supplierId)
+                        .stockCondition(StockConditionFilter.ABOVE_QTY)
+                        .thresholdQty(new BigDecimal("10"))
+                        .includeUnlinkedSkus(true)
+                        .build());
+
+        assertEquals(1, withUnlinked.getTotalElements());
+        assertEquals(variantId2, withUnlinked.getItems().get(0).variantId());
+        assertFalse(withUnlinked.getItems().get(0).linkedToSupplier());
     }
 }

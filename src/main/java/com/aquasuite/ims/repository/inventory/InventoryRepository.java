@@ -3,6 +3,7 @@ package com.aquasuite.ims.repository.inventory;
 import com.aquasuite.ims.entity.inventory.Inventory;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Slice;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -28,10 +29,16 @@ public interface InventoryRepository extends JpaRepository<Inventory, UUID> {
 
     Optional<Inventory> findByVariantIdAndWarehouseCode(UUID variantId, String warehouseCode);
 
+    Slice<Inventory> findByWarehouseCode(String warehouseCode, Pageable pageable);
+
     List<Inventory> findByVariantIdIn(Collection<UUID> variantIds);
 
     List<Inventory> findByVariantIdInAndWarehouseCode(Collection<UUID> variantIds, String warehouseCode);
 
+    /**
+     * Đọc dòng tồn và khóa ghi (SELECT ... FOR UPDATE) đến hết transaction.
+     * UC-16.2 dùng để hai người cùng sửa ngưỡng một SKU không ghi đè nhau.
+     */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT i FROM Inventory i WHERE i.variantId = :variantId")
     Optional<Inventory> findByVariantIdForUpdate(@Param("variantId") UUID variantId);
@@ -69,9 +76,11 @@ public interface InventoryRepository extends JpaRepository<Inventory, UUID> {
     Set<UUID> findExistingVariantIds(@Param("variantIds") Collection<UUID> variantIds);
 
     /**
-     * Tra cứu tồn kho có phân trang cho UC-31, lọc theo trạng thái và cờ tồn thấp.
+     * Tra cứu tồn kho có phân trang cho UC-16.1 (mã cũ UC-31), lọc theo trạng thái và cờ tồn thấp.
+     * Khối điều kiện 1 là "Chỉ hiện tồn thấp"; khối 2 là bộ lọc trạng thái, khớp đúng với
+     * {@code InventoryServiceImpl#computeStatus} để kết quả lọc và nhãn hiển thị không lệch nhau.
      * Trạng thái được suy ra ngay trong câu truy vấn từ tồn khả dụng ({@code onHandQty - reservedQty}) và {@code minimumQty}:
-     * {@code OUT_OF_STOCK} khi khả dụng &le; 0; {@code LOW_STOCK} khi có ngưỡng và khả dụng &le; ngưỡng (vẫn &gt; 0);
+     * {@code OUT_OF_STOCK} khi khả dụng ≤ 0; {@code LOW_STOCK} khi có ngưỡng và khả dụng ≤ ngưỡng (vẫn > 0);
      * {@code IN_STOCK} cho phần còn lại. Truyền {@code status = null} để bỏ lọc trạng thái.
      *
      * @param lowStockOnly chỉ lấy các SKU đang ở mức tồn thấp

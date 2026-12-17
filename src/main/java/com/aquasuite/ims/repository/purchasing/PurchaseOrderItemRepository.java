@@ -14,6 +14,24 @@ import java.util.UUID;
 @Repository
 public interface PurchaseOrderItemRepository extends JpaRepository<PurchaseOrderItem, UUID> {
 
+    interface LastPurchase {
+        UUID getVariantId();
+        UUID getSupplierId();
+        java.math.BigDecimal getUnitCost();
+        java.time.OffsetDateTime getConfirmedAt();
+    }
+
+    @Query(value = """
+            SELECT DISTINCT ON (i.variant_id, p.supplier_id)
+                i.variant_id AS "variantId", p.supplier_id AS "supplierId",
+                i.unit_cost AS "unitCost", p.confirmed_at AS "confirmedAt"
+            FROM purchase_order_items i JOIN purchase_orders p USING (purchase_order_id)
+            WHERE i.variant_id IN (:ids) AND p.status IN ('CONFIRMED','PARTIALLY_RECEIVED','COMPLETED')
+              AND p.confirmed_at IS NOT NULL
+            ORDER BY i.variant_id, p.supplier_id, p.confirmed_at DESC, p.purchase_order_id
+            """, nativeQuery = true)
+    List<LastPurchase> latestPurchases(@Param("ids") Collection<UUID> ids);
+
     List<PurchaseOrderItem> findByPurchaseOrderPurchaseOrderId(UUID purchaseOrderId);
 
     @Query("SELECT poi FROM PurchaseOrderItem poi WHERE poi.variantId IN :variantIds AND poi.purchaseOrder.status IN :statuses")

@@ -44,6 +44,7 @@ public class SalesOrderDetailResponse {
     private String salesStaffName;
     private String orderType;
     private String orderChannel;
+    private String fulfillmentMethod;
     private String orderStatus;
     private String paymentStatus;
     private String paymentMethod;

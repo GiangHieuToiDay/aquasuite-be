@@ -11,16 +11,19 @@ public final class QuotationConstants {
         // utility class
     }
 
-    /** Danh sách VAT hợp lệ: 0%, 8%, 10% */
+    /** Danh sách VAT gợi ý mặc định: 0%, 5%, 8%, 10% */
     public static final Set<BigDecimal> VALID_VAT_RATES = Set.of(
             BigDecimal.ZERO,
+            BigDecimal.valueOf(5),
             BigDecimal.valueOf(8),
             BigDecimal.valueOf(10)
     );
 
     public static final Set<Integer> VALID_VAT_PERCENT_INTEGERS = Collections.unmodifiableSet(
-            Set.of(0, 8, 10)
+            Set.of(0, 5, 8, 10)
     );
+
+    public static final BigDecimal MAX_VAT_RATE = BigDecimal.valueOf(100);
 
     /** Số ngày hiệu lực mặc định cho báo giá dự án */
     public static final int DEFAULT_VALIDITY_DAYS = 30;
@@ -33,14 +36,8 @@ public final class QuotationConstants {
     public static final int PERCENT_SCALE = 2;
 
     public static boolean isValidVatRate(BigDecimal vatRate) {
-        if (vatRate == null) {
-            return false;
-        }
-        for (BigDecimal valid : VALID_VAT_RATES) {
-            if (vatRate.compareTo(valid) == 0) {
-                return true;
-            }
-        }
-        return false;
+        return vatRate != null
+                && vatRate.compareTo(BigDecimal.ZERO) >= 0
+                && vatRate.compareTo(MAX_VAT_RATE) <= 0;
     }
 }
