@@ -10,6 +10,7 @@ import com.aquasuite.ims.exception.finance.PaymentVoucherErrorCode;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.testsupport.PostgreSqlIntegrationTestSupport;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -40,6 +41,17 @@ class PaymentVoucherGoodsReceiptPostgresTest extends PostgreSqlIntegrationTestSu
         jdbc.update("insert into goods_receipts(goods_receipt_id,receipt_code,purchase_order_id,status,receipt_date,total_amount,created_by) values(?,?,?,'CONFIRMED',current_date,100,?)", receipt, receiptCode, po, actor);
         jdbc.update("insert into cash_accounts(cash_account_id,account_code,account_name,account_type,current_balance,status) values(?,?,'Test','CASH',1000,'ACTIVE')", account, "PV-" + account);
         when(iam.getCurrentUserId()).thenReturn(actor);
+    }
+
+    @AfterEach
+    void cleanVoucherFixture() {
+        if (actor == null) return;
+        jdbc.update("delete from payment_vouchers where created_by=?", actor);
+        jdbc.update("delete from goods_receipts where goods_receipt_id=?", receipt);
+        jdbc.update("delete from purchase_orders where purchase_order_id=?", po);
+        jdbc.update("delete from cash_accounts where cash_account_id=?", account);
+        jdbc.update("delete from suppliers where supplier_id=?", supplier);
+        jdbc.update("delete from users where id=?", actor);
     }
 
     private CreatePaymentVoucherRequest request() {

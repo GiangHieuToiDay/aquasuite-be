@@ -123,6 +123,9 @@ class ElectronicInvoiceComplianceServiceImplTest {
                 "MANUAL");
 
         lenient().when(iamQueryService.getCurrentUserId()).thenReturn(actorId);
+        lenient().when(orderRepository.findByIdForUpdate(orderId))
+                .thenReturn(Optional.of(Order.builder().orderId(orderId).build()));
+        lenient().when(salesInvoiceRepository.findOrderIdByInvoiceId(invoiceId)).thenReturn(Optional.of(orderId));
         lenient().when(integrationLogRepository.saveAndFlush(any(EInvoiceIntegrationLog.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         lenient().when(errorNoticeRepository.saveAndFlush(any(EInvoiceErrorNotice.class)))
@@ -557,6 +560,23 @@ class ElectronicInvoiceComplianceServiceImplTest {
         assertThat(history.orderCode()).isEqualTo("SO-20261205-0001");
         assertThat(history.notices()).hasSize(1);
         assertThat(history.logs()).hasSize(1);
+    }
+
+    @Test
+    void issueElectronicInvoiceRejectsPendingItemChangeBeforeProviderCall() {
+        SalesInvoice invoice = SalesInvoice.builder().invoiceId(invoiceId).invoiceCode("INV-TEST")
+                .orderId(orderId).customerId(customerId).invoiceType("STORE").status("ISSUED")
+                .createdBy(actorId).build();
+        when(salesInvoiceRepository.findByInvoiceIdForUpdate(invoiceId)).thenReturn(Optional.of(invoice));
+        when(orderModificationRequestRepository.existsByOrderIdAndRequestStatusInAndRequestTypeIn(
+                eq(orderId), any(), any())).thenReturn(true);
+        assertThatThrownBy(() -> complianceService.issueElectronicInvoice(invoiceId,
+                new IssueElectronicInvoiceRequest(null, "MANUAL", null, false)))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(com.aquasuite.ims.exception.sales.SalesErrorCode.INVOICE_MODIFICATION_BLOCKED_BY_UC26));
+        verify(salesInvoiceService, never()).linkElectronicInvoice(any(), any());
+        verify(salesInvoiceItemRepository, never()).findByInvoiceIdOrderByInvoiceItemIdAsc(invoiceId);
     }
 
     private SalesInvoice buildSignedInvoice(OffsetDateTime signedAt) {

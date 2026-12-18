@@ -639,13 +639,25 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
     @Override
     @Transactional
     public SalesInvoiceResponse linkElectronicInvoice(UUID invoiceId, LinkElectronicInvoiceRequest request) {
+        UUID orderId = salesInvoiceRepository.findOrderIdByInvoiceId(invoiceId)
+                .orElseThrow(() -> new AppException(SalesErrorCode.INVOICE_NOT_FOUND, invoiceId));
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(SalesErrorCode.ORDER_NOT_FOUND));
         SalesInvoice invoice = salesInvoiceRepository.findByInvoiceIdForUpdate(invoiceId)
                 .orElseThrow(() -> new AppException(SalesErrorCode.INVOICE_NOT_FOUND, invoiceId));
-        Order order = orderRepository.findByIdForUpdate(invoice.getOrderId())
-                .orElseThrow(() -> new AppException(SalesErrorCode.ORDER_NOT_FOUND));
+        if (!orderId.equals(invoice.getOrderId())) throw new AppException(SalesErrorCode.ORDER_NOT_FOUND);
         if (!SalesInvoiceStatus.ISSUED.name().equalsIgnoreCase(invoice.getStatus())
                 && !"DISPATCHED".equalsIgnoreCase(invoice.getStatus())) {
             throw new AppException(SalesErrorCode.INVOICE_NOT_ISSUED);
+        }
+        if (!"ADJUSTMENT".equalsIgnoreCase(invoice.getInvoiceType())
+                && !"REPLACEMENT".equalsIgnoreCase(invoice.getInvoiceType())
+                && (invoice.getProviderInvoiceId() == null || invoice.getProviderInvoiceId().isBlank())
+                && orderModificationRequestRepository.existsByOrderIdAndRequestStatusInAndRequestTypeIn(
+                        order.getOrderId(), ACTIVE_UC26_STATUSES,
+                        List.of(com.aquasuite.ims.enums.sales.OrderModificationRequestType.ITEM_CHANGE,
+                                com.aquasuite.ims.enums.sales.OrderModificationRequestType.FULL_CANCELLATION))) {
+            throw new AppException(SalesErrorCode.INVOICE_MODIFICATION_BLOCKED_BY_UC26);
         }
 
         String providerCode = request.providerCode().trim();
@@ -1171,6 +1183,7 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
                 .orderCode(order.getOrderCode())
                 .customerId(invoice.getCustomerId())
                 .invoiceType(invoice.getInvoiceType())
+                .originalInvoiceId(invoice.getOriginalInvoiceId())
                 .status(invoice.getStatus())
                 .batchNo(invoice.getBatchNo())
                 .batchName(invoice.getBatchName())

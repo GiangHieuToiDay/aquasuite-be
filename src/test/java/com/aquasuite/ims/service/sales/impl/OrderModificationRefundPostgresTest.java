@@ -26,7 +26,7 @@ class OrderModificationRefundPostgresTest extends PostgreSqlIntegrationTestSuppo
         String suffix=actor.toString().substring(0,8).toUpperCase(java.util.Locale.ROOT);
         jdbc.update("insert into users(id,username,email,password_hash,status) values(?,?,?,?,'ACTIVE')", actor,"sw-"+actor,actor+"@test.invalid","{disabled-test-account}");
         jdbc.update("insert into customers(customer_id,customer_code,customer_name,phone) values(?,?,?,?)",customer,"SW-"+customer,"Test","09"+System.nanoTime());
-        jdbc.update("insert into categories(category_id,category_code,category_name) values(?,?,?)",category,"SC"+suffix,"Test");
+        jdbc.update("insert into categories(category_id,category_code,category_name) values(?,?,?)",category,"SC"+suffix,"Category "+suffix);
         jdbc.update("insert into products(product_id,product_code,category_id,product_name) values(?,?,?,'Test')",product,"SP"+suffix,category);
         jdbc.update("insert into product_variants(variant_id,product_id,sku,variant_name,unit) values(?,?,?,'Old','piece')",oldSku,product,"OLD"+suffix);
         jdbc.update("insert into product_variants(variant_id,product_id,sku,variant_name,unit) values(?,?,?,'New','piece')",newSku,product,"NEW"+suffix);

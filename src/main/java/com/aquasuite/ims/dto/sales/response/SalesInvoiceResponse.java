@@ -25,6 +25,7 @@ public class SalesInvoiceResponse {
     private String orderCode;
     private UUID customerId;
     private String invoiceType;
+    private UUID originalInvoiceId;
     private String status;
     private Integer batchNo;
     private String batchName;

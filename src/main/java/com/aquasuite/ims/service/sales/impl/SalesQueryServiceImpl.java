@@ -380,6 +380,8 @@ public class SalesQueryServiceImpl implements SalesQueryService {
                 .orderCode(order.getOrderCode())
                 .customerId(order.getCustomerId())
                 .storeInvoiceId(salesInvoiceRepository.findByOrderIdAndInvoiceType(order.getOrderId(), "STORE")
+                        .filter(invoice -> !"CANCELLED".equalsIgnoreCase(invoice.getStatus()))
+                        .or(() -> salesInvoiceRepository.findActiveInternalReplacementForStore(order.getOrderId()))
                         .map(SalesInvoice::getInvoiceId).orElse(null))
                 .orderType(order.getOrderType())
                 .orderChannel(order.getOrderChannel())

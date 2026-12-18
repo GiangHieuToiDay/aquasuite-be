@@ -52,6 +52,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
@@ -1467,6 +1468,44 @@ class OrderModificationRequestServiceImplTest {
     }
 
     @Test
+    void createRejectsRemovingEveryLineForStaffAndCustomer() {
+        UUID orderId = UUID.randomUUID(), customerId = UUID.randomUUID();
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        Order order = Order.builder().orderId(orderId).customerId(customerId).orderStatus("PROCESSING").build();
+        OrderItem a = OrderItem.builder().orderItemId(first).orderId(orderId).variantId(UUID.randomUUID())
+                .quantity(BigDecimal.ONE).unitPrice(BigDecimal.TEN).build();
+        OrderItem b = OrderItem.builder().orderItemId(second).orderId(orderId).variantId(UUID.randomUUID())
+                .quantity(BigDecimal.ONE).unitPrice(BigDecimal.TEN).build();
+        var body = CreateOrderModificationRequest.builder().orderId(orderId).requestType("ITEM_CHANGE")
+                .customerReason("Remove all").items(List.of(
+                        CreateOrderModificationRequest.CreateOrderModificationItemRequest.builder().orderItemId(first).changeAction("REMOVE").build(),
+                        CreateOrderModificationRequest.CreateOrderModificationItemRequest.builder().orderItemId(second).changeAction("REMOVE").build())).build();
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(orderItemRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(a, b));
+        when(requestRepository.save(any(OrderModificationRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(itemRepository.save(any(OrderModificationRequestItem.class))).thenAnswer(inv -> inv.getArgument(0));
+        AppException staff = assertThrows(AppException.class, () -> service.create(body, UUID.randomUUID()));
+        AppException customer = assertThrows(AppException.class, () -> service.createForCustomer(body, UUID.randomUUID(), customerId));
+        assertEquals(OrderModificationErrorCode.EMPTY_ORDER_NOT_ALLOWED, staff.getErrorCode());
+        assertEquals(OrderModificationErrorCode.EMPTY_ORDER_NOT_ALLOWED, customer.getErrorCode());
+    }
+
+    @Test
+    void createExplainsPickupAddressAndCurrentOrderStatus() {
+        UUID orderId = UUID.randomUUID();
+        Order order = Order.builder().orderId(orderId).customerId(UUID.randomUUID()).orderStatus("PROCESSING")
+                .fulfillmentMethod("IN_STORE_PICKUP").build();
+        var body = CreateOrderModificationRequest.builder().orderId(orderId).requestType("ADDRESS_CHANGE")
+                .customerReason("Change").requestedDeliveryAddress("New address").build();
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        AppException pickup = assertThrows(AppException.class, () -> service.create(body, UUID.randomUUID()));
+        assertEquals(OrderModificationErrorCode.PICKUP_ADDRESS_CHANGE_NOT_ALLOWED, pickup.getErrorCode());
+        order.setOrderStatus("COMPLETED");
+        AppException completed = assertThrows(AppException.class, () -> service.create(body, UUID.randomUUID()));
+        assertTrue(completed.getMessage().contains("đã hoàn tất"));
+    }
+
+    @Test
     void createRemoveItemSuccessfully() {
         UUID orderId = UUID.randomUUID();
         UUID actorId = UUID.randomUUID();
@@ -1488,7 +1527,7 @@ class OrderModificationRequestServiceImplTest {
         when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
         when(requestRepository.existsByOrderIdAndRequestStatusIn(eq(orderId), any())).thenReturn(false);
         when(requestRepository.save(any(OrderModificationRequest.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(orderItemRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(orderItem));
+        when(orderItemRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(orderItem, OrderItem.builder().orderItemId(UUID.randomUUID()).orderId(orderId).variantId(UUID.randomUUID()).quantity(BigDecimal.ONE).build()));
         when(itemRepository.save(any(OrderModificationRequestItem.class))).thenAnswer(inv -> inv.getArgument(0));
         when(mapper.toResponse(any(OrderModificationRequest.class)))
                 .thenReturn(OrderModificationRequestResponse.builder().id(UUID.randomUUID()).build());
@@ -1555,6 +1594,39 @@ class OrderModificationRequestServiceImplTest {
 
         AppException thrown = assertThrows(AppException.class, () -> service.approve(requestId, body, actorId, true));
         assertEquals(SalesErrorCode.CREDIT_LIMIT_EXCEEDED, thrown.getErrorCode());
+    }
+
+    @Test
+    void internalInvoiceCreditIncreaseFailsClosedWhenCreditCheckUnavailable() {
+        UUID requestId=UUID.randomUUID(), orderId=UUID.randomUUID(), customerId=UUID.randomUUID();
+        UUID itemId=UUID.randomUUID(), variant=UUID.randomUUID(), newVariant=UUID.randomUUID(), invoiceId=UUID.randomUUID();
+        var request=OrderModificationRequest.builder().modificationRequestId(requestId).orderId(orderId).customerId(customerId)
+                .requestStatus(OrderModificationRequestStatus.PENDING_REVIEW).requestType(OrderModificationRequestType.ITEM_CHANGE).build();
+        var order=Order.builder().orderId(orderId).customerId(customerId).orderStatus("PROCESSING")
+                .orderChannel("COUNTER").paymentMethod("CREDIT").totalAmount(new BigDecimal("100")).build();
+        var item=OrderItem.builder().orderItemId(itemId).orderId(orderId).variantId(variant).quantity(BigDecimal.ONE)
+                .unitPrice(new BigDecimal("100")).lineTotal(new BigDecimal("100")).build();
+        var invoice=SalesInvoice.builder().invoiceId(invoiceId).orderId(orderId).invoiceType("STORE").status("ISSUED")
+                .subtotal(new BigDecimal("100")).totalAmount(new BigDecimal("100")).build();
+        var invoiceItem=SalesInvoiceItem.builder().invoiceItemId(UUID.randomUUID()).invoiceId(invoiceId).orderItemId(itemId)
+                .variantId(variant).quantity(BigDecimal.ONE).unitPrice(new BigDecimal("100")).lineTotal(new BigDecimal("100")).build();
+        var change=OrderModificationRequestItem.builder().orderItemId(itemId).originalVariantId(variant).originalQuantity(BigDecimal.ONE)
+                .changeAction(OrderModificationItemAction.SWAP).requestedVariantId(newVariant).build();
+        var sku=CatalogSkuSummaryDto.builder().variantId(newVariant).sku("NEW").sellingPrice(new BigDecimal("200")).status("ACTIVE").build();
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(invoice));
+        when(payments.getVerifiedPaymentSummary(orderId)).thenReturn(new VerifiedPaymentSummary(orderId,BigDecimal.ZERO));
+        when(invoiceItemRepository.findByInvoiceIdInForUpdate(any())).thenReturn(List.of(invoiceItem));
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(requestId)).thenReturn(List.of(change));
+        when(orderItemRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(item));
+        when(catalogApi.getSkuSummary(newVariant)).thenReturn(Optional.of(sku));
+        var body=new ApproveOrderModificationRequest(); body.setDecisionNote("Approved");
+        var ex=assertThrows(AppException.class, () -> service.approve(requestId,body,UUID.randomUUID(),true));
+        assertEquals(OrderModificationErrorCode.CREDIT_CHECK_UNAVAILABLE,ex.getErrorCode());
+        assertEquals("ISSUED",invoice.getStatus());
+        verify(invoiceRepository, never()).saveAndFlush(any());
     }
 
     @Test

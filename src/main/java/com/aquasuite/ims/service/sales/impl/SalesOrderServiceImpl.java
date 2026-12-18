@@ -1102,11 +1102,14 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         }
         List<SalesInvoice> orderInvoices = salesInvoiceRepository.findByOrderIdOrderByBatchNoAscCreatedAtAsc(orderId);
         orderInvoices.stream()
-                .filter(inv -> "STORE".equalsIgnoreCase(inv.getInvoiceType()))
+                .filter(inv -> "STORE".equalsIgnoreCase(inv.getInvoiceType())
+                        && !"CANCELLED".equalsIgnoreCase(inv.getStatus()))
                 .findFirst()
                 .ifPresent(invoice -> response.setStoreInvoiceId(invoice.getInvoiceId()));
         if (response.getStoreInvoiceId() == null) {
             salesInvoiceRepository.findByOrderIdAndInvoiceType(orderId, "STORE")
+                    .filter(invoice -> !"CANCELLED".equalsIgnoreCase(invoice.getStatus()))
+                    .or(() -> salesInvoiceRepository.findActiveInternalReplacementForStore(orderId))
                     .ifPresent(invoice -> response.setStoreInvoiceId(invoice.getInvoiceId()));
         }
         applyInvoiceCounts(response, orderInvoices);
@@ -1840,6 +1843,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .orderCode(order.getOrderCode())
                 .customerId(order.getCustomerId())
                 .storeInvoiceId(salesInvoiceRepository.findByOrderIdAndInvoiceType(order.getOrderId(), "STORE")
+                        .filter(invoice -> !"CANCELLED".equalsIgnoreCase(invoice.getStatus()))
+                        .or(() -> salesInvoiceRepository.findActiveInternalReplacementForStore(order.getOrderId()))
                         .map(com.aquasuite.ims.entity.sales.SalesInvoice::getInvoiceId).orElse(null))
                 .orderType(order.getOrderType())
                 .orderChannel(order.getOrderChannel())
