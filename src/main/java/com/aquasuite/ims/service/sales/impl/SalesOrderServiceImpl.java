@@ -1992,6 +1992,12 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     }
 
     @Override
+    public OrderModificationRequestResponse completeRefundOnlyCancellation(UUID requestId, UUID actorId) {
+        if (modificationService == null) throw new IllegalStateException("Order modification service is not configured");
+        return modificationService.completeRefundOnlyCancellation(requestId, actorId);
+    }
+
+    @Override
     public OrderModificationRequestResponse recordTaxResult(UUID requestId,
             RecordOrderModificationTaxResultRequest request, UUID actorId) {
         return modificationService != null ? modificationService.recordTaxResult(requestId, request, actorId) : null;

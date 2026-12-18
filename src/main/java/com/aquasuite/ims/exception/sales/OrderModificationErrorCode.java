@@ -16,6 +16,8 @@ public enum OrderModificationErrorCode implements BaseErrorCode {
     ADDRESS_REQUIRED("ORDER_MOD_005", "A new delivery address is required for an address-change request.", HttpStatus.BAD_REQUEST),
     RESULT_INVOICE_NOT_FOUND("ORDER_MOD_006", "The tax result invoice was not found.", HttpStatus.NOT_FOUND),
     RESULT_INVOICE_MISMATCH("ORDER_MOD_007", "The tax result invoice does not belong to the original or replacement order.", HttpStatus.CONFLICT),
+    APPROVED_SNAPSHOT_MISSING("ORDER_MOD_017", "Yêu cầu cũ chưa lưu giá đã duyệt; cần kiểm tra lại trước khi hoàn tất.", HttpStatus.CONFLICT),
+    REFUND_NOT_VERIFIED("ORDER_MOD_016", "Customer refund has not been verified.", HttpStatus.CONFLICT),
     REFUND_NOT_FOUND("ORDER_MOD_008", "The pending customer refund was not found.", HttpStatus.CONFLICT),
     REPLACEMENT_SKU_NOT_FOUND("ORDER_MOD_009", "The requested replacement SKU was not found.", HttpStatus.NOT_FOUND),
     DRAFT_INVOICE_REQUIRED("ORDER_MOD_010", "A store-only item change requires only Draft store invoices.", HttpStatus.CONFLICT),
