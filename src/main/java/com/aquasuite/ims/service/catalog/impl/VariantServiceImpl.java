@@ -304,7 +304,7 @@ public class VariantServiceImpl {
     private boolean canViewCostAndProfit() {
         UserSummaryDto currentUser = iamApi.getCurrentUser();
         if (currentUser == null || currentUser.roles() == null) {
-            return true;
+            return false;
         }
         return currentUser.roles().stream()
                 .filter(Objects::nonNull)

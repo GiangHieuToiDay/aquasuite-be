@@ -13,9 +13,7 @@ import com.aquasuite.ims.entity.crm.Customer;
 import com.aquasuite.ims.entity.finance.CashAccount;
 import com.aquasuite.ims.entity.finance.PaymentInvoiceAllocation;
 import com.aquasuite.ims.entity.finance.PaymentVoucher;
-import com.aquasuite.ims.entity.finance.SupplierInvoice;
 import com.aquasuite.ims.entity.finance.Transaction;
-import com.aquasuite.ims.entity.inventory.Supplier;
 import com.aquasuite.ims.entity.sales.Order;
 import com.aquasuite.ims.entity.sales.SalesInvoice;
 import com.aquasuite.ims.enums.finance.CashAccountStatus;
@@ -24,9 +22,6 @@ import com.aquasuite.ims.enums.finance.PayeeType;
 import com.aquasuite.ims.enums.finance.PaymentAllocationStatus;
 import com.aquasuite.ims.enums.finance.PaymentVoucherCategory;
 import com.aquasuite.ims.enums.finance.PaymentVoucherStatus;
-import com.aquasuite.ims.enums.finance.SupplierInvoicePaymentStatus;
-import com.aquasuite.ims.enums.finance.SupplierInvoiceStatus;
-import com.aquasuite.ims.enums.finance.ThreeWayMatchStatus;
 import com.aquasuite.ims.enums.finance.VoucherPaymentMethod;
 import com.aquasuite.ims.exception.AppException;
 import com.aquasuite.ims.exception.CommonErrorCode;
@@ -36,9 +31,7 @@ import com.aquasuite.ims.repository.finance.CashAccountRepository;
 import com.aquasuite.ims.repository.finance.PaymentInvoiceAllocationRepository;
 import com.aquasuite.ims.repository.finance.PaymentReceiptRefundSettlementRepository;
 import com.aquasuite.ims.repository.finance.PaymentVoucherRepository;
-import com.aquasuite.ims.repository.finance.SupplierInvoiceRepository;
 import com.aquasuite.ims.repository.finance.TransactionRepository;
-import com.aquasuite.ims.repository.inventory.SupplierRepository;
 import com.aquasuite.ims.repository.sales.EInvoiceIntegrationLogRepository;
 import com.aquasuite.ims.repository.sales.OrderRepository;
 import com.aquasuite.ims.repository.sales.SalesInvoiceRepository;
@@ -80,14 +73,12 @@ class AccountingDashboardServiceImplTest {
 
     @Mock private CashAccountRepository cashAccountRepository;
     @Mock private PaymentVoucherRepository paymentVoucherRepository;
-    @Mock private SupplierInvoiceRepository supplierInvoiceRepository;
     @Mock private TransactionRepository transactionRepository;
     @Mock private PaymentInvoiceAllocationRepository paymentInvoiceAllocationRepository;
     @Mock private PaymentReceiptRefundSettlementRepository paymentReceiptRefundSettlementRepository;
     @Mock private SalesInvoiceRepository salesInvoiceRepository;
     @Mock private EInvoiceIntegrationLogRepository eInvoiceIntegrationLogRepository;
     @Mock private CustomerRepository customerRepository;
-    @Mock private SupplierRepository supplierRepository;
     @Mock private OrderRepository orderRepository;
     @Mock private FinancialReportService financialReportService;
 
@@ -151,58 +142,12 @@ class AccountingDashboardServiceImplTest {
                         .build()))
                 .build());
 
-        when(financialReportService.getDebtAgingReport("AP", today)).thenReturn(DebtAgingReportResponse.builder()
-                .agingType("AP")
-                .asOfDate(today)
-                .totalPartners(2)
-                .totalOpenInvoices(2)
-                .totalCurrentAmount(new BigDecimal("17000000"))
-                .totalOverdue1To30(new BigDecimal("8000000"))
-                .totalOverdue31To60(BigDecimal.ZERO)
-                .totalOverdue61To90(BigDecimal.ZERO)
-                .totalOverdueOver90(BigDecimal.ZERO)
-                .grandTotalRemaining(new BigDecimal("25000000"))
-                .rows(List.of())
-                .build());
-
         when(financialReportService.getPnlReport(from, today)).thenReturn(PnlReportResponse.builder()
                 .grossRevenue(new BigDecimal("100000000"))
                 .netRevenue(new BigDecimal("95000000"))
                 .operatingExpenses(new BigDecimal("20000000"))
                 .operatingProfit(new BigDecimal("30000000"))
                 .build());
-
-        SupplierInvoice dueSoonInv = SupplierInvoice.builder()
-                .supplierInvoiceId(UUID.randomUUID())
-                .supplierId(UUID.randomUUID())
-                .systemInvoiceCode("HDNCC-01")
-                .supplierInvoiceNo("INV-01")
-                .dueDate(today.plusDays(3))
-                .totalAmount(new BigDecimal("5000000"))
-                .paidAmount(BigDecimal.ZERO)
-                .matchingStatus(ThreeWayMatchStatus.MATCHED)
-                .paymentStatus(SupplierInvoicePaymentStatus.UNPAID)
-                .status(SupplierInvoiceStatus.CONFIRMED)
-                .build();
-        SupplierInvoice overdueInv = SupplierInvoice.builder()
-                .supplierInvoiceId(UUID.randomUUID())
-                .supplierId(UUID.randomUUID())
-                .systemInvoiceCode("HDNCC-02")
-                .supplierInvoiceNo("INV-02")
-                .dueDate(today.minusDays(5))
-                .totalAmount(new BigDecimal("8000000"))
-                .paidAmount(BigDecimal.ZERO)
-                .matchingStatus(ThreeWayMatchStatus.MISMATCHED)
-                .discrepancyApproved(false)
-                .paymentStatus(SupplierInvoicePaymentStatus.UNPAID)
-                .status(SupplierInvoiceStatus.CONFIRMED)
-                .build();
-
-        when(supplierInvoiceRepository.findByStatusAndPaymentStatusNotOrderByDueDateAscInvoiceDateAsc(
-                SupplierInvoiceStatus.CONFIRMED, SupplierInvoicePaymentStatus.PAID))
-                .thenReturn(List.of(dueSoonInv, overdueInv));
-        when(supplierInvoiceRepository.findAll(any(Specification.class)))
-                .thenReturn(List.of(overdueInv));
 
         UUID orderId = UUID.randomUUID();
         Transaction verifiedReceiptToday = Transaction.builder()
@@ -324,9 +269,6 @@ class AccountingDashboardServiceImplTest {
 
         assertEquals(new BigDecimal("40000000"), res.totalReceivablesAr());
         assertEquals(new BigDecimal("12000000"), res.overdueReceivablesAr());
-        assertEquals(new BigDecimal("25000000"), res.totalPayablesAp());
-        assertEquals(new BigDecimal("8000000"), res.overduePayablesAp());
-        assertEquals(new BigDecimal("5000000"), res.dueSoonPayablesAp());
 
         assertEquals(new BigDecimal("100000000"), res.periodGrossRevenue());
         assertEquals(new BigDecimal("95000000"), res.periodNetRevenue());
@@ -340,22 +282,17 @@ class AccountingDashboardServiceImplTest {
         assertEquals(1L, res.unreconciledBankTransferCount());
         assertEquals(1L, res.unallocatedReceiptCount());
         assertEquals(2L, res.pendingVoucherApprovalCount());
-        assertEquals(1L, res.mismatchedSupplierInvoiceCount());
         assertEquals(1L, res.pendingRefundCount());
 
         Map<String, SmartAccountingAlertItem> alertsByCode = res.alerts().stream()
                 .collect(Collectors.toMap(SmartAccountingAlertItem::alertCode, Function.identity()));
         assertTrue(alertsByCode.containsKey("LOW_CASH_BALANCE"));
-        assertTrue(alertsByCode.containsKey("OVERDUE_AP"));
-        assertTrue(alertsByCode.containsKey("THREE_WAY_MISMATCH"));
         assertTrue(alertsByCode.containsKey("OWNER_APPROVAL_VOUCHERS"));
         assertTrue(alertsByCode.containsKey("PENDING_CUSTOMER_REFUND"));
-        assertTrue(alertsByCode.containsKey("DUE_SOON_AP"));
         assertTrue(alertsByCode.containsKey("OVERDUE_AR"));
         assertTrue(alertsByCode.containsKey("UNRECONCILED_BANK_TRANSFER"));
         assertTrue(alertsByCode.containsKey("UNALLOCATED_RECEIPTS"));
         assertTrue(alertsByCode.containsKey("EINVOICE_ATTENTION"));
-        assertEquals("/app/accounts-payable", alertsByCode.get("THREE_WAY_MISMATCH").targetRoute());
     }
 
     @Test
@@ -502,7 +439,7 @@ class AccountingDashboardServiceImplTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void getTaskCenter_buildsAllSevenBucketsWithExactRoutesAndPriorities() {
+    void getTaskCenter_buildsAllFiveBucketsWithExactRoutesAndPriorities() {
         LocalDate today = LocalDate.now(VN_ZONE);
         OffsetDateTime nowDt = OffsetDateTime.now(VN_ZONE);
         UUID supplierId = UUID.randomUUID();
@@ -607,28 +544,7 @@ class AccountingDashboardServiceImplTest {
         when(paymentReceiptRefundSettlementRepository.findByReceiptTransactionIdIn(anyCollection()))
                 .thenReturn(List.of());
 
-        // 4 & 5: Mismatched invoice + Overdue AP invoice
-        SupplierInvoice mismatchedInv = SupplierInvoice.builder()
-                .supplierInvoiceId(UUID.randomUUID())
-                .systemInvoiceCode("HDNCC-10")
-                .supplierInvoiceNo("00010")
-                .supplierId(supplierId)
-                .totalAmount(new BigDecimal("12000000"))
-                .paidAmount(BigDecimal.ZERO)
-                .dueDate(today.minusDays(2))
-                .matchingStatus(ThreeWayMatchStatus.MISMATCHED)
-                .discrepancyApproved(false)
-                .paymentStatus(SupplierInvoicePaymentStatus.UNPAID)
-                .status(SupplierInvoiceStatus.CONFIRMED)
-                .createdAt(nowDt)
-                .build();
-        when(supplierInvoiceRepository.findAll(any(Specification.class)))
-                .thenReturn(List.of(mismatchedInv));
-        when(supplierInvoiceRepository.findByStatusAndPaymentStatusNotOrderByDueDateAscInvoiceDateAsc(
-                SupplierInvoiceStatus.CONFIRMED, SupplierInvoicePaymentStatus.PAID))
-                .thenReturn(List.of(mismatchedInv));
-
-        // 7b: Issued SalesInvoice without providerInvoiceId
+        // 5b: Issued SalesInvoice without providerInvoiceId
         SalesInvoice pendingEInvoice = SalesInvoice.builder()
                 .invoiceId(UUID.randomUUID())
                 .invoiceCode("INV-2026-001")
@@ -641,8 +557,6 @@ class AccountingDashboardServiceImplTest {
         when(salesInvoiceRepository.findAll(any(Specification.class)))
                 .thenReturn(List.of(pendingEInvoice));
 
-        lenient().when(supplierRepository.findAllById(anyCollection())).thenReturn(List.of(
-                Supplier.builder().supplierId(supplierId).supplierName("NCC Bơm Nước").build()));
         lenient().when(customerRepository.findAllById(anyCollection())).thenReturn(List.of(
                 Customer.builder().customerId(customerId).customerName("Công ty Thủy Sản X").build()));
         lenient().when(orderRepository.findAllById(anyCollection())).thenReturn(List.of(
@@ -651,10 +565,10 @@ class AccountingDashboardServiceImplTest {
         AccountingTaskCenterResponse res = service.getTaskCenter();
 
         assertNotNull(res.generatedAt());
-        assertEquals(7, res.buckets().size());
-        assertEquals(9L, res.totalPendingTasks());
-        // High priority items: pendingLarge (1) + pendingRefund (1) + mismatchedInv (1) + overdueInv (1) + pendingBankTransfer (1) = 5
-        assertEquals(5L, res.highPriorityCount());
+        assertEquals(5, res.buckets().size());
+        assertEquals(7L, res.totalPendingTasks());
+        // High priority items: pendingLarge (1) + pendingRefund (1) + pendingBankTransfer (1) = 3
+        assertEquals(3L, res.highPriorityCount());
 
         Map<String, AccountingTaskBucketResponse> bucketsByCode = res.buckets().stream()
                 .collect(Collectors.toMap(AccountingTaskBucketResponse::bucketCode, Function.identity()));
@@ -668,13 +582,10 @@ class AccountingDashboardServiceImplTest {
 
         assertEquals(1L, bucketsByCode.get("APPROVED_VOUCHER_AWAITING_PAY").totalCount());
         assertEquals(1L, bucketsByCode.get("CUSTOMER_REFUND_PENDING").totalCount());
-        assertEquals(1L, bucketsByCode.get("THREE_WAY_MISMATCH").totalCount());
-        assertEquals(1L, bucketsByCode.get("AP_DUE_OR_OVERDUE").totalCount());
         assertEquals(1L, bucketsByCode.get("BANK_TRANSFER_VERIFICATION").totalCount());
         assertEquals(2L, bucketsByCode.get("UNALLOCATED_RECEIPTS_AND_EINVOICE").totalCount());
 
         assertEquals("/app/payment-vouchers", bucketsByCode.get("PENDING_VOUCHER_APPROVAL").targetRoute());
-        assertEquals("/app/accounts-payable", bucketsByCode.get("THREE_WAY_MISMATCH").targetRoute());
         assertEquals("/app/payment-verifications", bucketsByCode.get("BANK_TRANSFER_VERIFICATION").targetRoute());
     }
 }

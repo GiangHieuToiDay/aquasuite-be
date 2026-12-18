@@ -106,9 +106,16 @@ public class PaymentAllocationServiceImpl implements PaymentAllocationService {
                 receiptId, PaymentAllocationStatus.ACTIVE);
         BigDecimal allocated = sum(active, PaymentInvoiceAllocation::getAllocatedAmount);
         List<SalesInvoiceDebtDto> invoices = salesReceivableApi.findElectronicallyIntegratedInvoicesByOrderId(order.orderId());
-        Map<UUID, BigDecimal> paidByInvoice = currentInvoicePaid(invoices);
-        List<PaymentAllocationTargetResponse> targets = invoices.stream()
-                .map(invoice -> targetResponse(invoice, paidByInvoice.getOrDefault(invoice.invoiceId(), ZERO)))
+        Map<UUID, BigDecimal> effectiveTotals = resolveEffectiveTotals(invoices);
+        List<SalesInvoiceDebtDto> activeInvoices = invoices.stream()
+                .filter(invoice -> effectiveTotals.containsKey(invoice.invoiceId()))
+                .toList();
+        Map<UUID, BigDecimal> paidByInvoice = currentInvoicePaid(activeInvoices);
+        List<PaymentAllocationTargetResponse> targets = activeInvoices.stream()
+                .map(invoice -> targetResponse(
+                        invoice,
+                        effectiveTotals.getOrDefault(invoice.invoiceId(), amount(invoice.totalAmount())),
+                        paidByInvoice.getOrDefault(invoice.invoiceId(), ZERO)))
                 .toList();
         return PaymentAllocationTargetsResponse.builder()
                 .receiptId(receipt.getTransactionId()).receiptCode(receipt.getTransactionCode())
@@ -169,6 +176,13 @@ public class PaymentAllocationServiceImpl implements PaymentAllocationService {
             throw new AppException(PaymentAllocationErrorCode.INVOICE_NOT_FOUND);
         }
         validateTargets(order, targets);
+        List<SalesInvoiceDebtDto> allOrderInvoices = salesReceivableApi
+                .findElectronicallyIntegratedInvoicesByOrderId(order.orderId());
+        Map<UUID, BigDecimal> effectiveTotals = resolveEffectiveTotals(
+                allOrderInvoices.isEmpty() ? targets : allOrderInvoices);
+        if (targets.stream().anyMatch(target -> !effectiveTotals.containsKey(target.invoiceId()))) {
+            throw new AppException(PaymentAllocationErrorCode.INVALID_ALLOCATION_TARGET);
+        }
 
         BigDecimal requested = sum(requestedByInvoice.values());
         List<PaymentInvoiceAllocation> currentReceiptAllocations = allocationRepository
@@ -181,7 +195,8 @@ public class PaymentAllocationServiceImpl implements PaymentAllocationService {
 
         Map<UUID, BigDecimal> paidByInvoice = currentInvoicePaid(targets);
         for (SalesInvoiceDebtDto invoice : targets) {
-            BigDecimal invoiceRemaining = positive(amount(invoice.totalAmount())
+            BigDecimal effectiveTotal = effectiveTotals.getOrDefault(invoice.invoiceId(), amount(invoice.totalAmount()));
+            BigDecimal invoiceRemaining = positive(effectiveTotal
                     .subtract(paidByInvoice.getOrDefault(invoice.invoiceId(), ZERO)));
             if (requestedByInvoice.get(invoice.invoiceId()).compareTo(invoiceRemaining) > 0) {
                 throw new AppException(PaymentAllocationErrorCode.INVOICE_BALANCE_EXCEEDED);
@@ -249,18 +264,30 @@ public class PaymentAllocationServiceImpl implements PaymentAllocationService {
         Map<UUID, SalesOrderPaymentInfoDto> lockedOrders = lockOrdersForModification(command);
         SalesOrderPaymentInfoDto sourceOrder = lockedOrders.get(command.sourceOrderId());
         SalesOrderPaymentInfoDto targetOrder = command.targetOrderId() == null ? null : lockedOrders.get(command.targetOrderId());
+        boolean sameOrder = targetOrder != null && Objects.equals(sourceOrder.orderId(), targetOrder.orderId());
         if (targetOrder == null) requireSourceInvoice(command, sourceOrder);
         if (targetOrder != null && !Objects.equals(sourceOrder.customerId(), targetOrder.customerId())) {
             throw new AppException(PaymentAllocationErrorCode.INVALID_REPLACEMENT_SETTLEMENT);
         }
 
         List<Transaction> receipts = lockVerifiedReceiptsForModification(sourceOrder);
-        List<PaymentInvoiceAllocation> sourceAllocations = allocationRepository
+        List<PaymentInvoiceAllocation> activeOrderAllocations = allocationRepository
                 .findByOrderIdAndAllocationStatus(sourceOrder.orderId(), PaymentAllocationStatus.ACTIVE);
+        List<PaymentInvoiceAllocation> sourceAllocations = sameOrder
+                ? activeOrderAllocations.stream()
+                        .filter(row -> Objects.equals(command.sourceInvoiceId(), row.getInvoiceId()))
+                        .toList()
+                : activeOrderAllocations;
 
         SalesInvoiceDebtDto targetInvoice = targetOrder == null ? null : requireReplacementTarget(command, targetOrder);
-        BigDecimal targetRemaining = targetInvoice == null ? ZERO : positive(amount(targetInvoice.totalAmount())
-                .subtract(currentInvoicePaid(List.of(targetInvoice)).getOrDefault(targetInvoice.invoiceId(), ZERO)));
+        BigDecimal targetEffectiveTotal = ZERO;
+        if (targetInvoice != null) {
+            List<SalesInvoiceDebtDto> targetOrderInvoices = salesReceivableApi
+                    .findElectronicallyIntegratedInvoicesByOrderId(targetOrder.orderId());
+            Map<UUID, BigDecimal> targetEffectiveTotals = resolveEffectiveTotals(targetOrderInvoices);
+            targetEffectiveTotal = targetEffectiveTotals.getOrDefault(
+                    targetInvoice.invoiceId(), amount(targetInvoice.totalAmount()));
+        }
         OffsetDateTime now = OffsetDateTime.now();
         String reason = command.reason().trim();
         for (PaymentInvoiceAllocation source : sourceAllocations) {
@@ -270,6 +297,8 @@ public class PaymentAllocationServiceImpl implements PaymentAllocationService {
             source.setReversalReason(reason);
         }
         if (!sourceAllocations.isEmpty()) allocationRepository.saveAllAndFlush(sourceAllocations);
+        BigDecimal targetRemaining = targetInvoice == null ? ZERO : positive(targetEffectiveTotal
+                .subtract(currentInvoicePaid(List.of(targetInvoice)).getOrDefault(targetInvoice.invoiceId(), ZERO)));
 
         List<PaymentInvoiceAllocation> repointed = new ArrayList<>();
         List<PaymentReceiptRefundSettlement> refunded = new ArrayList<>();
@@ -278,7 +307,9 @@ public class PaymentAllocationServiceImpl implements PaymentAllocationService {
             BigDecimal remainingActive = allocationRepository.findByTransactionIdAndAllocationStatus(
                     receipt.getTransactionId(), PaymentAllocationStatus.ACTIVE).stream()
                     .filter(row -> row.getAllocationStatus() == PaymentAllocationStatus.ACTIVE
-                            && !Objects.equals(sourceOrder.orderId(), row.getOrderId()))
+                            && (sameOrder
+                                    ? !Objects.equals(command.sourceInvoiceId(), row.getInvoiceId())
+                                    : !Objects.equals(sourceOrder.orderId(), row.getOrderId())))
                     .map(PaymentInvoiceAllocation::getAllocatedAmount)
                     .map(PaymentAllocationServiceImpl::amount)
                     .reduce(ZERO, BigDecimal::add);
@@ -344,9 +375,11 @@ public class PaymentAllocationServiceImpl implements PaymentAllocationService {
         if (command.targetInvoiceId() == null) {
             throw new AppException(PaymentAllocationErrorCode.INVALID_REPLACEMENT_SETTLEMENT);
         }
-        List<SalesInvoiceDebtDto> invoices = salesReceivableApi.findInvoicesByIds(List.of(
-                command.sourceInvoiceId(), command.targetInvoiceId()));
-        if (invoices.size() != 2) throw new AppException(PaymentAllocationErrorCode.INVOICE_NOT_FOUND);
+        List<UUID> requestedIds = Objects.equals(command.sourceInvoiceId(), command.targetInvoiceId())
+                ? List.of(command.sourceInvoiceId())
+                : List.of(command.sourceInvoiceId(), command.targetInvoiceId());
+        List<SalesInvoiceDebtDto> invoices = salesReceivableApi.findInvoicesByIds(requestedIds);
+        if (invoices.size() != requestedIds.size()) throw new AppException(PaymentAllocationErrorCode.INVOICE_NOT_FOUND);
         Map<UUID, SalesInvoiceDebtDto> indexed = invoices.stream().collect(Collectors.toMap(
                 SalesInvoiceDebtDto::invoiceId, Function.identity()));
         SalesInvoiceDebtDto source = indexed.get(command.sourceInvoiceId());
@@ -399,8 +432,12 @@ public class PaymentAllocationServiceImpl implements PaymentAllocationService {
     /** Applies one-stage receipts in full, or only the configured deposit portion for staged orders. */
     private void allocateAutomatically(SalesOrderPaymentInfoDto order, List<Transaction> receipts, UUID actorId) {
         if (receipts.isEmpty() || actorId == null) return;
-        List<SalesInvoiceDebtDto> invoices = salesReceivableApi
+        List<SalesInvoiceDebtDto> rawInvoices = salesReceivableApi
                 .findElectronicallyIntegratedInvoicesByOrderId(order.orderId());
+        Map<UUID, BigDecimal> effectiveTotals = resolveEffectiveTotals(rawInvoices);
+        List<SalesInvoiceDebtDto> invoices = rawInvoices.stream()
+                .filter(invoice -> effectiveTotals.containsKey(invoice.invoiceId()))
+                .toList();
         if (invoices.isEmpty()) return;
 
         Map<UUID, BigDecimal> paidByInvoice = currentInvoicePaid(invoices);
@@ -436,7 +473,8 @@ public class PaymentAllocationServiceImpl implements PaymentAllocationService {
             UUID requestId = UUID.randomUUID();
             List<PaymentInvoiceAllocation> rows = new ArrayList<>();
             for (SalesInvoiceDebtDto invoice : invoices) {
-                BigDecimal invoiceRemaining = positive(amount(invoice.totalAmount())
+                BigDecimal effectiveTotal = effectiveTotals.getOrDefault(invoice.invoiceId(), amount(invoice.totalAmount()));
+                BigDecimal invoiceRemaining = positive(effectiveTotal
                         .subtract(paidByInvoice.getOrDefault(invoice.invoiceId(), ZERO)));
                 if (invoiceRemaining.signum() <= 0 || remainingReceipt.signum() <= 0) continue;
                 BigDecimal allocated = remainingReceipt.min(invoiceRemaining);
@@ -587,12 +625,26 @@ public class PaymentAllocationServiceImpl implements PaymentAllocationService {
         return paid;
     }
 
-    private PaymentAllocationTargetResponse targetResponse(SalesInvoiceDebtDto invoice, BigDecimal paid) {
+    private Map<UUID, BigDecimal> resolveEffectiveTotals(Collection<SalesInvoiceDebtDto> invoices) {
+        if (invoices == null || invoices.isEmpty()) {
+            return Map.of();
+        }
+        List<ActiveInvoiceDebtResolver.Entry> entries = invoices.stream()
+                .map(inv -> new ActiveInvoiceDebtResolver.Entry(
+                        inv.invoiceId(),
+                        inv.invoiceType(),
+                        inv.originalInvoiceId(),
+                        inv.totalAmount()))
+                .toList();
+        return ActiveInvoiceDebtResolver.resolveEffectiveTotals(entries);
+    }
+
+    private PaymentAllocationTargetResponse targetResponse(SalesInvoiceDebtDto invoice, BigDecimal effectiveTotal, BigDecimal paid) {
         return PaymentAllocationTargetResponse.builder().invoiceId(invoice.invoiceId()).invoiceCode(invoice.invoiceCode())
                 .invoiceSymbol(invoice.invoiceSymbol())
                 .issueDate(invoice.signedAt() != null ? invoice.signedAt() : invoice.issueDate()).dueDate(invoice.dueDate())
-                .totalAmount(amount(invoice.totalAmount())).verifiedPaidAmount(paid)
-                .outstandingAmount(positive(amount(invoice.totalAmount()).subtract(paid))).build();
+                .totalAmount(effectiveTotal).verifiedPaidAmount(paid)
+                .outstandingAmount(positive(effectiveTotal.subtract(paid))).build();
     }
 
     private PaymentAllocationReceiptResponse receiptQueueResponse(Transaction receipt) {

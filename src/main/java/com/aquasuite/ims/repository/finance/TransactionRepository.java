@@ -82,13 +82,19 @@ public interface TransactionRepository extends JpaRepository<Transaction, UUID>,
     Page<Transaction> findByOrderIdAndTransactionTypeIgnoreCaseAndPaymentMethodIgnoreCaseAndStatusIgnoreCase(
             UUID orderId, String transactionType, String paymentMethod, String status, Pageable pageable);
 
-    /** Verified order-level receipts with money still available for UC-63 allocation. */
+    /** Verified order-level receipts on non-cancelled orders with money still available for UC-63 allocation. */
     @Query(value = """
             select t from Transaction t
             where upper(t.transactionType) = 'RECEIPT'
               and upper(t.status) = 'VERIFIED'
               and t.orderId is not null
               and t.amount > 0
+              and not exists (select 1 from Order o
+                              where o.orderId = t.orderId
+                                and upper(o.orderStatus) = 'CANCELLED')
+              and not exists (select 1 from OrderModificationRequest m
+                              where m.orderId = t.orderId
+                                and m.requestStatus = com.aquasuite.ims.enums.sales.OrderModificationRequestStatus.PENDING_CANCEL)
               and t.amount > coalesce((select sum(a.allocatedAmount) from PaymentInvoiceAllocation a
                                        where a.transactionId = t.transactionId
                                          and a.allocationStatus = :activeStatus), 0)
@@ -102,6 +108,12 @@ public interface TransactionRepository extends JpaRepository<Transaction, UUID>,
               and upper(t.status) = 'VERIFIED'
               and t.orderId is not null
               and t.amount > 0
+              and not exists (select 1 from Order o
+                              where o.orderId = t.orderId
+                                and upper(o.orderStatus) = 'CANCELLED')
+              and not exists (select 1 from OrderModificationRequest m
+                              where m.orderId = t.orderId
+                                and m.requestStatus = com.aquasuite.ims.enums.sales.OrderModificationRequestStatus.PENDING_CANCEL)
               and t.amount > coalesce((select sum(a.allocatedAmount) from PaymentInvoiceAllocation a
                                        where a.transactionId = t.transactionId
                                          and a.allocationStatus = :activeStatus), 0)
@@ -161,8 +173,20 @@ public interface TransactionRepository extends JpaRepository<Transaction, UUID>,
 
 
 
-    @Query("select coalesce(sum(transaction.amount), 0) from Transaction transaction "
-            + "where transaction.orderId = :orderId and upper(transaction.status) = 'VERIFIED'")
+    @Query("""
+            select coalesce(sum(
+                case
+                    when upper(transaction.transactionType) = 'RECEIPT' then transaction.amount
+                    when upper(transaction.transactionType) = 'EXPENSE'
+                         and upper(coalesce(transaction.category, '')) = 'CUSTOMER_REFUND'
+                         then -transaction.amount
+                    else 0
+                end
+            ), 0)
+            from Transaction transaction
+            where transaction.orderId = :orderId
+              and upper(transaction.status) = 'VERIFIED'
+            """)
     BigDecimal sumVerifiedAmountByOrderId(@Param("orderId") UUID orderId);
 }
 

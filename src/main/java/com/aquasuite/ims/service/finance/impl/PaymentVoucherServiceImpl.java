@@ -7,7 +7,6 @@ import com.aquasuite.ims.dto.finance.request.CreatePaymentVoucherRequest;
 import com.aquasuite.ims.dto.finance.request.UpdateCashAccountRequest;
 import com.aquasuite.ims.dto.finance.request.UpdatePaymentVoucherRequest;
 import com.aquasuite.ims.dto.finance.request.VoucherActionReasonRequest;
-import com.aquasuite.ims.dto.finance.request.VoucherSupplierAllocationItemRequest;
 import com.aquasuite.ims.dto.finance.response.CashAccountLedgerResponse;
 import com.aquasuite.ims.dto.finance.response.CashAccountResponse;
 import com.aquasuite.ims.dto.finance.response.CashLedgerEntryResponse;
@@ -16,13 +15,10 @@ import com.aquasuite.ims.dto.finance.response.PaymentVoucherDetailResponse.Offic
 import com.aquasuite.ims.dto.finance.response.PaymentVoucherListItemResponse;
 import com.aquasuite.ims.dto.finance.response.PaymentVoucherStatsResponse;
 import com.aquasuite.ims.dto.finance.response.RefundCandidateResponse;
-import com.aquasuite.ims.dto.finance.response.VoucherAllocationLineResponse;
 import com.aquasuite.ims.dto.iam.response.UserSummaryDto;
 import com.aquasuite.ims.entity.crm.Customer;
 import com.aquasuite.ims.entity.finance.CashAccount;
 import com.aquasuite.ims.entity.finance.PaymentVoucher;
-import com.aquasuite.ims.entity.finance.SupplierInvoice;
-import com.aquasuite.ims.entity.finance.SupplierPaymentAllocation;
 import com.aquasuite.ims.entity.finance.Transaction;
 import com.aquasuite.ims.entity.inventory.Supplier;
 import com.aquasuite.ims.entity.sales.Order;
@@ -31,19 +27,13 @@ import com.aquasuite.ims.enums.finance.CashAccountType;
 import com.aquasuite.ims.enums.finance.PayeeType;
 import com.aquasuite.ims.enums.finance.PaymentVoucherCategory;
 import com.aquasuite.ims.enums.finance.PaymentVoucherStatus;
-import com.aquasuite.ims.enums.finance.SupplierAllocationStatus;
-import com.aquasuite.ims.enums.finance.SupplierInvoicePaymentStatus;
-import com.aquasuite.ims.enums.finance.SupplierInvoiceStatus;
-import com.aquasuite.ims.enums.finance.ThreeWayMatchStatus;
 import com.aquasuite.ims.enums.finance.VoucherPaymentMethod;
 import com.aquasuite.ims.exception.AppException;
-import com.aquasuite.ims.exception.finance.AccountsPayableErrorCode;
+import com.aquasuite.ims.exception.CommonErrorCode;
 import com.aquasuite.ims.exception.finance.PaymentVoucherErrorCode;
 import com.aquasuite.ims.repository.crm.CustomerRepository;
 import com.aquasuite.ims.repository.finance.CashAccountRepository;
 import com.aquasuite.ims.repository.finance.PaymentVoucherRepository;
-import com.aquasuite.ims.repository.finance.SupplierInvoiceRepository;
-import com.aquasuite.ims.repository.finance.SupplierPaymentAllocationRepository;
 import com.aquasuite.ims.repository.finance.TransactionRepository;
 import com.aquasuite.ims.repository.inventory.SupplierRepository;
 import com.aquasuite.ims.repository.sales.OrderRepository;
@@ -93,7 +83,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
     private static final String DEFAULT_VOUCHER_BOOK = "SQ-2026";
     private static final String PAYER_COMPANY_NAME = StoreDocumentProfile.STORE_NAME;
     private static final String CIRCULAR_REFERENCE =
-            "Ban hành kèm theo Thông tư số 99/2025/TT-BTC ngày 27/10/2025 của Bộ Tài chính (tham chiếu TT 133/2016/TT-BTC)";
+            "Ban hành theo Thông tư số 133/2016/TT-BTC ngày 26/08/2016 của Bộ Tài chính";
     private static final ZoneId VIETNAM_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final DateTimeFormatter CODE_MONTH_FORMAT = DateTimeFormatter.ofPattern("yyyyMM");
     private static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
@@ -103,8 +93,6 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
 
     private final CashAccountRepository cashAccountRepository;
     private final PaymentVoucherRepository paymentVoucherRepository;
-    private final SupplierInvoiceRepository supplierInvoiceRepository;
-    private final SupplierPaymentAllocationRepository supplierPaymentAllocationRepository;
     private final TransactionRepository transactionRepository;
     private final PaymentSettlementServiceImpl paymentSettlementService;
     private final IamQueryService iamQueryService;
@@ -611,8 +599,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 request.getPaymentMethod(),
                 request.getIsPnlCounted(),
                 request.getAmount(),
-                request.getPaymentDiscountAmount(),
-                request.getSupplierAllocations());
+                request.getPaymentDiscountAmount());
 
         LocalDate voucherDate = request.getVoucherDate() != null ? request.getVoucherDate() : LocalDate.now();
         boolean submitNow = Boolean.TRUE.equals(request.getSubmitImmediately());
@@ -654,7 +641,6 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 .build();
 
         PaymentVoucher saved = paymentVoucherRepository.saveAndFlush(voucher);
-        persistSupplierAllocations(saved.getVoucherId(), request.getVoucherCategory(), request.getSupplierAllocations(), now);
         return buildDetailResponse(saved);
     }
 
@@ -683,8 +669,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 request.getPaymentMethod(),
                 request.getIsPnlCounted(),
                 request.getAmount(),
-                request.getPaymentDiscountAmount(),
-                request.getSupplierAllocations());
+                request.getPaymentDiscountAmount());
 
         if (trimToNull(request.getVoucherBook()) != null) {
             voucher.setVoucherBook(request.getVoucherBook().trim());
@@ -717,15 +702,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
         voucher.setAttachedDocRefs(trimToNull(request.getAttachedDocRefs()));
         voucher.setRequiresOwnerApproval(request.getAmount().compareTo(OWNER_APPROVAL_THRESHOLD) > 0);
 
-        List<SupplierPaymentAllocation> existingAllocs = supplierPaymentAllocationRepository
-                .findByVoucherIdAndStatus(voucherId, SupplierAllocationStatus.ACTIVE);
-        if (!existingAllocs.isEmpty()) {
-            supplierPaymentAllocationRepository.deleteAll(existingAllocs);
-            supplierPaymentAllocationRepository.flush();
-        }
         PaymentVoucher saved = paymentVoucherRepository.saveAndFlush(voucher);
-        persistSupplierAllocations(
-                voucherId, request.getVoucherCategory(), request.getSupplierAllocations(), OffsetDateTime.now());
         return buildDetailResponse(saved);
     }
 
@@ -739,6 +716,18 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
         }
         voucher.setStatus(PaymentVoucherStatus.PENDING_APPROVAL);
         voucher.setSubmittedAt(OffsetDateTime.now());
+        return buildDetailResponse(paymentVoucherRepository.saveAndFlush(voucher));
+    }
+
+    @Override
+    @Transactional
+    public PaymentVoucherDetailResponse cancelDraftVoucher(UUID voucherId) {
+        PaymentVoucher voucher = paymentVoucherRepository.findByIdForUpdate(voucherId)
+                .orElseThrow(() -> new AppException(PaymentVoucherErrorCode.VOUCHER_NOT_FOUND));
+        if (voucher.getStatus() != PaymentVoucherStatus.DRAFT) {
+            throw new AppException(PaymentVoucherErrorCode.INVALID_VOUCHER_STATUS, voucher.getStatus().name());
+        }
+        voucher.setStatus(PaymentVoucherStatus.CANCELLED);
         return buildDetailResponse(paymentVoucherRepository.saveAndFlush(voucher));
     }
 
@@ -789,16 +778,6 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
 
         UUID actorId = Objects.requireNonNull(iamQueryService.getCurrentUserId(), "Authenticated actor required");
         OffsetDateTime now = OffsetDateTime.now();
-
-        List<SupplierPaymentAllocation> activeAllocs = supplierPaymentAllocationRepository
-                .findByVoucherIdAndStatus(voucherId, SupplierAllocationStatus.ACTIVE);
-        if (!activeAllocs.isEmpty()) {
-            for (SupplierPaymentAllocation alloc : activeAllocs) {
-                alloc.setStatus(SupplierAllocationStatus.REVERSED);
-                alloc.setReversedAt(now);
-            }
-            supplierPaymentAllocationRepository.saveAll(activeAllocs);
-        }
 
         voucher.setStatus(PaymentVoucherStatus.REJECTED);
         voucher.setRejectionReason(request.getReason().trim());
@@ -863,30 +842,6 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
             voucher.setVoucherCode(generateUniqueVoucherCode("PC", paidDate));
         }
 
-        if (voucher.getVoucherCategory() == PaymentVoucherCategory.SUPPLIER_PAYMENT) {
-            List<SupplierPaymentAllocation> allocations = supplierPaymentAllocationRepository
-                    .findByVoucherIdAndStatus(voucherId, SupplierAllocationStatus.ACTIVE).stream()
-                    .sorted(Comparator.comparing(SupplierPaymentAllocation::getSupplierInvoiceId))
-                    .toList();
-            for (SupplierPaymentAllocation alloc : allocations) {
-                SupplierInvoice invoice = supplierInvoiceRepository.findByIdForUpdate(alloc.getSupplierInvoiceId())
-                        .orElseThrow(() -> new AppException(AccountsPayableErrorCode.SUPPLIER_INVOICE_NOT_FOUND));
-                validateInvoicePayable(invoice, voucher.getSupplierId());
-                BigDecimal settlement = nonNullZero(alloc.getAllocatedAmount())
-                        .add(nonNullZero(alloc.getDiscountAmount()));
-                BigDecimal newPaid = nonNullZero(invoice.getPaidAmount()).add(settlement);
-                BigDecimal total = nonNullZero(invoice.getTotalAmount());
-                if (newPaid.compareTo(total) > 0) {
-                    throw new AppException(AccountsPayableErrorCode.ALLOCATION_EXCEEDS_REMAINING_DEBT);
-                }
-                invoice.setPaidAmount(newPaid);
-                invoice.setPaymentStatus(newPaid.compareTo(total) >= 0
-                        ? SupplierInvoicePaymentStatus.PAID
-                        : SupplierInvoicePaymentStatus.PARTIALLY_PAID);
-                supplierInvoiceRepository.save(invoice);
-            }
-        }
-
         if (voucher.getVoucherCategory() == PaymentVoucherCategory.CUSTOMER_REFUND
                 && voucher.getLinkedRefundTransactionId() != null) {
             paymentSettlementService.confirmCustomerRefundPaid(
@@ -944,36 +899,6 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
         cashAccount.setCurrentBalance(nonNullZero(cashAccount.getCurrentBalance()).add(amount));
         cashAccountRepository.save(cashAccount);
 
-        if (voucher.getVoucherCategory() == PaymentVoucherCategory.SUPPLIER_PAYMENT) {
-            List<SupplierPaymentAllocation> allocations = supplierPaymentAllocationRepository
-                    .findByVoucherIdAndStatus(voucherId, SupplierAllocationStatus.ACTIVE).stream()
-                    .sorted(Comparator.comparing(SupplierPaymentAllocation::getSupplierInvoiceId))
-                    .toList();
-            for (SupplierPaymentAllocation alloc : allocations) {
-                SupplierInvoice invoice = supplierInvoiceRepository.findByIdForUpdate(alloc.getSupplierInvoiceId())
-                        .orElseThrow(() -> new AppException(AccountsPayableErrorCode.SUPPLIER_INVOICE_NOT_FOUND));
-                BigDecimal settlement = nonNullZero(alloc.getAllocatedAmount())
-                        .add(nonNullZero(alloc.getDiscountAmount()));
-                BigDecimal newPaid = nonNullZero(invoice.getPaidAmount()).subtract(settlement).max(BigDecimal.ZERO);
-                BigDecimal total = nonNullZero(invoice.getTotalAmount());
-                invoice.setPaidAmount(newPaid);
-                if (newPaid.signum() == 0) {
-                    invoice.setPaymentStatus(SupplierInvoicePaymentStatus.UNPAID);
-                } else if (newPaid.compareTo(total) < 0) {
-                    invoice.setPaymentStatus(SupplierInvoicePaymentStatus.PARTIALLY_PAID);
-                } else {
-                    invoice.setPaymentStatus(SupplierInvoicePaymentStatus.PAID);
-                }
-                supplierInvoiceRepository.save(invoice);
-
-                alloc.setStatus(SupplierAllocationStatus.REVERSED);
-                alloc.setReversedAt(now);
-            }
-            if (!allocations.isEmpty()) {
-                supplierPaymentAllocationRepository.saveAll(allocations);
-            }
-        }
-
         if (voucher.getVoucherCategory() == PaymentVoucherCategory.CUSTOMER_REFUND
                 && voucher.getLinkedRefundTransactionId() != null) {
             paymentSettlementService.reverseCustomerRefundPaid(
@@ -1001,8 +926,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
             VoucherPaymentMethod paymentMethod,
             Boolean requestedPnlCounted,
             BigDecimal amount,
-            BigDecimal requestedDiscount,
-            List<VoucherSupplierAllocationItemRequest> supplierAllocations) {
+            BigDecimal requestedDiscount) {
 
         CashAccount sourceAccount = cashAccountRepository.findById(cashAccountId)
                 .orElseThrow(() -> new AppException(PaymentVoucherErrorCode.CASH_ACCOUNT_NOT_FOUND));
@@ -1024,46 +948,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 debitAccount = "331";
                 isPnlCounted = false;
                 if (resolvedSupplierId != null && !supplierRepository.existsById(resolvedSupplierId)) {
-                    throw new AppException(AccountsPayableErrorCode.SUPPLIER_NOT_FOUND);
-                }
-                if (supplierAllocations != null && !supplierAllocations.isEmpty()) {
-                    Set<UUID> seenInvoiceIds = new HashSet<>();
-                    BigDecimal totalAllocated = BigDecimal.ZERO;
-                    BigDecimal totalLineDiscount = BigDecimal.ZERO;
-                    for (VoucherSupplierAllocationItemRequest item : supplierAllocations) {
-                        if (!seenInvoiceIds.add(item.getSupplierInvoiceId())) {
-                            throw new AppException(
-                                    PaymentVoucherErrorCode.INVALID_SUPPLIER_ALLOCATION,
-                                    "Trùng hóa đơn nhà cung cấp trong danh sách phân bổ");
-                        }
-                        SupplierInvoice invoice = supplierInvoiceRepository.findById(item.getSupplierInvoiceId())
-                                .orElseThrow(() -> new AppException(AccountsPayableErrorCode.SUPPLIER_INVOICE_NOT_FOUND));
-                        if (resolvedSupplierId == null) {
-                            resolvedSupplierId = invoice.getSupplierId();
-                        }
-                        validateInvoicePayable(invoice, resolvedSupplierId);
-
-                        BigDecimal itemAllocated = nonNullZero(item.getAllocatedAmount());
-                        BigDecimal itemDiscount = nonNullZero(item.getDiscountAmount());
-                        BigDecimal settlement = itemAllocated.add(itemDiscount);
-                        if (settlement.compareTo(invoice.getRemainingAmount()) > 0) {
-                            throw new AppException(AccountsPayableErrorCode.ALLOCATION_EXCEEDS_REMAINING_DEBT);
-                        }
-                        totalAllocated = totalAllocated.add(itemAllocated);
-                        totalLineDiscount = totalLineDiscount.add(itemDiscount);
-                    }
-                    if (totalAllocated.compareTo(amount) > 0) {
-                        throw new AppException(
-                                PaymentVoucherErrorCode.INVALID_SUPPLIER_ALLOCATION,
-                                "Tổng tiền phân bổ hóa đơn vượt quá số tiền phiếu chi");
-                    }
-                    if (requestedDiscount == null) {
-                        effectiveDiscount = totalLineDiscount;
-                    } else if (totalLineDiscount.compareTo(requestedDiscount) > 0) {
-                        throw new AppException(
-                                PaymentVoucherErrorCode.INVALID_SUPPLIER_ALLOCATION,
-                                "Tổng chiết khấu phân bổ vượt quá chiết khấu thanh toán trên phiếu chi");
-                    }
+                    throw new AppException(CommonErrorCode.RESOURCE_NOT_FOUND, "Không tìm thấy nhà cung cấp");
                 }
             }
             case CUSTOMER_REFUND -> {
@@ -1136,45 +1021,6 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
             throw new AppException(PaymentVoucherErrorCode.CASH_ACCOUNT_INACTIVE);
         }
         return account;
-    }
-
-    private void validateInvoicePayable(SupplierInvoice invoice, UUID supplierId) {
-        if (invoice.getStatus() != SupplierInvoiceStatus.CONFIRMED
-                || invoice.getPaymentStatus() == SupplierInvoicePaymentStatus.PAID) {
-            throw new AppException(AccountsPayableErrorCode.INVOICE_ALREADY_PAID_OR_VOIDED);
-        }
-        if (supplierId != null && !supplierId.equals(invoice.getSupplierId())) {
-            throw new AppException(
-                    PaymentVoucherErrorCode.INVALID_SUPPLIER_ALLOCATION,
-                    "Hóa đơn " + invoice.getSystemInvoiceCode() + " không thuộc nhà cung cấp đã chọn");
-        }
-        if ((invoice.getMatchingStatus() == ThreeWayMatchStatus.MISMATCHED
-                || invoice.getMatchingStatus() == ThreeWayMatchStatus.PENDING_REVIEW)
-                && !Boolean.TRUE.equals(invoice.getDiscrepancyApproved())) {
-            throw new AppException(AccountsPayableErrorCode.PAYMENT_BLOCKED_BY_THREE_WAY_MISMATCH);
-        }
-    }
-
-    private void persistSupplierAllocations(
-            UUID voucherId,
-            PaymentVoucherCategory category,
-            List<VoucherSupplierAllocationItemRequest> items,
-            OffsetDateTime now) {
-        if (category != PaymentVoucherCategory.SUPPLIER_PAYMENT || items == null || items.isEmpty()) {
-            return;
-        }
-        List<SupplierPaymentAllocation> rows = items.stream()
-                .map(item -> SupplierPaymentAllocation.builder()
-                        .allocationId(UUID.randomUUID())
-                        .voucherId(voucherId)
-                        .supplierInvoiceId(item.getSupplierInvoiceId())
-                        .allocatedAmount(item.getAllocatedAmount())
-                        .discountAmount(nonNullZero(item.getDiscountAmount()))
-                        .status(SupplierAllocationStatus.ACTIVE)
-                        .createdAt(now)
-                        .build())
-                .toList();
-        supplierPaymentAllocationRepository.saveAllAndFlush(rows);
     }
 
     private void clearDefaultForType(CashAccountType accountType, UUID exceptId) {
@@ -1299,14 +1145,6 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 ? lookups.cashAccounts().get(v.getTargetCashAccountId())
                 : null;
 
-        List<SupplierPaymentAllocation> allocations = supplierPaymentAllocationRepository
-                .findByVoucherIdAndStatus(v.getVoucherId(), SupplierAllocationStatus.ACTIVE);
-        if (allocations.isEmpty() && v.getStatus() == PaymentVoucherStatus.VOIDED) {
-            allocations = supplierPaymentAllocationRepository
-                    .findByVoucherIdAndStatus(v.getVoucherId(), SupplierAllocationStatus.REVERSED);
-        }
-        List<VoucherAllocationLineResponse> allocationLines = mapAllocationLines(allocations);
-
         String amountInWords = VietnameseMoneyTextUtils.toVietnameseWords(v.getAmount());
         String primaryFormCode = resolvePrimaryFormCode(v);
         String primaryFormTitle = switch (primaryFormCode) {
@@ -1395,40 +1233,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 .createdAt(v.getCreatedAt())
                 .updatedAt(v.getUpdatedAt())
                 .officialForm(formMetadata)
-                .supplierAllocations(allocationLines)
                 .build();
-    }
-
-    private List<VoucherAllocationLineResponse> mapAllocationLines(List<SupplierPaymentAllocation> allocations) {
-        if (allocations == null || allocations.isEmpty()) {
-            return List.of();
-        }
-        Set<UUID> invoiceIds = allocations.stream()
-                .map(SupplierPaymentAllocation::getSupplierInvoiceId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        Map<UUID, SupplierInvoice> invoiceMap = invoiceIds.isEmpty()
-                ? Map.of()
-                : supplierInvoiceRepository.findAllById(invoiceIds).stream()
-                        .collect(Collectors.toMap(SupplierInvoice::getSupplierInvoiceId, Function.identity()));
-
-        return allocations.stream().map(alloc -> {
-            SupplierInvoice inv = invoiceMap.get(alloc.getSupplierInvoiceId());
-            return VoucherAllocationLineResponse.builder()
-                    .allocationId(alloc.getAllocationId())
-                    .supplierInvoiceId(alloc.getSupplierInvoiceId())
-                    .systemInvoiceCode(inv != null ? inv.getSystemInvoiceCode() : null)
-                    .supplierInvoiceNo(inv != null ? inv.getSupplierInvoiceNo() : null)
-                    .invoiceDate(inv != null ? inv.getInvoiceDate() : null)
-                    .dueDate(inv != null ? inv.getDueDate() : null)
-                    .invoiceTotalAmount(inv != null ? inv.getTotalAmount() : null)
-                    .allocatedAmount(alloc.getAllocatedAmount())
-                    .discountAmount(alloc.getDiscountAmount())
-                    .status(alloc.getStatus())
-                    .createdAt(alloc.getCreatedAt())
-                    .reversedAt(alloc.getReversedAt())
-                    .build();
-        }).toList();
     }
 
     private VoucherLookupBundle loadVoucherLookups(List<PaymentVoucher> vouchers) {

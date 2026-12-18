@@ -1,7 +1,6 @@
 package com.aquasuite.ims.service.finance;
 
 import com.aquasuite.ims.controller.finance.AccountingDashboardController;
-import com.aquasuite.ims.controller.finance.AccountsPayableController;
 import com.aquasuite.ims.controller.finance.CustomerDebtController;
 import com.aquasuite.ims.controller.finance.FinancialReportController;
 import com.aquasuite.ims.controller.finance.PaymentVoucherController;
@@ -10,23 +9,16 @@ import com.aquasuite.ims.dto.finance.command.PendingCustomerRefundCommand;
 import com.aquasuite.ims.dto.finance.request.ConfirmVoucherPaidRequest;
 import com.aquasuite.ims.dto.finance.request.CreatePaymentAllocationRequest;
 import com.aquasuite.ims.dto.finance.request.CreatePaymentVoucherRequest;
-import com.aquasuite.ims.dto.finance.request.CreateSupplierInvoiceRequest;
 import com.aquasuite.ims.dto.finance.request.PaymentAllocationLineRequest;
-import com.aquasuite.ims.dto.finance.request.ProposeSupplierPaymentVoucherRequest;
-import com.aquasuite.ims.dto.finance.request.ProposedInvoicePaymentLineRequest;
-import com.aquasuite.ims.dto.finance.request.SupplierInvoiceItemRequest;
 import com.aquasuite.ims.dto.finance.request.VoucherActionReasonRequest;
-import com.aquasuite.ims.dto.finance.request.VoucherSupplierAllocationItemRequest;
 import com.aquasuite.ims.dto.finance.response.AccountingDashboardOverviewResponse;
 import com.aquasuite.ims.dto.finance.response.PaymentAllocationTargetsResponse;
 import com.aquasuite.ims.dto.finance.response.PaymentVoucherDetailResponse;
 import com.aquasuite.ims.dto.finance.response.PaymentVoucherListItemResponse;
 import com.aquasuite.ims.dto.finance.response.PnlDrilldownItemResponse;
 import com.aquasuite.ims.dto.finance.response.PnlReportResponse;
-import com.aquasuite.ims.dto.finance.response.ProposedPaymentVoucherResponse;
 import com.aquasuite.ims.dto.finance.response.RefundCandidateResponse;
 import com.aquasuite.ims.dto.finance.response.RefundSettlementView;
-import com.aquasuite.ims.dto.finance.response.SupplierInvoiceDetailResponse;
 import com.aquasuite.ims.dto.iam.response.UserSummaryDto;
 import com.aquasuite.ims.dto.sales.request.IssueElectronicInvoiceRequest;
 import com.aquasuite.ims.dto.sales.response.EInvoiceComplianceHistoryResponse;
@@ -39,11 +31,6 @@ import com.aquasuite.ims.entity.finance.CashAccount;
 import com.aquasuite.ims.entity.finance.PaymentInvoiceAllocation;
 import com.aquasuite.ims.entity.finance.PaymentReceiptRefundSettlement;
 import com.aquasuite.ims.entity.finance.PaymentVoucher;
-import com.aquasuite.ims.entity.finance.SupplierFinanceProfile;
-import com.aquasuite.ims.entity.finance.SupplierInvoice;
-import com.aquasuite.ims.entity.finance.SupplierInvoiceGrnLink;
-import com.aquasuite.ims.entity.finance.SupplierInvoiceItem;
-import com.aquasuite.ims.entity.finance.SupplierPaymentAllocation;
 import com.aquasuite.ims.entity.finance.Transaction;
 import com.aquasuite.ims.entity.inventory.GoodsReceipt;
 import com.aquasuite.ims.entity.inventory.GoodsReceiptItem;
@@ -60,21 +47,15 @@ import com.aquasuite.ims.enums.catalog.VariantStatus;
 import com.aquasuite.ims.enums.crm.CustomerType;
 import com.aquasuite.ims.enums.finance.CashAccountStatus;
 import com.aquasuite.ims.enums.finance.CashAccountType;
-import com.aquasuite.ims.enums.finance.LineMatchStatus;
 import com.aquasuite.ims.enums.finance.PayeeType;
 import com.aquasuite.ims.enums.finance.PaymentAllocationStatus;
 import com.aquasuite.ims.enums.finance.PaymentVoucherCategory;
 import com.aquasuite.ims.enums.finance.PaymentVoucherStatus;
-import com.aquasuite.ims.enums.finance.SupplierAllocationStatus;
-import com.aquasuite.ims.enums.finance.SupplierInvoicePaymentStatus;
-import com.aquasuite.ims.enums.finance.SupplierInvoiceStatus;
-import com.aquasuite.ims.enums.finance.ThreeWayMatchStatus;
 import com.aquasuite.ims.enums.finance.VoucherPaymentMethod;
 import com.aquasuite.ims.enums.inventory.SupplierStatus;
 import com.aquasuite.ims.enums.purchasing.PurchaseOrderStatus;
 import com.aquasuite.ims.enums.sales.SalesInvoiceStatus;
 import com.aquasuite.ims.exception.AppException;
-import com.aquasuite.ims.exception.finance.AccountsPayableErrorCode;
 import com.aquasuite.ims.exception.finance.PaymentAllocationErrorCode;
 import com.aquasuite.ims.exception.finance.PaymentVoucherErrorCode;
 import com.aquasuite.ims.exception.sales.EInvoiceErrorCode;
@@ -91,11 +72,6 @@ import com.aquasuite.ims.repository.finance.CashAccountRepository;
 import com.aquasuite.ims.repository.finance.PaymentInvoiceAllocationRepository;
 import com.aquasuite.ims.repository.finance.PaymentReceiptRefundSettlementRepository;
 import com.aquasuite.ims.repository.finance.PaymentVoucherRepository;
-import com.aquasuite.ims.repository.finance.SupplierFinanceProfileRepository;
-import com.aquasuite.ims.repository.finance.SupplierInvoiceGrnLinkRepository;
-import com.aquasuite.ims.repository.finance.SupplierInvoiceItemRepository;
-import com.aquasuite.ims.repository.finance.SupplierInvoiceRepository;
-import com.aquasuite.ims.repository.finance.SupplierPaymentAllocationRepository;
 import com.aquasuite.ims.repository.finance.TransactionRepository;
 import com.aquasuite.ims.repository.iam.UserRepository;
 import com.aquasuite.ims.repository.inventory.GoodsReceiptItemRepository;
@@ -115,9 +91,7 @@ import com.aquasuite.ims.service.catalog.CatalogLookupService;
 import com.aquasuite.ims.service.crm.CustomerService;
 import com.aquasuite.ims.service.finance.CreditControlService;
 import com.aquasuite.ims.service.finance.PaymentService;
-import com.aquasuite.ims.service.finance.SupplierReconciliationPdfService;
 import com.aquasuite.ims.service.finance.impl.AccountingDashboardServiceImpl;
-import com.aquasuite.ims.service.finance.impl.AccountsPayableServiceImpl;
 import com.aquasuite.ims.service.finance.impl.FinancialReportServiceImpl;
 import com.aquasuite.ims.service.finance.impl.PaymentAllocationServiceImpl;
 import com.aquasuite.ims.service.finance.impl.PaymentSettlementServiceImpl;
@@ -197,11 +171,6 @@ class AccountingErpCrossModuleQaTest {
     @Mock private PaymentReceiptRefundSettlementRepository paymentReceiptRefundSettlementRepository;
     @Mock private PaymentInvoiceAllocationRepository paymentInvoiceAllocationRepository;
     @Mock private SupplierRepository supplierRepository;
-    @Mock private SupplierFinanceProfileRepository supplierFinanceProfileRepository;
-    @Mock private SupplierInvoiceRepository supplierInvoiceRepository;
-    @Mock private SupplierInvoiceItemRepository supplierInvoiceItemRepository;
-    @Mock private SupplierInvoiceGrnLinkRepository supplierInvoiceGrnLinkRepository;
-    @Mock private SupplierPaymentAllocationRepository supplierPaymentAllocationRepository;
     @Mock private PurchaseOrderRepository purchaseOrderRepository;
     @Mock private PurchaseOrderItemRepository purchaseOrderItemRepository;
     @Mock private GoodsReceiptRepository goodsReceiptRepository;
@@ -239,11 +208,6 @@ class AccountingErpCrossModuleQaTest {
     private Map<UUID, PaymentReceiptRefundSettlement> settlementStore;
     private Map<UUID, PaymentInvoiceAllocation> paymentInvoiceAllocationStore;
     private Map<UUID, Supplier> supplierStore;
-    private Map<UUID, SupplierFinanceProfile> supplierProfileStore;
-    private Map<UUID, SupplierInvoice> supplierInvoiceStore;
-    private Map<UUID, SupplierInvoiceItem> supplierInvoiceItemStore;
-    private Map<UUID, SupplierInvoiceGrnLink> supplierInvoiceGrnLinkStore;
-    private Map<UUID, SupplierPaymentAllocation> supplierAllocationStore;
     private Map<UUID, PurchaseOrder> poStore;
     private Map<UUID, PurchaseOrderItem> poItemStore;
     private Map<UUID, GoodsReceipt> grnStore;
@@ -264,7 +228,6 @@ class AccountingErpCrossModuleQaTest {
     private PaymentSettlementServiceImpl paymentSettlementService;
     private PaymentVoucherServiceImpl paymentVoucherService;
     private PaymentAllocationServiceImpl paymentAllocationService;
-    private AccountsPayableServiceImpl accountsPayableService;
     private FinancialReportServiceImpl financialReportService;
     private AccountingDashboardServiceImpl accountingDashboardService;
     private SalesInvoiceServiceImpl salesInvoiceService;
@@ -288,11 +251,6 @@ class AccountingErpCrossModuleQaTest {
         settlementStore = new LinkedHashMap<>();
         paymentInvoiceAllocationStore = new LinkedHashMap<>();
         supplierStore = new LinkedHashMap<>();
-        supplierProfileStore = new LinkedHashMap<>();
-        supplierInvoiceStore = new LinkedHashMap<>();
-        supplierInvoiceItemStore = new LinkedHashMap<>();
-        supplierInvoiceGrnLinkStore = new LinkedHashMap<>();
-        supplierAllocationStore = new LinkedHashMap<>();
         poStore = new LinkedHashMap<>();
         poItemStore = new LinkedHashMap<>();
         grnStore = new LinkedHashMap<>();
@@ -365,15 +323,6 @@ class AccountingErpCrossModuleQaTest {
                 .address("KCN Thăng Long, Hà Nội")
                 .status(SupplierStatus.ACTIVE)
                 .build());
-        supplierProfileStore.put(supplierId, SupplierFinanceProfile.builder()
-                .supplierId(supplierId)
-                .bankName("Vietcombank")
-                .bankBranch("Hà Nội")
-                .bankAccountNo("001100555666")
-                .bankAccountHolder("CONG TY TOTO VIET NAM")
-                .defaultPaymentTermDays(30)
-                .creditLimit(new BigDecimal("500000000.00"))
-                .build());
 
         customerId = UUID.randomUUID();
         customerStore.put(customerId, Customer.builder()
@@ -396,8 +345,6 @@ class AccountingErpCrossModuleQaTest {
         paymentVoucherService = new PaymentVoucherServiceImpl(
                 cashAccountRepository,
                 paymentVoucherRepository,
-                supplierInvoiceRepository,
-                supplierPaymentAllocationRepository,
                 transactionRepository,
                 paymentSettlementService,
                 iamQueryService,
@@ -414,22 +361,6 @@ class AccountingErpCrossModuleQaTest {
                 paymentAllocationMapper,
                 eventPublisher);
 
-        accountsPayableService = new AccountsPayableServiceImpl(
-                supplierRepository,
-                supplierFinanceProfileRepository,
-                supplierInvoiceRepository,
-                supplierInvoiceGrnLinkRepository,
-                supplierInvoiceItemRepository,
-                purchaseOrderRepository,
-                purchaseOrderItemRepository,
-                goodsReceiptRepository,
-                goodsReceiptItemRepository,
-                productVariantRepository,
-                cashAccountRepository,
-                paymentVoucherRepository,
-                supplierPaymentAllocationRepository,
-                new SupplierReconciliationPdfService());
-
         financialReportService = new FinancialReportServiceImpl(
                 orderRepository,
                 orderItemRepository,
@@ -440,10 +371,7 @@ class AccountingErpCrossModuleQaTest {
                 brandRepository,
                 inventoryRepository,
                 customerRepository,
-                supplierRepository,
                 paymentVoucherRepository,
-                supplierInvoiceRepository,
-                supplierPaymentAllocationRepository,
                 transactionRepository,
                 paymentInvoiceAllocationRepository,
                 paymentReceiptRefundSettlementRepository,
@@ -452,14 +380,12 @@ class AccountingErpCrossModuleQaTest {
         accountingDashboardService = new AccountingDashboardServiceImpl(
                 cashAccountRepository,
                 paymentVoucherRepository,
-                supplierInvoiceRepository,
                 transactionRepository,
                 paymentInvoiceAllocationRepository,
                 paymentReceiptRefundSettlementRepository,
                 salesInvoiceRepository,
                 eInvoiceIntegrationLogRepository,
                 customerRepository,
-                supplierRepository,
                 orderRepository,
                 financialReportService);
 
@@ -711,7 +637,7 @@ class AccountingErpCrossModuleQaTest {
         lenient().when(paymentInvoiceAllocationRepository.findByTransactionIdAndAllocationRequestId(any(), any()))
                 .thenReturn(List.of());
 
-        // Supplier & Finance Profile
+        // Supplier
         lenient().when(supplierRepository.findById(any(UUID.class)))
                 .thenAnswer(inv -> Optional.ofNullable(supplierStore.get(inv.getArgument(0))));
         lenient().when(supplierRepository.existsById(any(UUID.class)))
@@ -720,10 +646,6 @@ class AccountingErpCrossModuleQaTest {
                 .thenAnswer(inv -> collectByIds(supplierStore, (Iterable<UUID>) inv.getArgument(0)));
         lenient().when(supplierRepository.findAll())
                 .thenAnswer(inv -> new ArrayList<>(supplierStore.values()));
-        lenient().when(supplierFinanceProfileRepository.findById(any(UUID.class)))
-                .thenAnswer(inv -> Optional.ofNullable(supplierProfileStore.get(inv.getArgument(0))));
-        lenient().when(supplierFinanceProfileRepository.findAll())
-                .thenAnswer(inv -> new ArrayList<>(supplierProfileStore.values()));
 
         // PO, GRN & Variants
         lenient().when(purchaseOrderRepository.findById(any(UUID.class)))
@@ -756,168 +678,6 @@ class AccountingErpCrossModuleQaTest {
                 });
         lenient().when(productVariantRepository.findAllById(any()))
                 .thenAnswer(inv -> collectByIds(variantStore, (Iterable<UUID>) inv.getArgument(0)));
-
-        // SupplierInvoice & Items & GRN Links & Allocations
-        lenient().when(supplierInvoiceRepository.save(any(SupplierInvoice.class)))
-                .thenAnswer(inv -> {
-                    SupplierInvoice si = inv.getArgument(0);
-                    if (si.getCreatedAt() == null) si.prePersist();
-                    else si.preUpdate();
-                    supplierInvoiceStore.put(si.getSupplierInvoiceId(), si);
-                    return si;
-                });
-        lenient().when(supplierInvoiceRepository.findById(any(UUID.class)))
-                .thenAnswer(inv -> Optional.ofNullable(supplierInvoiceStore.get(inv.getArgument(0))));
-        lenient().when(supplierInvoiceRepository.findByIdForUpdate(any(UUID.class)))
-                .thenAnswer(inv -> Optional.ofNullable(supplierInvoiceStore.get(inv.getArgument(0))));
-        lenient().when(supplierInvoiceRepository.findAllById(any()))
-                .thenAnswer(inv -> collectByIds(supplierInvoiceStore, (Iterable<UUID>) inv.getArgument(0)));
-        lenient().when(supplierInvoiceRepository.existsActiveDuplicate(any(), anyString(), any()))
-                .thenAnswer(inv -> {
-                    UUID supId = inv.getArgument(0);
-                    String no = inv.getArgument(1);
-                    String sym = inv.getArgument(2);
-                    String normSym = sym == null ? "" : sym;
-                    return supplierInvoiceStore.values().stream()
-                            .anyMatch(s -> Objects.equals(supId, s.getSupplierId())
-                                    && no.equalsIgnoreCase(s.getSupplierInvoiceNo())
-                                    && normSym.equalsIgnoreCase(s.getInvoiceSymbol() == null ? "" : s.getInvoiceSymbol())
-                                    && s.getStatus() != SupplierInvoiceStatus.VOIDED);
-                });
-        lenient().when(supplierInvoiceRepository.findByPurchaseOrderIdAndStatus(any(), any()))
-                .thenAnswer(inv -> {
-                    UUID poId = inv.getArgument(0);
-                    SupplierInvoiceStatus st = inv.getArgument(1);
-                    return supplierInvoiceStore.values().stream()
-                            .filter(s -> Objects.equals(poId, s.getPurchaseOrderId()) && s.getStatus() == st)
-                            .toList();
-                });
-        lenient().when(supplierInvoiceRepository.findByStatus(any()))
-                .thenAnswer(inv -> {
-                    SupplierInvoiceStatus st = inv.getArgument(0);
-                    return supplierInvoiceStore.values().stream().filter(s -> s.getStatus() == st).toList();
-                });
-        lenient().when(supplierInvoiceRepository.findByStatusAndPaymentStatusNotOrderByDueDateAscInvoiceDateAsc(any(), any()))
-                .thenAnswer(inv -> {
-                    SupplierInvoiceStatus st = inv.getArgument(0);
-                    SupplierInvoicePaymentStatus excludedPay = inv.getArgument(1);
-                    return supplierInvoiceStore.values().stream()
-                            .filter(s -> s.getStatus() == st && s.getPaymentStatus() != excludedPay)
-                            .sorted(Comparator.comparing(SupplierInvoice::getDueDate)
-                                    .thenComparing(SupplierInvoice::getInvoiceDate))
-                            .toList();
-                });
-        lenient().when(supplierInvoiceRepository.findUnpaidBySupplierForFifo(any(UUID.class)))
-                .thenAnswer(inv -> {
-                    UUID supId = inv.getArgument(0);
-                    return supplierInvoiceStore.values().stream()
-                            .filter(s -> Objects.equals(supId, s.getSupplierId()))
-                            .filter(s -> s.getStatus() == SupplierInvoiceStatus.CONFIRMED)
-                            .filter(s -> s.getPaymentStatus() != SupplierInvoicePaymentStatus.PAID)
-                            .sorted(Comparator.comparing(SupplierInvoice::getDueDate)
-                                    .thenComparing(SupplierInvoice::getInvoiceDate))
-                            .toList();
-                });
-        lenient().when(supplierInvoiceRepository.findAll(any(Specification.class)))
-                .thenAnswer(inv -> new ArrayList<>(supplierInvoiceStore.values()));
-
-        lenient().when(supplierInvoiceItemRepository.saveAll(any()))
-                .thenAnswer(inv -> {
-                    List<SupplierInvoiceItem> list = new ArrayList<>();
-                    for (SupplierInvoiceItem item : (Iterable<SupplierInvoiceItem>) inv.getArgument(0)) {
-                        item.prePersist();
-                        supplierInvoiceItemStore.put(item.getSupplierInvoiceItemId(), item);
-                        list.add(item);
-                    }
-                    return list;
-                });
-        lenient().when(supplierInvoiceItemRepository.findBySupplierInvoiceId(any()))
-                .thenAnswer(inv -> {
-                    UUID id = inv.getArgument(0);
-                    return supplierInvoiceItemStore.values().stream()
-                            .filter(i -> Objects.equals(id, i.getSupplierInvoiceId()))
-                            .toList();
-                });
-        lenient().when(supplierInvoiceItemRepository.findBySupplierInvoiceIdIn(anyCollection()))
-                .thenAnswer(inv -> {
-                    Collection<UUID> ids = inv.getArgument(0);
-                    return supplierInvoiceItemStore.values().stream()
-                            .filter(i -> ids.contains(i.getSupplierInvoiceId()))
-                            .toList();
-                });
-
-        lenient().when(supplierInvoiceGrnLinkRepository.saveAll(any()))
-                .thenAnswer(inv -> {
-                    List<SupplierInvoiceGrnLink> list = new ArrayList<>();
-                    for (SupplierInvoiceGrnLink link : (Iterable<SupplierInvoiceGrnLink>) inv.getArgument(0)) {
-                        link.prePersist();
-                        supplierInvoiceGrnLinkStore.put(link.getLinkId(), link);
-                        list.add(link);
-                    }
-                    return list;
-                });
-        lenient().when(supplierInvoiceGrnLinkRepository.findBySupplierInvoiceId(any()))
-                .thenAnswer(inv -> {
-                    UUID id = inv.getArgument(0);
-                    return supplierInvoiceGrnLinkStore.values().stream()
-                            .filter(l -> Objects.equals(id, l.getSupplierInvoiceId()))
-                            .toList();
-                });
-
-        lenient().when(supplierPaymentAllocationRepository.saveAll(any()))
-                .thenAnswer(inv -> saveAllocations((Iterable<SupplierPaymentAllocation>) inv.getArgument(0)));
-        lenient().when(supplierPaymentAllocationRepository.saveAllAndFlush(any()))
-                .thenAnswer(inv -> saveAllocations((Iterable<SupplierPaymentAllocation>) inv.getArgument(0)));
-        lenient().when(supplierPaymentAllocationRepository.findByVoucherIdAndStatus(any(), any()))
-                .thenAnswer(inv -> {
-                    UUID vId = inv.getArgument(0);
-                    SupplierAllocationStatus st = inv.getArgument(1);
-                    return supplierAllocationStore.values().stream()
-                            .filter(a -> Objects.equals(vId, a.getVoucherId()) && a.getStatus() == st)
-                            .toList();
-                });
-        lenient().when(supplierPaymentAllocationRepository.findByVoucherIdInAndStatus(anyCollection(), any()))
-                .thenAnswer(inv -> {
-                    Collection<UUID> vIds = inv.getArgument(0);
-                    SupplierAllocationStatus st = inv.getArgument(1);
-                    return supplierAllocationStore.values().stream()
-                            .filter(a -> vIds.contains(a.getVoucherId()) && a.getStatus() == st)
-                            .toList();
-                });
-        lenient().when(supplierPaymentAllocationRepository.findBySupplierInvoiceIdAndStatus(any(), any()))
-                .thenAnswer(inv -> {
-                    UUID invId = inv.getArgument(0);
-                    SupplierAllocationStatus st = inv.getArgument(1);
-                    return supplierAllocationStore.values().stream()
-                            .filter(a -> Objects.equals(invId, a.getSupplierInvoiceId()) && a.getStatus() == st)
-                            .toList();
-                });
-        lenient().when(supplierPaymentAllocationRepository.findBySupplierInvoiceIdInAndStatus(anyCollection(), any()))
-                .thenAnswer(inv -> {
-                    Collection<UUID> invIds = inv.getArgument(0);
-                    SupplierAllocationStatus st = inv.getArgument(1);
-                    return supplierAllocationStore.values().stream()
-                            .filter(a -> invIds.contains(a.getSupplierInvoiceId()) && a.getStatus() == st)
-                            .toList();
-                });
-        lenient().when(supplierPaymentAllocationRepository.sumActivePaymentDiscountsBetween(any(), any()))
-                .thenAnswer(inv -> {
-                    LocalDate from = inv.getArgument(0);
-                    LocalDate to = inv.getArgument(1);
-                    return supplierAllocationStore.values().stream()
-                            .filter(a -> a.getStatus() == SupplierAllocationStatus.ACTIVE)
-                            .filter(a -> {
-                                PaymentVoucher v = voucherStore.get(a.getVoucherId());
-                                return v != null
-                                        && v.getStatus() == PaymentVoucherStatus.PAID
-                                        && v.getVoucherDate() != null
-                                        && !v.getVoucherDate().isBefore(from)
-                                        && !v.getVoucherDate().isAfter(to);
-                            })
-                            .map(SupplierPaymentAllocation::getDiscountAmount)
-                            .filter(Objects::nonNull)
-                            .reduce(BigDecimal.ZERO, BigDecimal::add);
-                });
 
         // Customer, Order, OrderItem
         lenient().when(customerRepository.findById(any(UUID.class)))
@@ -1072,16 +832,6 @@ class AccountingErpCrossModuleQaTest {
         return tx;
     }
 
-    private List<SupplierPaymentAllocation> saveAllocations(Iterable<SupplierPaymentAllocation> items) {
-        List<SupplierPaymentAllocation> list = new ArrayList<>();
-        for (SupplierPaymentAllocation alloc : items) {
-            if (alloc.getCreatedAt() == null) alloc.prePersist();
-            supplierAllocationStore.put(alloc.getAllocationId(), alloc);
-            list.add(alloc);
-        }
-        return list;
-    }
-
     private static <T> List<T> collectByIds(Map<UUID, T> store, Iterable<UUID> ids) {
         List<T> result = new ArrayList<>();
         if (ids == null) return result;
@@ -1110,7 +860,6 @@ class AccountingErpCrossModuleQaTest {
         void inspectAllFinanceAndUc28EndpointsForRbacCompliance() {
             List<Class<?>> accountingControllers = List.of(
                     PaymentVoucherController.class,
-                    AccountsPayableController.class,
                     AccountingDashboardController.class,
                     FinancialReportController.class);
 
@@ -1132,10 +881,9 @@ class AccountingErpCrossModuleQaTest {
                             .as("%s#%s must reject CUSTOMER", controller.getSimpleName(), method.getName())
                             .isFalse();
 
-                    // SALES_STAFF must NEVER be permitted on Dashboard, Financial Reports, AP, or Payment Voucher writes
+                    // SALES_STAFF must NEVER be permitted on Dashboard, Financial Reports, or Payment Voucher writes
                     if (controller == AccountingDashboardController.class
                             || controller == FinancialReportController.class
-                            || controller == AccountsPayableController.class
                             || isWriteEndpoint(method)) {
                         assertThat(permitsRole(expr, "SALES_STAFF"))
                                 .as("%s#%s must reject SALES_STAFF", controller.getSimpleName(), method.getName())
@@ -1152,11 +900,10 @@ class AccountingErpCrossModuleQaTest {
                 }
             }
 
-            // Strictly SHOP_OWNER only: voidVoucher & approveDiscrepancy (plus cash-account creation/update)
+            // Strictly SHOP_OWNER only: voidVoucher (plus cash-account creation/update)
             assertOnlyRolesPermitted(PaymentVoucherController.class, "voidVoucher", Set.of("SHOP_OWNER"));
             assertOnlyRolesPermitted(PaymentVoucherController.class, "createCashAccount", Set.of("SHOP_OWNER"));
             assertOnlyRolesPermitted(PaymentVoucherController.class, "updateCashAccount", Set.of("SHOP_OWNER"));
-            assertOnlyRolesPermitted(AccountsPayableController.class, "approveDiscrepancy", Set.of("SHOP_OWNER"));
 
             // SalesInvoiceController UC-28 endpoints audit
             for (Method method : SalesInvoiceController.class.getDeclaredMethods()) {
@@ -1457,16 +1204,16 @@ class AccountingErpCrossModuleQaTest {
     }
 
     // =========================================================================
-    // 3. END-TO-END 3-WAY MATCH -> AP PAYMENT -> P&L INTEGRITY (UC-27 -> UC-26 -> UC-24)
+    // 3. END-TO-END SUPPLIER PAYMENT -> P&L INTEGRITY (UC-26 -> UC-24)
     // =========================================================================
 
     @Nested
-    @DisplayName("3. End-to-End 3-Way Match -> AP Payment -> P&L Integrity (UC-27 -> UC-26 -> UC-24)")
-    class ThreeWayMatchToApPaymentAndPnlIntegrityTests {
+    @DisplayName("3. End-to-End Supplier Payment -> P&L Integrity (UC-26 -> UC-24)")
+    class SupplierPaymentAndPnlIntegrityTests {
 
         @Test
-        @DisplayName("3. MISMATCHED blocked in AP & PV -> MATCHED paid updates AP to PAID & excludes from P&L line 24 -> OPERATING_EXPENSE enters line 24")
-        void endToEndThreeWayMatchPaymentAndPnlIntegrity() {
+        @DisplayName("3. SUPPLIER_PAYMENT excludes from P&L line 24 & discount enters line 21 -> OPERATING_EXPENSE enters line 24")
+        void endToEndSupplierPaymentAndPnlIntegrity() {
             LocalDate today = LocalDate.now(VIETNAM_ZONE);
             LocalDate from = today.withDayOfMonth(1);
 
@@ -1482,231 +1229,41 @@ class AccountingErpCrossModuleQaTest {
                     .status(VariantStatus.ACTIVE)
                     .build());
 
-            // PO1 + GRN1 for 2 units @ 5,000,000
-            UUID po1Id = UUID.randomUUID();
-            UUID po1ItemId = UUID.randomUUID();
-            PurchaseOrder po1 = PurchaseOrder.builder()
-                    .purchaseOrderId(po1Id)
-                    .poCode("PO-QA-001")
-                    .supplierId(supplierId)
-                    .status(PurchaseOrderStatus.CONFIRMED)
-                    .orderDate(today.minusDays(2))
-                    .totalAmount(new BigDecimal("10000000.00"))
-                    .createdBy(accountant1Id)
-                    .build();
-            poStore.put(po1Id, po1);
-            poItemStore.put(po1ItemId, PurchaseOrderItem.builder()
-                    .purchaseOrderItemId(po1ItemId)
-                    .purchaseOrder(po1)
-                    .variantId(variantId)
-                    .sku("TOTO-CW88")
-                    .productName("Bồn cầu 1 khối TOTO CW88")
-                    .unit("Cái")
-                    .quantityOrdered(new BigDecimal("2.00"))
-                    .quantityReceived(new BigDecimal("2.00"))
-                    .unitCost(new BigDecimal("5000000.00"))
-                    .build());
-
-            UUID grn1Id = UUID.randomUUID();
-            grnStore.put(grn1Id, GoodsReceipt.builder()
-                    .goodsReceiptId(grn1Id)
-                    .receiptCode("GRN-QA-001")
-                    .purchaseOrderId(po1Id)
-                    .status("CONFIRMED")
-                    .receiptDate(today.minusDays(1))
-                    .totalAmount(new BigDecimal("10000000.00"))
-                    .createdBy(accountant1Id)
-                    .build());
-            grnItemStore.put(UUID.randomUUID(), GoodsReceiptItem.builder()
-                    .goodsReceiptItemId(UUID.randomUUID())
-                    .goodsReceiptId(grn1Id)
-                    .purchaseOrderItemId(po1ItemId)
-                    .variantId(variantId)
-                    .unit("Cái")
-                    .quantity(new BigDecimal("2.00"))
-                    .unitCost(new BigDecimal("5000000.00"))
-                    .lineTotal(new BigDecimal("10000000.00"))
-                    .build());
-
-            // PO2 + GRN2 for MISMATCHED invoice isolation (2 units @ 5,000,000)
-            UUID po2Id = UUID.randomUUID();
-            UUID po2ItemId = UUID.randomUUID();
-            PurchaseOrder po2 = PurchaseOrder.builder()
-                    .purchaseOrderId(po2Id)
-                    .poCode("PO-QA-002")
-                    .supplierId(supplierId)
-                    .status(PurchaseOrderStatus.CONFIRMED)
-                    .orderDate(today.minusDays(2))
-                    .totalAmount(new BigDecimal("10000000.00"))
-                    .createdBy(accountant1Id)
-                    .build();
-            poStore.put(po2Id, po2);
-            poItemStore.put(po2ItemId, PurchaseOrderItem.builder()
-                    .purchaseOrderItemId(po2ItemId)
-                    .purchaseOrder(po2)
-                    .variantId(variantId)
-                    .sku("TOTO-CW88")
-                    .productName("Bồn cầu 1 khối TOTO CW88")
-                    .unit("Cái")
-                    .quantityOrdered(new BigDecimal("2.00"))
-                    .quantityReceived(new BigDecimal("2.00"))
-                    .unitCost(new BigDecimal("5000000.00"))
-                    .build());
-
-            UUID grn2Id = UUID.randomUUID();
-            grnStore.put(grn2Id, GoodsReceipt.builder()
-                    .goodsReceiptId(grn2Id)
-                    .receiptCode("GRN-QA-002")
-                    .purchaseOrderId(po2Id)
-                    .status("CONFIRMED")
-                    .receiptDate(today.minusDays(1))
-                    .totalAmount(new BigDecimal("10000000.00"))
-                    .createdBy(accountant1Id)
-                    .build());
-            grnItemStore.put(UUID.randomUUID(), GoodsReceiptItem.builder()
-                    .goodsReceiptItemId(UUID.randomUUID())
-                    .goodsReceiptId(grn2Id)
-                    .purchaseOrderItemId(po2ItemId)
-                    .variantId(variantId)
-                    .unit("Cái")
-                    .quantity(new BigDecimal("2.00"))
-                    .unitCost(new BigDecimal("5000000.00"))
-                    .lineTotal(new BigDecimal("10000000.00"))
-                    .build());
-
-            // 1. Create MISMATCHED SupplierInvoice (price mismatch: 5,500,000 vs PO 5,000,000)
-            SupplierInvoiceDetailResponse mismatchedInvoice = accountsPayableService.createSupplierInvoice(
-                    CreateSupplierInvoiceRequest.builder()
-                            .supplierId(supplierId)
-                            .purchaseOrderId(po2Id)
-                            .supplierInvoiceNo("INV-MISMATCH-01")
-                            .invoiceSymbol("1C26TOTO")
-                            .invoiceDate(today)
-                            .items(List.of(SupplierInvoiceItemRequest.builder()
-                                    .purchaseOrderItemId(po2ItemId)
-                                    .variantId(variantId)
-                                    .invoicedQty(new BigDecimal("2.00"))
-                                    .invoicedUnitCost(new BigDecimal("5500000.00"))
-                                    .vatRate(BigDecimal.ZERO)
-                                    .build()))
-                            .build(),
-                    accountant1Id);
-
-            assertThat(mismatchedInvoice.matchingStatus()).isEqualTo(ThreeWayMatchStatus.MISMATCHED);
-            assertThat(mismatchedInvoice.items().getFirst().lineMatchStatus()).isEqualTo(LineMatchStatus.PRICE_MISMATCH);
-
-            // 2a. Blocked in AccountsPayableServiceImpl.proposePaymentVoucher (SPECIFIC & FIFO)
-            ProposeSupplierPaymentVoucherRequest proposeBlockedSpecific = ProposeSupplierPaymentVoucherRequest.builder()
-                    .supplierId(supplierId)
-                    .cashAccountId(bankAccountId)
-                    .paymentMethod(VoucherPaymentMethod.BANK_TRANSFER)
-                    .allocationMode("SPECIFIC")
-                    .specificLines(List.of(ProposedInvoicePaymentLineRequest.builder()
-                            .supplierInvoiceId(mismatchedInvoice.supplierInvoiceId())
-                            .allocatedAmount(new BigDecimal("11000000.00"))
-                            .build()))
-                    .build();
-            assertThatThrownBy(() -> accountsPayableService.proposePaymentVoucher(proposeBlockedSpecific, accountant1Id))
-                    .isInstanceOf(AppException.class)
-                    .extracting(ex -> ((AppException) ex).getErrorCode())
-                    .isEqualTo(AccountsPayableErrorCode.PAYMENT_BLOCKED_BY_THREE_WAY_MISMATCH);
-
-            ProposeSupplierPaymentVoucherRequest proposeBlockedFifo = ProposeSupplierPaymentVoucherRequest.builder()
-                    .supplierId(supplierId)
-                    .cashAccountId(bankAccountId)
-                    .paymentMethod(VoucherPaymentMethod.BANK_TRANSFER)
-                    .allocationMode("FIFO")
-                    .totalPayAmount(new BigDecimal("11000000.00"))
-                    .build();
-            assertThatThrownBy(() -> accountsPayableService.proposePaymentVoucher(proposeBlockedFifo, accountant1Id))
-                    .isInstanceOf(AppException.class)
-                    .extracting(ex -> ((AppException) ex).getErrorCode())
-                    .isEqualTo(AccountsPayableErrorCode.PAYMENT_BLOCKED_BY_THREE_WAY_MISMATCH);
-
-            // 2b. Blocked in PaymentVoucherServiceImpl.createVoucher
+            // 1. SUPPLIER_PAYMENT voucher (10,500,000 cash + 500,000 early payment discount)
             actAs(accountant1Id, "ACCOUNTANT");
-            CreatePaymentVoucherRequest directVoucherBlocked = CreatePaymentVoucherRequest.builder()
-                    .idempotencyKey(UUID.randomUUID())
-                    .voucherCategory(PaymentVoucherCategory.SUPPLIER_PAYMENT)
-                    .payeeType(PayeeType.SUPPLIER)
-                    .supplierId(supplierId)
-                    .cashAccountId(bankAccountId)
-                    .paymentMethod(VoucherPaymentMethod.BANK_TRANSFER)
-                    .voucherDate(today)
-                    .amount(new BigDecimal("11000000.00"))
-                    .recipientName("Công ty TNHH TOTO Việt Nam")
-                    .reason("Thử trả hóa đơn lệch 3 chiều")
-                    .supplierAllocations(List.of(VoucherSupplierAllocationItemRequest.builder()
-                            .supplierInvoiceId(mismatchedInvoice.supplierInvoiceId())
-                            .allocatedAmount(new BigDecimal("11000000.00"))
-                            .build()))
-                    .build();
-            assertThatThrownBy(() -> paymentVoucherService.createVoucher(directVoucherBlocked))
-                    .isInstanceOf(AppException.class)
-                    .extracting(ex -> ((AppException) ex).getErrorCode())
-                    .isEqualTo(AccountsPayableErrorCode.PAYMENT_BLOCKED_BY_THREE_WAY_MISMATCH);
-
-            // 3. Create MATCHED SupplierInvoice (2 * 5,000,000 + 10% VAT = 11,000,000)
-            SupplierInvoiceDetailResponse matchedInvoice = accountsPayableService.createSupplierInvoice(
-                    CreateSupplierInvoiceRequest.builder()
-                            .supplierId(supplierId)
-                            .purchaseOrderId(po1Id)
-                            .supplierInvoiceNo("INV-MATCHED-01")
-                            .invoiceSymbol("1C26TOTO")
-                            .invoiceDate(today)
-                            .items(List.of(SupplierInvoiceItemRequest.builder()
-                                    .purchaseOrderItemId(po1ItemId)
-                                    .variantId(variantId)
-                                    .invoicedQty(new BigDecimal("2.00"))
-                                    .invoicedUnitCost(new BigDecimal("5000000.00"))
-                                    .vatRate(new BigDecimal("10.00"))
-                                    .build()))
-                            .build(),
-                    accountant1Id);
-
-            assertThat(matchedInvoice.matchingStatus()).isEqualTo(ThreeWayMatchStatus.MATCHED);
-            assertThat(matchedInvoice.totalAmount()).isEqualByComparingTo("11000000.00");
-
-            // 4. Propose SUPPLIER_PAYMENT voucher (10,500,000 cash + 500,000 early payment discount = 11,000,000 debt settled)
-            ProposedPaymentVoucherResponse proposedApVoucher = accountsPayableService.proposePaymentVoucher(
-                    ProposeSupplierPaymentVoucherRequest.builder()
+            PaymentVoucherDetailResponse createdSupplierVoucher = paymentVoucherService.createVoucher(
+                    CreatePaymentVoucherRequest.builder()
+                            .idempotencyKey(UUID.randomUUID())
+                            .voucherCategory(PaymentVoucherCategory.SUPPLIER_PAYMENT)
+                            .payeeType(PayeeType.SUPPLIER)
                             .supplierId(supplierId)
                             .cashAccountId(bankAccountId)
                             .paymentMethod(VoucherPaymentMethod.BANK_TRANSFER)
-                            .allocationMode("SPECIFIC")
-                            .specificLines(List.of(ProposedInvoicePaymentLineRequest.builder()
-                                    .supplierInvoiceId(matchedInvoice.supplierInvoiceId())
-                                    .allocatedAmount(new BigDecimal("10500000.00"))
-                                    .discountAmount(new BigDecimal("500000.00"))
-                                    .build()))
+                            .isPnlCounted(true)
+                            .voucherDate(today)
+                            .amount(new BigDecimal("10500000.00"))
+                            .paymentDiscountAmount(new BigDecimal("500000.00"))
+                            .recipientName("Công ty TNHH TOTO Việt Nam")
+                            .reason("Thanh toán tiền nhập hàng NCC TOTO")
                             .submitImmediately(true)
-                            .build(),
-                    accountant1Id);
+                            .build());
+            assertThat(createdSupplierVoucher.getStatus()).isEqualTo(PaymentVoucherStatus.PENDING_APPROVAL);
+            assertThat(createdSupplierVoucher.getIsPnlCounted()).isFalse();
+            assertThat(createdSupplierVoucher.getDebitAccount()).isEqualTo("331");
 
-            assertThat(proposedApVoucher.status()).isEqualTo(PaymentVoucherStatus.PENDING_APPROVAL);
-            assertThat(voucherStore.get(proposedApVoucher.voucherId()).getIsPnlCounted()).isFalse();
-            assertThat(voucherStore.get(proposedApVoucher.voucherId()).getDebitAccount()).isEqualTo("331");
-
-            // Accountant 2 approves -> Accountant 1 confirms paid
             actAs(accountant2Id, "ACCOUNTANT");
-            paymentVoucherService.approveVoucher(proposedApVoucher.voucherId());
+            paymentVoucherService.approveVoucher(createdSupplierVoucher.getVoucherId());
 
             actAs(accountant1Id, "ACCOUNTANT");
-            PaymentVoucherDetailResponse paidApVoucher = paymentVoucherService.confirmPaid(
-                    proposedApVoucher.voucherId(),
+            PaymentVoucherDetailResponse paidSupplierVoucher = paymentVoucherService.confirmPaid(
+                    createdSupplierVoucher.getVoucherId(),
                     ConfirmVoucherPaidRequest.builder().bankReferenceNo("UNC-AP-001").paidDate(today).build());
 
-            assertThat(paidApVoucher.getStatus()).isEqualTo(PaymentVoucherStatus.PAID);
-            assertThat(paidApVoucher.getIsPnlCounted()).isFalse();
+            assertThat(paidSupplierVoucher.getStatus()).isEqualTo(PaymentVoucherStatus.PAID);
+            assertThat(paidSupplierVoucher.getIsPnlCounted()).isFalse();
             assertThat(cashAccountStore.get(bankAccountId).getCurrentBalance()).isEqualByComparingTo("39500000.00");
 
-            SupplierInvoiceDetailResponse paidApInvoiceDetail =
-                    accountsPayableService.getSupplierInvoiceDetail(matchedInvoice.supplierInvoiceId());
-            assertThat(paidApInvoiceDetail.paymentStatus()).isEqualTo(SupplierInvoicePaymentStatus.PAID);
-            assertThat(paidApInvoiceDetail.paidAmount()).isEqualByComparingTo("11000000.00");
-            assertThat(paidApInvoiceDetail.remainingAmount()).isEqualByComparingTo("0.00");
-
-            // Also verify direct PaymentVoucherServiceImpl.createVoucher with SUPPLIER_PAYMENT forces isPnlCounted=false even when requested true, and PAID does not enter P&L line 24
+            // 2. Direct SUPPLIER_PAYMENT advance also forces isPnlCounted=false
             actAs(accountant1Id, "ACCOUNTANT");
             PaymentVoucherDetailResponse directSupplierVoucher = paymentVoucherService.createVoucher(
                     CreatePaymentVoucherRequest.builder()
@@ -1736,7 +1293,7 @@ class AccountingErpCrossModuleQaTest {
             assertThat(paidDirectSupplierVoucher.getIsPnlCounted()).isFalse();
             assertThat(cashAccountStore.get(bankAccountId).getCurrentBalance()).isEqualByComparingTo("38500000.00");
 
-            // 5. Create & pay an OPERATING_EXPENSE voucher (3,500,000, isPnlCounted = true)
+            // 3. Create & pay an OPERATING_EXPENSE voucher (3,500,000, isPnlCounted = true)
             actAs(accountant1Id, "ACCOUNTANT");
             PaymentVoucherDetailResponse opexDraft = paymentVoucherService.createVoucher(
                     CreatePaymentVoucherRequest.builder()
@@ -1763,7 +1320,7 @@ class AccountingErpCrossModuleQaTest {
             assertThat(paidOpexVoucher.getStatus()).isEqualTo(PaymentVoucherStatus.PAID);
             assertThat(cashAccountStore.get(cashAccountId).getCurrentBalance()).isEqualByComparingTo("96500000.00");
 
-            // 6. Add a COMPLETED sales order in the same period (gross=25M, discount=1M, COGS = 2 * 3M = 6M)
+            // 4. Add a COMPLETED sales order in the same period (gross=25M, discount=1M, COGS = 2 * 3M = 6M)
             UUID salesOrderId = UUID.randomUUID();
             orderStore.put(salesOrderId, Order.builder()
                     .orderId(salesOrderId)
@@ -1787,7 +1344,7 @@ class AccountingErpCrossModuleQaTest {
                     .lineTotal(new BigDecimal("25000000.00"))
                     .build());
 
-            // 7. Verify P&L Integrity (UC-24): SUPPLIER_PAYMENT (10.5M) must NOT inflate line 24; OPERATING_EXPENSE (3.5M) MUST enter line 24
+            // 5. Verify P&L Integrity (UC-24): SUPPLIER_PAYMENT (10.5M) must NOT inflate line 24; OPERATING_EXPENSE (3.5M) MUST enter line 24
             PnlReportResponse pnl = financialReportService.getPnlReport(from, today);
             assertThat(pnl.grossRevenue()).isEqualByComparingTo("25000000.00");
             assertThat(pnl.revenueDeductions()).isEqualByComparingTo("1000000.00");
@@ -1809,8 +1366,6 @@ class AccountingErpCrossModuleQaTest {
 
             AccountingDashboardOverviewResponse overview = accountingDashboardService.getOverview(from, today, null, null);
             assertThat(overview.periodOperatingExpense()).isEqualByComparingTo("3500000.00");
-            assertThat(overview.mismatchedSupplierInvoiceCount()).isEqualTo(1L);
-            assertThat(overview.totalPayablesAp()).isEqualByComparingTo("11000000.00");
         }
     }
 

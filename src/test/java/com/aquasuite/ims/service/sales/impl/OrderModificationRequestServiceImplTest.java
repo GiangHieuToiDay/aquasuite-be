@@ -2,8 +2,11 @@ package com.aquasuite.ims.service.sales.impl;
 
 import com.aquasuite.ims.service.catalog.CatalogLookupService;
 import com.aquasuite.ims.dto.catalog.response.CatalogSkuSummaryDto;
+import com.aquasuite.ims.service.finance.CreditControlService;
 import com.aquasuite.ims.service.finance.PaymentService;
 import com.aquasuite.ims.service.finance.PaymentAllocationService;
+import com.aquasuite.ims.dto.finance.command.OrderModificationSettlementCommand;
+import com.aquasuite.ims.dto.finance.response.CreditAuthorizationDecision;
 import com.aquasuite.ims.dto.finance.response.VerifiedPaymentSummary;
 import com.aquasuite.ims.service.fulfillment.DeliveryCodQueryService;
 import com.aquasuite.ims.dto.fulfillment.response.OrderDeliverySnapshot;
@@ -33,6 +36,7 @@ import com.aquasuite.ims.repository.sales.SalesInvoiceRepository;
 import com.aquasuite.ims.exception.AppException;
 import com.aquasuite.ims.exception.CommonErrorCode;
 import com.aquasuite.ims.exception.sales.OrderModificationErrorCode;
+import com.aquasuite.ims.exception.sales.SalesErrorCode;
 import org.springframework.context.ApplicationEventPublisher;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -507,6 +511,167 @@ class OrderModificationRequestServiceImplTest {
         assertEquals("CANCELLED", order.getOrderStatus());
     }
 
+    @Test
+    void recordTaxResultItemChangeWithNegativeAdjustmentReducesSameOrderTotal() {
+        UUID requestId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        UUID origInvoiceId = UUID.randomUUID();
+        UUID adjInvoiceId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+        OrderModificationRequest request = OrderModificationRequest.builder()
+                .modificationRequestId(requestId).orderId(orderId).customerId(UUID.randomUUID())
+                .requestStatus(OrderModificationRequestStatus.PENDING_CANCEL)
+                .requestType(OrderModificationRequestType.ITEM_CHANGE)
+                .originalInvoiceId(origInvoiceId).build();
+        Order order = Order.builder().orderId(orderId).orderStatus("PROCESSING")
+                .paymentMethod("CREDIT").totalAmount(new BigDecimal("200.00")).build();
+        SalesInvoice adjInvoice = SalesInvoice.builder().invoiceId(adjInvoiceId)
+                .orderId(orderId).originalInvoiceId(origInvoiceId)
+                .invoiceType("ADJUSTMENT").status("ISSUED")
+                .totalAmount(new BigDecimal("-60.00")).build();
+        RecordOrderModificationTaxResultRequest body = new RecordOrderModificationTaxResultRequest();
+        body.setTaxResultReference("ADJ-001");
+        body.setResultingInvoiceId(adjInvoiceId);
+
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByInvoiceIdForUpdate(adjInvoiceId)).thenReturn(Optional.of(adjInvoice));
+        when(payments.getVerifiedPaymentSummary(orderId))
+                .thenReturn(new VerifiedPaymentSummary(orderId, BigDecimal.ZERO));
+        when(mapper.toResponse(request)).thenReturn(new OrderModificationRequestResponse());
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(requestId)).thenReturn(List.of());
+        when(mapper.toItemResponses(any())).thenReturn(List.of());
+
+        service.recordTaxResult(requestId, body, actorId);
+
+        assertEquals(OrderModificationRequestStatus.APPROVED, request.getRequestStatus());
+        assertEquals("PROCESSING", order.getOrderStatus());
+        assertEquals(new BigDecimal("140.00"), order.getTotalAmount());
+        assertEquals(new BigDecimal("140.00"), request.getPriceDifference());
+    }
+
+    @Test
+    void recordTaxResultItemChangeWithReplacementInvoiceUpdatesSameOrderTotal() {
+        UUID requestId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        UUID origInvoiceId = UUID.randomUUID();
+        UUID repInvoiceId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+        OrderModificationRequest request = OrderModificationRequest.builder()
+                .modificationRequestId(requestId).orderId(orderId).customerId(UUID.randomUUID())
+                .requestStatus(OrderModificationRequestStatus.PENDING_CANCEL)
+                .requestType(OrderModificationRequestType.ITEM_CHANGE)
+                .originalInvoiceId(origInvoiceId).build();
+        Order order = Order.builder().orderId(orderId).orderStatus("PROCESSING")
+                .paymentMethod("CREDIT").totalAmount(new BigDecimal("200.00")).build();
+        SalesInvoice origInvoice = SalesInvoice.builder().invoiceId(origInvoiceId)
+                .orderId(orderId).invoiceType("STORE").status("ISSUED")
+                .totalAmount(new BigDecimal("200.00")).build();
+        SalesInvoice repInvoice = SalesInvoice.builder().invoiceId(repInvoiceId)
+                .orderId(orderId).originalInvoiceId(origInvoiceId)
+                .invoiceType("REPLACEMENT").status("ISSUED")
+                .totalAmount(new BigDecimal("250.00")).build();
+        RecordOrderModificationTaxResultRequest body = new RecordOrderModificationTaxResultRequest();
+        body.setTaxResultReference("REP-001");
+        body.setResultingInvoiceId(repInvoiceId);
+
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByInvoiceIdForUpdate(repInvoiceId)).thenReturn(Optional.of(repInvoice));
+        when(invoiceRepository.findByInvoiceIdForUpdate(origInvoiceId)).thenReturn(Optional.of(origInvoice));
+        when(payments.getVerifiedPaymentSummary(orderId))
+                .thenReturn(new VerifiedPaymentSummary(orderId, BigDecimal.ZERO));
+        when(mapper.toResponse(request)).thenReturn(new OrderModificationRequestResponse());
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(requestId)).thenReturn(List.of());
+        when(mapper.toItemResponses(any())).thenReturn(List.of());
+
+        service.recordTaxResult(requestId, body, actorId);
+
+        assertEquals(OrderModificationRequestStatus.APPROVED, request.getRequestStatus());
+        assertEquals(new BigDecimal("250.00"), order.getTotalAmount());
+        assertEquals(new BigDecimal("250.00"), request.getPriceDifference());
+    }
+
+    @Test
+    void recordTaxResultSynchronizesPaymentStatusAndSubtotalForIncreaseAndDecrease() {
+        UUID actorId = UUID.randomUUID();
+
+        // 1. PAID 200 -> REPLACEMENT 250 => PARTIALLY_PAID, subtotal +50
+        UUID incRequestId = UUID.randomUUID();
+        UUID incOrderId = UUID.randomUUID();
+        UUID origInv1 = UUID.randomUUID();
+        UUID repInv = UUID.randomUUID();
+        OrderModificationRequest incReq = OrderModificationRequest.builder()
+                .modificationRequestId(incRequestId).orderId(incOrderId).customerId(UUID.randomUUID())
+                .requestStatus(OrderModificationRequestStatus.PENDING_CANCEL)
+                .requestType(OrderModificationRequestType.ITEM_CHANGE)
+                .originalInvoiceId(origInv1).build();
+        Order paidOrder = Order.builder().orderId(incOrderId).orderStatus("PROCESSING")
+                .paymentMethod("BANK_TRANSFER").paymentStatus("PAID")
+                .subtotal(new BigDecimal("200.00")).totalAmount(new BigDecimal("200.00")).build();
+        SalesInvoice orig1 = SalesInvoice.builder().invoiceId(origInv1).orderId(incOrderId)
+                .invoiceType("STORE").status("ISSUED").totalAmount(new BigDecimal("200.00")).build();
+        SalesInvoice rep1 = SalesInvoice.builder().invoiceId(repInv).orderId(incOrderId)
+                .originalInvoiceId(origInv1).invoiceType("REPLACEMENT").status("ISSUED")
+                .totalAmount(new BigDecimal("250.00")).build();
+        RecordOrderModificationTaxResultRequest incBody = new RecordOrderModificationTaxResultRequest();
+        incBody.setTaxResultReference("REP-INC-01");
+        incBody.setResultingInvoiceId(repInv);
+
+        when(requestRepository.findByIdForUpdate(incRequestId)).thenReturn(Optional.of(incReq));
+        when(orderRepository.findByIdForUpdate(incOrderId)).thenReturn(Optional.of(paidOrder));
+        when(deliveries.lockByOrderId(incOrderId)).thenReturn(List.of());
+        when(invoiceRepository.findByInvoiceIdForUpdate(repInv)).thenReturn(Optional.of(rep1));
+        when(invoiceRepository.findByInvoiceIdForUpdate(origInv1)).thenReturn(Optional.of(orig1));
+        when(payments.getVerifiedPaymentSummary(incOrderId))
+                .thenReturn(new VerifiedPaymentSummary(incOrderId, new BigDecimal("200.00")));
+        when(mapper.toResponse(incReq)).thenReturn(new OrderModificationRequestResponse());
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(incRequestId)).thenReturn(List.of());
+        when(mapper.toItemResponses(any())).thenReturn(List.of());
+
+        service.recordTaxResult(incRequestId, incBody, actorId);
+
+        assertEquals("PARTIALLY_PAID", paidOrder.getPaymentStatus());
+        assertEquals(new BigDecimal("250.00"), paidOrder.getSubtotal());
+
+        // 2. PARTIALLY_PAID 140/200 -> negative ADJUSTMENT -60 => PAID, subtotal 140
+        UUID decRequestId = UUID.randomUUID();
+        UUID decOrderId = UUID.randomUUID();
+        UUID origInv2 = UUID.randomUUID();
+        UUID adjInv = UUID.randomUUID();
+        OrderModificationRequest decReq = OrderModificationRequest.builder()
+                .modificationRequestId(decRequestId).orderId(decOrderId).customerId(UUID.randomUUID())
+                .requestStatus(OrderModificationRequestStatus.PENDING_CANCEL)
+                .requestType(OrderModificationRequestType.ITEM_CHANGE)
+                .originalInvoiceId(origInv2).build();
+        Order partialOrder = Order.builder().orderId(decOrderId).orderStatus("PROCESSING")
+                .paymentMethod("BANK_TRANSFER").paymentStatus("PARTIALLY_PAID")
+                .subtotal(new BigDecimal("200.00")).totalAmount(new BigDecimal("200.00")).build();
+        SalesInvoice adj = SalesInvoice.builder().invoiceId(adjInv).orderId(decOrderId)
+                .originalInvoiceId(origInv2).invoiceType("ADJUSTMENT").status("ISSUED")
+                .totalAmount(new BigDecimal("-60.00")).build();
+        RecordOrderModificationTaxResultRequest decBody = new RecordOrderModificationTaxResultRequest();
+        decBody.setTaxResultReference("ADJ-DEC-01");
+        decBody.setResultingInvoiceId(adjInv);
+
+        when(requestRepository.findByIdForUpdate(decRequestId)).thenReturn(Optional.of(decReq));
+        when(orderRepository.findByIdForUpdate(decOrderId)).thenReturn(Optional.of(partialOrder));
+        when(deliveries.lockByOrderId(decOrderId)).thenReturn(List.of());
+        when(invoiceRepository.findByInvoiceIdForUpdate(adjInv)).thenReturn(Optional.of(adj));
+        when(payments.getVerifiedPaymentSummary(decOrderId))
+                .thenReturn(new VerifiedPaymentSummary(decOrderId, new BigDecimal("140.00")));
+        when(mapper.toResponse(decReq)).thenReturn(new OrderModificationRequestResponse());
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(decRequestId)).thenReturn(List.of());
+        when(mapper.toItemResponses(any())).thenReturn(List.of());
+
+        service.recordTaxResult(decRequestId, decBody, actorId);
+
+        assertEquals("PAID", partialOrder.getPaymentStatus());
+        assertEquals(new BigDecimal("140.00"), partialOrder.getSubtotal());
+    }
+
     // =============================== sendResultEmail ===============================
 
     @Test
@@ -934,5 +1099,147 @@ class OrderModificationRequestServiceImplTest {
 
         OrderModificationRequestResponse response = service.create(body, actorId);
         assertNotNull(response);
+    }
+
+    @Test
+    void approveRejectsItemChangeWhenCreditOrderIncreaseExceedsLimit() {
+        UUID requestId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        UUID customerId = UUID.randomUUID();
+        UUID orderItemId = UUID.randomUUID();
+        UUID origVariantId = UUID.randomUUID();
+        UUID newVariantId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+
+        OrderModificationRequest request = OrderModificationRequest.builder()
+                .modificationRequestId(requestId).orderId(orderId).customerId(customerId)
+                .requestStatus(OrderModificationRequestStatus.PENDING_REVIEW)
+                .requestType(OrderModificationRequestType.ITEM_CHANGE)
+                .customerReason("Swap to pricier item").build();
+        Order order = Order.builder().orderId(orderId).customerId(customerId).orderStatus("PROCESSING")
+                .orderChannel("COUNTER").paymentMethod("CREDIT").totalAmount(new BigDecimal("100.00")).build();
+        OrderItem orderItem = OrderItem.builder().orderItemId(orderItemId).orderId(orderId).variantId(origVariantId)
+                .quantity(new BigDecimal("1.00")).unitPrice(new BigDecimal("100.00"))
+                .discountAmount(BigDecimal.ZERO).lineTotal(new BigDecimal("100.00")).build();
+        SalesInvoice draftInvoice = SalesInvoice.builder().invoiceId(UUID.randomUUID()).orderId(orderId)
+                .invoiceType("STORE").status("DRAFT").totalAmount(new BigDecimal("100.00")).build();
+        SalesInvoiceItem draftItem = SalesInvoiceItem.builder().invoiceItemId(UUID.randomUUID())
+                .invoiceId(draftInvoice.getInvoiceId()).orderItemId(orderItemId).variantId(origVariantId)
+                .quantity(new BigDecimal("1.00")).unitPrice(new BigDecimal("100.00"))
+                .discountAmount(BigDecimal.ZERO).lineTotal(new BigDecimal("100.00")).build();
+        OrderModificationRequestItem modItem = OrderModificationRequestItem.builder()
+                .orderItemId(orderItemId).originalVariantId(origVariantId).originalQuantity(new BigDecimal("1.00"))
+                .unitPriceSnapshot(new BigDecimal("100.00")).changeAction(OrderModificationItemAction.SWAP)
+                .requestedVariantId(newVariantId).requestedQuantity(new BigDecimal("1.00")).build();
+        CatalogSkuSummaryDto newSku = CatalogSkuSummaryDto.builder().variantId(newVariantId)
+                .sku("PRICIER").productName("Pricier SKU").variantName("V2")
+                .sellingPrice(new BigDecimal("250.00")).status("ACTIVE").build();
+
+        CreditControlService creditControlApi = org.mockito.Mockito.mock(CreditControlService.class);
+        service.setCreditControlApi(creditControlApi);
+
+        ApproveOrderModificationRequest body = new ApproveOrderModificationRequest();
+        body.setDecisionNote("Approve swap");
+
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(draftInvoice));
+        when(payments.getVerifiedPaymentSummary(orderId))
+                .thenReturn(new VerifiedPaymentSummary(orderId, BigDecimal.ZERO));
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(requestId)).thenReturn(List.of(modItem));
+        when(orderItemRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(orderItem));
+        when(orderItemRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(invoiceItemRepository.findByInvoiceIdInForUpdate(List.of(draftInvoice.getInvoiceId())))
+                .thenReturn(List.of(draftItem));
+        when(catalogApi.getSkuSummary(newVariantId)).thenReturn(Optional.of(newSku));
+        when(creditControlApi.authorize(any())).thenReturn(new CreditAuthorizationDecision(
+                false, "CREDIT_LIMIT_EXCEEDED", new BigDecimal("50.00")));
+
+        AppException thrown = assertThrows(AppException.class, () -> service.approve(requestId, body, actorId, true));
+        assertEquals(SalesErrorCode.CREDIT_LIMIT_EXCEEDED, thrown.getErrorCode());
+    }
+
+    @Test
+    void recordTaxResultSameOrderReplacementReconcilesAllocations() {
+        UUID requestId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        UUID origInvoiceId = UUID.randomUUID();
+        UUID repInvoiceId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+        OrderModificationRequest request = OrderModificationRequest.builder()
+                .modificationRequestId(requestId).orderId(orderId).customerId(UUID.randomUUID())
+                .requestStatus(OrderModificationRequestStatus.PENDING_CANCEL)
+                .requestType(OrderModificationRequestType.ITEM_CHANGE)
+                .originalInvoiceId(origInvoiceId).build();
+        Order order = Order.builder().orderId(orderId).orderStatus("PROCESSING")
+                .paymentMethod("BANK_TRANSFER").totalAmount(new BigDecimal("200.00")).build();
+        SalesInvoice origInvoice = SalesInvoice.builder().invoiceId(origInvoiceId)
+                .orderId(orderId).invoiceType("STORE").status("ISSUED").totalAmount(new BigDecimal("200.00")).build();
+        SalesInvoice repInvoice = SalesInvoice.builder().invoiceId(repInvoiceId)
+                .orderId(orderId).originalInvoiceId(origInvoiceId).invoiceType("REPLACEMENT")
+                .status("ISSUED").totalAmount(new BigDecimal("200.00")).build();
+        RecordOrderModificationTaxResultRequest body = new RecordOrderModificationTaxResultRequest();
+        body.setTaxResultReference("REP-SAME-01");
+        body.setResultingInvoiceId(repInvoiceId);
+
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByInvoiceIdForUpdate(repInvoiceId)).thenReturn(Optional.of(repInvoice));
+        when(invoiceRepository.findByInvoiceIdForUpdate(origInvoiceId)).thenReturn(Optional.of(origInvoice));
+        when(payments.getVerifiedPaymentSummary(orderId))
+                .thenReturn(new VerifiedPaymentSummary(orderId, new BigDecimal("200.00")));
+        when(mapper.toResponse(request)).thenReturn(new OrderModificationRequestResponse());
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(requestId)).thenReturn(List.of());
+        when(mapper.toItemResponses(any())).thenReturn(List.of());
+
+        service.recordTaxResult(requestId, body, actorId);
+
+        verify(paymentAllocations).reconcileOrderModification(new OrderModificationSettlementCommand(
+                orderId, origInvoiceId, orderId, repInvoiceId, null, actorId,
+                "Đối soát phân bổ theo UC-26 " + requestId));
+    }
+
+    @Test
+    void recordTaxResultNegativeAdjustmentWithVerifiedRefundReconcilesSettlement() {
+        UUID requestId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        UUID origInvoiceId = UUID.randomUUID();
+        UUID adjInvoiceId = UUID.randomUUID();
+        UUID refundTxId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+        OrderModificationRequest request = OrderModificationRequest.builder()
+                .modificationRequestId(requestId).orderId(orderId).customerId(UUID.randomUUID())
+                .requestStatus(OrderModificationRequestStatus.PENDING_CANCEL)
+                .requestType(OrderModificationRequestType.ITEM_CHANGE)
+                .originalInvoiceId(origInvoiceId).refundTransactionId(refundTxId).build();
+        Order order = Order.builder().orderId(orderId).orderStatus("PROCESSING")
+                .paymentMethod("BANK_TRANSFER").totalAmount(new BigDecimal("200.00")).build();
+        SalesInvoice adjInvoice = SalesInvoice.builder().invoiceId(adjInvoiceId)
+                .orderId(orderId).originalInvoiceId(origInvoiceId).invoiceType("ADJUSTMENT")
+                .status("ISSUED").totalAmount(new BigDecimal("-60.00")).build();
+        RecordOrderModificationTaxResultRequest body = new RecordOrderModificationTaxResultRequest();
+        body.setTaxResultReference("ADJ-REF-01");
+        body.setResultingInvoiceId(adjInvoiceId);
+
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByInvoiceIdForUpdate(adjInvoiceId)).thenReturn(Optional.of(adjInvoice));
+        when(payments.findCustomerRefund(refundTxId)).thenReturn(Optional.of(
+                new com.aquasuite.ims.dto.finance.response.RefundSettlementView(
+                        refundTxId, orderId, new BigDecimal("60.00"), "VERIFIED")));
+        when(payments.getVerifiedPaymentSummary(orderId))
+                .thenReturn(new VerifiedPaymentSummary(orderId, new BigDecimal("200.00")));
+        when(mapper.toResponse(request)).thenReturn(new OrderModificationRequestResponse());
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(requestId)).thenReturn(List.of());
+        when(mapper.toItemResponses(any())).thenReturn(List.of());
+
+        service.recordTaxResult(requestId, body, actorId);
+
+        verify(paymentAllocations).reconcileOrderModification(new OrderModificationSettlementCommand(
+                orderId, origInvoiceId, orderId, origInvoiceId, refundTxId, actorId,
+                "Đối soát phân bổ theo UC-26 " + requestId));
     }
 }

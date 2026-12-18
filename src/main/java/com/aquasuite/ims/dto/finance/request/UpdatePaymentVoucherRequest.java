@@ -4,7 +4,6 @@ import com.aquasuite.ims.enums.finance.PayeeType;
 import com.aquasuite.ims.enums.finance.PaymentVoucherCategory;
 import com.aquasuite.ims.enums.finance.VoucherPaymentMethod;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Min;
@@ -20,7 +19,6 @@ import lombok.experimental.FieldDefaults;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.List;
 import java.util.UUID;
 
 @Data
@@ -88,6 +86,4 @@ public class UpdatePaymentVoucherRequest {
     Integer attachedDocCount;
 
     String attachedDocRefs;
-
-    List<@NotNull(message = "Dòng phân bổ hóa đơn không được null") @Valid VoucherSupplierAllocationItemRequest> supplierAllocations;
 }

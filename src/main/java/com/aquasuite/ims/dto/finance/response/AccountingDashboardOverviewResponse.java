@@ -16,9 +16,6 @@ public record AccountingDashboardOverviewResponse(
         long lowBalanceAccountCount,
         BigDecimal totalReceivablesAr,
         BigDecimal overdueReceivablesAr,
-        BigDecimal totalPayablesAp,
-        BigDecimal overduePayablesAp,
-        BigDecimal dueSoonPayablesAp,
         BigDecimal periodGrossRevenue,
         BigDecimal periodNetRevenue,
         BigDecimal periodOperatingExpense,
@@ -29,7 +26,6 @@ public record AccountingDashboardOverviewResponse(
         long unreconciledBankTransferCount,
         long unallocatedReceiptCount,
         long pendingVoucherApprovalCount,
-        long mismatchedSupplierInvoiceCount,
         long pendingRefundCount,
         List<SmartAccountingAlertItem> alerts
 ) {}

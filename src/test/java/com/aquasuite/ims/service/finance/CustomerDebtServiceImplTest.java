@@ -565,6 +565,154 @@ class CustomerDebtServiceImplTest {
         verify(eventPublisher, never()).publishEvent(any());
     }
 
+    @Test
+    void cancelledCreditOrderEvenWithIssuedInvoiceDropsDebtToZeroAndRestoresCreditLimit() {
+        SalesOrderDebtDto cancelledOrder = new SalesOrderDebtDto(ORDER_ID, CUSTOMER_ID, "ORD-CANCEL", "COUNTER",
+                "CANCELLED", "UNPAID", new BigDecimal("200.00"), BigDecimal.ZERO,
+                new BigDecimal("200.00"), LocalDate.now().plusDays(30));
+        when(crmApi.getDebtProfile(CUSTOMER_ID)).thenReturn(Optional.of(customer));
+        when(salesReceivableApi.findOrdersByCustomerIds(any())).thenReturn(List.of(cancelledOrder));
+        when(salesReceivableApi.findInvoicesByCustomerIds(any())).thenReturn(List.of(invoice));
+        when(transactionRepository.findByCustomerIdInAndStatusIgnoreCase(any(), eq("VERIFIED"))).thenReturn(List.of());
+
+        var check = service.checkCredit(CUSTOMER_ID, new CreditCheckRequest(null, "COUNTER", new BigDecimal("500.00")));
+
+        assertTrue(check.approved());
+        assertMoney("0.00", check.outstandingBalance());
+        assertMoney("500.00", check.availableCredit());
+    }
+
+    @Test
+    void adjustmentInvoicesIncreaseAndDecreaseIssuedCreditDebtAccurately() {
+        UUID adjReduceId = UUID.randomUUID();
+        SalesOrderDebtDto reducedOrder = new SalesOrderDebtDto(ORDER_ID, CUSTOMER_ID, "ORD-100", "COUNTER",
+                "PROCESSING", "UNPAID", new BigDecimal("150.00"), BigDecimal.ZERO,
+                new BigDecimal("150.00"), LocalDate.now().plusDays(30));
+        SalesInvoiceDebtDto negativeAdj = new SalesInvoiceDebtDto(adjReduceId, ORDER_ID, CUSTOMER_ID,
+                "ADJ-INV-100", "1C26TAA", "MISA-ADJ-100", OffsetDateTime.now(), OffsetDateTime.now(), 30,
+                LocalDate.now().plusDays(30), "ISSUED", new BigDecimal("-50.00"), BigDecimal.ZERO, BigDecimal.ZERO,
+                new BigDecimal("-50.00"), INVOICE_ID, "ADJUSTMENT");
+
+        when(crmApi.getDebtProfile(CUSTOMER_ID)).thenReturn(Optional.of(customer));
+        when(salesReceivableApi.findOrdersByCustomerIds(any())).thenReturn(List.of(reducedOrder));
+        when(salesReceivableApi.findInvoicesByCustomerIds(any())).thenReturn(List.of(invoice, negativeAdj));
+        when(transactionRepository.findByCustomerIdInAndStatusIgnoreCase(any(), eq("VERIFIED"))).thenReturn(List.of());
+        when(auditQueryApi.findByEntity(any(), any())).thenReturn(List.of());
+
+        var detailAfterReduce = service.detail(CUSTOMER_ID);
+        assertMoney("150.00", detailAfterReduce.summary().outstandingBalance());
+        assertMoney("150.00", detailAfterReduce.summary().issuedInvoiceReceivable());
+        assertMoney("0.00", detailAfterReduce.summary().unbilledCommitment());
+        assertMoney("350.00", detailAfterReduce.summary().availableCredit());
+        assertEquals(1, detailAfterReduce.invoices().size());
+        assertMoney("150.00", detailAfterReduce.invoices().getFirst().outstandingAmount());
+
+        UUID adjIncreaseId = UUID.randomUUID();
+        SalesOrderDebtDto swappedUpOrder = new SalesOrderDebtDto(ORDER_ID, CUSTOMER_ID, "ORD-100", "COUNTER",
+                "PROCESSING", "UNPAID", new BigDecimal("280.00"), BigDecimal.ZERO,
+                new BigDecimal("280.00"), LocalDate.now().plusDays(30));
+        SalesInvoiceDebtDto positiveAdj = new SalesInvoiceDebtDto(adjIncreaseId, ORDER_ID, CUSTOMER_ID,
+                "ADJ-INV-200", "1C26TAA", "MISA-ADJ-200", OffsetDateTime.now(), OffsetDateTime.now(), 30,
+                LocalDate.now().plusDays(30), "ISSUED", new BigDecimal("80.00"), BigDecimal.ZERO, BigDecimal.ZERO,
+                new BigDecimal("80.00"), INVOICE_ID, "ADJUSTMENT");
+        when(salesReceivableApi.findOrdersByCustomerIds(any())).thenReturn(List.of(swappedUpOrder));
+        when(salesReceivableApi.findInvoicesByCustomerIds(any())).thenReturn(List.of(invoice, positiveAdj));
+
+        var detailAfterUpsell = service.detail(CUSTOMER_ID);
+        assertMoney("280.00", detailAfterUpsell.summary().outstandingBalance());
+        assertMoney("280.00", detailAfterUpsell.summary().issuedInvoiceReceivable());
+        assertMoney("220.00", detailAfterUpsell.summary().availableCredit());
+    }
+
+    @Test
+    void replacementInvoiceSupersedesOriginalInvoiceWithoutDoubleCountingAndPreservesPaidReceipt() {
+        UUID replacementInvoiceId = UUID.randomUUID();
+        SalesOrderDebtDto replacedOrder = new SalesOrderDebtDto(ORDER_ID, CUSTOMER_ID, "ORD-100", "COUNTER",
+                "PROCESSING", "PARTIALLY_PAID", new BigDecimal("140.00"), BigDecimal.ZERO,
+                new BigDecimal("140.00"), LocalDate.now().plusDays(30));
+        SalesInvoiceDebtDto replacementInvoice = new SalesInvoiceDebtDto(replacementInvoiceId, ORDER_ID, CUSTOMER_ID,
+                "REP-INV-100", "1C26TAA", "MISA-REP-100", OffsetDateTime.now(), OffsetDateTime.now(), 30,
+                LocalDate.now().plusDays(30), "ISSUED", new BigDecimal("140.00"), BigDecimal.ZERO, BigDecimal.ZERO,
+                new BigDecimal("140.00"), INVOICE_ID, "REPLACEMENT");
+        Transaction paidReceipt = receipt(null, ORDER_ID, new BigDecimal("50.00"));
+        PaymentInvoiceAllocation oldAllocation = PaymentInvoiceAllocation.builder()
+                .transactionId(paidReceipt.getTransactionId()).orderId(ORDER_ID).invoiceId(INVOICE_ID)
+                .allocatedAmount(new BigDecimal("50.00")).allocationStatus(PaymentAllocationStatus.ACTIVE).build();
+
+        when(crmApi.getDebtProfile(CUSTOMER_ID)).thenReturn(Optional.of(customer));
+        when(salesReceivableApi.findOrdersByCustomerIds(any())).thenReturn(List.of(replacedOrder));
+        when(salesReceivableApi.findInvoicesByCustomerIds(any())).thenReturn(List.of(invoice, replacementInvoice));
+        when(transactionRepository.findByCustomerIdInAndStatusIgnoreCase(any(), eq("VERIFIED")))
+                .thenReturn(List.of(paidReceipt));
+        when(paymentInvoiceAllocationRepository.findByTransactionIdInAndAllocationStatus(any(), eq(PaymentAllocationStatus.ACTIVE)))
+                .thenReturn(List.of(oldAllocation));
+        when(auditQueryApi.findByEntity(any(), any())).thenReturn(List.of());
+
+        var detail = service.detail(CUSTOMER_ID);
+
+        assertEquals(1, detail.invoices().size());
+        assertEquals(replacementInvoiceId, detail.invoices().getFirst().invoiceId());
+        assertMoney("140.00", detail.summary().issuedInvoiceReceivable());
+        assertMoney("50.00", detail.unallocatedVerifiedReceiptAmount());
+        assertMoney("90.00", detail.summary().outstandingBalance());
+        assertMoney("410.00", detail.summary().availableCredit());
+    }
+
+    @Test
+    void draftCreditOrderModificationAdjustsUnbilledExposureUpAndDown() {
+        SalesInvoiceDebtDto draftStore = new SalesInvoiceDebtDto(INVOICE_ID, ORDER_ID, CUSTOMER_ID,
+                "STORE-100", null, null, OffsetDateTime.now(), null, null, null, "DRAFT",
+                new BigDecimal("200.00"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("200.00"), null, "STORE");
+        SalesOrderDebtDto swappedHigher = new SalesOrderDebtDto(ORDER_ID, CUSTOMER_ID, "ORD-100", "COUNTER",
+                "PROCESSING", "UNPAID", new BigDecimal("300.00"), BigDecimal.ZERO,
+                new BigDecimal("300.00"), LocalDate.now().plusDays(30));
+
+        when(crmApi.getDebtProfile(CUSTOMER_ID)).thenReturn(Optional.of(customer));
+        when(salesReceivableApi.findOrdersByCustomerIds(any())).thenReturn(List.of(swappedHigher));
+        when(salesReceivableApi.findInvoicesByCustomerIds(any())).thenReturn(List.of(draftStore));
+        when(transactionRepository.findByCustomerIdInAndStatusIgnoreCase(any(), eq("VERIFIED"))).thenReturn(List.of());
+
+        var checkHigher = service.checkCredit(CUSTOMER_ID, new CreditCheckRequest(null, "COUNTER", new BigDecimal("250.00")));
+        assertEquals(false, checkHigher.approved());
+        assertMoney("300.00", checkHigher.outstandingBalance());
+        assertMoney("200.00", checkHigher.availableCredit());
+
+        SalesOrderDebtDto reducedLower = new SalesOrderDebtDto(ORDER_ID, CUSTOMER_ID, "ORD-100", "COUNTER",
+                "PROCESSING", "UNPAID", new BigDecimal("120.00"), BigDecimal.ZERO,
+                new BigDecimal("120.00"), LocalDate.now().plusDays(30));
+        when(salesReceivableApi.findOrdersByCustomerIds(any())).thenReturn(List.of(reducedLower));
+
+        var checkLower = service.checkCredit(CUSTOMER_ID, new CreditCheckRequest(null, "COUNTER", new BigDecimal("250.00")));
+        assertTrue(checkLower.approved());
+        assertMoney("120.00", checkLower.outstandingBalance());
+        assertMoney("380.00", checkLower.availableCredit());
+    }
+
+    @Test
+    void cancelledOrderUnrefundedReceiptDoesNotOffsetDebtOnActiveOrders() {
+        UUID cancelledOrderId = UUID.randomUUID();
+        SalesOrderDebtDto cancelledOrder = new SalesOrderDebtDto(cancelledOrderId, CUSTOMER_ID, "ORD-CANCEL", "COUNTER",
+                "CANCELLED", "PAID", new BigDecimal("150.00"), BigDecimal.ZERO,
+                new BigDecimal("150.00"), LocalDate.now().plusDays(30));
+        SalesOrderDebtDto activeOrder = new SalesOrderDebtDto(ORDER_ID, CUSTOMER_ID, "ORD-ACTIVE", "COUNTER",
+                "PROCESSING", "UNPAID", new BigDecimal("200.00"), BigDecimal.ZERO,
+                new BigDecimal("200.00"), LocalDate.now().plusDays(30));
+        Transaction unrefundedReceiptOnCancelledOrder = receipt(null, cancelledOrderId, new BigDecimal("150.00"));
+
+        when(crmApi.getDebtProfile(CUSTOMER_ID)).thenReturn(Optional.of(customer));
+        when(salesReceivableApi.findOrdersByCustomerIds(any())).thenReturn(List.of(cancelledOrder, activeOrder));
+        when(salesReceivableApi.findInvoicesByCustomerIds(any())).thenReturn(List.of(invoice));
+        when(transactionRepository.findByCustomerIdInAndStatusIgnoreCase(any(), eq("VERIFIED")))
+                .thenReturn(List.of(unrefundedReceiptOnCancelledOrder));
+        when(auditQueryApi.findByEntity(any(), any())).thenReturn(List.of());
+
+        var detail = service.detail(CUSTOMER_ID);
+
+        assertMoney("0.00", detail.unallocatedVerifiedReceiptAmount());
+        assertMoney("200.00", detail.summary().outstandingBalance());
+        assertMoney("300.00", detail.summary().availableCredit());
+    }
+
     private Transaction receipt(UUID invoiceId, UUID orderId, BigDecimal amount) {
         return Transaction.builder().transactionId(UUID.randomUUID()).transactionCode("TXT-100")
                 .transactionType("RECEIPT").category("CUSTOMER_PAYMENT").customerId(CUSTOMER_ID)

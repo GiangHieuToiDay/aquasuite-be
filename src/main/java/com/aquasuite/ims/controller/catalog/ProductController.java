@@ -152,7 +152,7 @@ public class ProductController {
         return ResponseEntity.ok(ApiResponse.ok(null, "Xóa sản phẩm thành công"));
     }
 
-    // ── Variant endpoints ───────────────────────────────────────────────────
+    // ── Variant endpoints
 
     @GetMapping("/api/v1/catalog/products/{productId}/variants")
     @PreAuthorize("hasAnyRole('SHOP_OWNER')")

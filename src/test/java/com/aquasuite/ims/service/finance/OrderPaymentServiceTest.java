@@ -16,6 +16,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import com.aquasuite.ims.repository.finance.FinanceLockRepository;
+import com.aquasuite.ims.service.finance.impl.CashAccountBalanceUpdater;
 import com.aquasuite.ims.service.finance.impl.OrderPaymentServiceImpl;
 import java.math.BigDecimal;
 import java.util.List;
@@ -180,5 +181,18 @@ class OrderPaymentServiceTest {
                         && "VERIFIED".equals(t.getStatus())
                         && "BANK_TRANSFER".equals(t.getPaymentMethod())
                         && storeInvoiceId.equals(t.getInvoiceId())));
+    }
+
+    @Test void cashPaymentCreditsDefaultCashAccountBalance() {
+        CashAccountBalanceUpdater updater = mock(CashAccountBalanceUpdater.class);
+        service.setCashAccountBalanceUpdater(updater);
+        when(iam.getCurrentUserId()).thenReturn(actorId);
+        when(sales.lockOrderPaymentInfo(orderId)).thenReturn(Optional.of(order));
+        when(transactions.findByOrderIdAndTransactionTypeIgnoreCase(orderId, "RECEIPT")).thenReturn(List.of());
+
+        service.record(orderId, new RecordOrderPaymentRequest(UUID.randomUUID(),
+                new BigDecimal("3000000"), RecordOrderPaymentRequest.Method.CASH, null, null));
+
+        verify(updater).creditVerifiedReceipt("CASH", new BigDecimal("3000000"));
     }
 }

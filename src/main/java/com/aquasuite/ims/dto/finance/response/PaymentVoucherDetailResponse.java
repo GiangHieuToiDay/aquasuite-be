@@ -87,7 +87,6 @@ public class PaymentVoucherDetailResponse {
     OffsetDateTime createdAt;
     OffsetDateTime updatedAt;
     OfficialFormMetadata officialForm;
-    List<VoucherAllocationLineResponse> supplierAllocations;
 
     @Data
     @Builder

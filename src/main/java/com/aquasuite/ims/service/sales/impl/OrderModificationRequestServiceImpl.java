@@ -2,10 +2,13 @@ package com.aquasuite.ims.service.sales.impl;
 
 import com.aquasuite.ims.service.catalog.CatalogLookupService;
 import com.aquasuite.ims.dto.catalog.response.CatalogSkuSummaryDto;
+import com.aquasuite.ims.service.finance.CreditControlService;
 import com.aquasuite.ims.service.finance.PaymentService;
 import com.aquasuite.ims.service.finance.PaymentAllocationService;
+import com.aquasuite.ims.dto.finance.command.CreditAuthorizationCommand;
 import com.aquasuite.ims.dto.finance.command.OrderModificationSettlementCommand;
 import com.aquasuite.ims.dto.finance.command.PendingCustomerRefundCommand;
+import com.aquasuite.ims.dto.finance.response.CreditAuthorizationDecision;
 import com.aquasuite.ims.service.fulfillment.DeliveryCodQueryService;
 import com.aquasuite.ims.service.inventory.StockReservationService;
 import com.aquasuite.ims.event.sales.OrderModificationRequestReviewedEvent;
@@ -24,6 +27,7 @@ import com.aquasuite.ims.enums.sales.PaymentStatus;
 import com.aquasuite.ims.enums.sales.OrderStatus;
 import com.aquasuite.ims.enums.sales.SalesInvoiceStatus;
 import com.aquasuite.ims.exception.sales.OrderModificationErrorCode;
+import com.aquasuite.ims.exception.sales.SalesErrorCode;
 import com.aquasuite.ims.mapper.sales.OrderModificationRequestMapper;
 import com.aquasuite.ims.dto.sales.request.ApproveOrderModificationRequest;
 import com.aquasuite.ims.dto.sales.request.CreateOrderModificationRequest;
@@ -76,6 +80,12 @@ public class OrderModificationRequestServiceImpl {
     private final CatalogLookupService catalogApi;
     private final StockReservationService reservations;
     private final ApplicationEventPublisher events;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CreditControlService creditControlApi;
+
+    void setCreditControlApi(CreditControlService creditControlApi) {
+        this.creditControlApi = creditControlApi;
+    }
     @Transactional(readOnly = true)
     public Page<OrderModificationRequestResponse> list(Pageable page, boolean accountantOnly) {
         Pageable safePage = com.aquasuite.ims.util.PageableUtils.sanitizePageable(
@@ -354,7 +364,11 @@ public class OrderModificationRequestServiceImpl {
             request.setPriceDifference(amount(order.getTotalAmount()).subtract(verifiedAmount));
             request.setRequestStatus(OrderModificationRequestStatus.APPROVED);
         } else if (requiresPendingCancellation(taxLinked, verifiedAmount)) {
-            request.setPriceDifference(proposedTotal(request, order.getTotalAmount()).subtract(verifiedAmount));
+            BigDecimal proposed = proposedTotal(request, order.getTotalAmount());
+            if (request.getRequestType() == OrderModificationRequestType.ITEM_CHANGE) {
+                enforceIncrementalCreditLimitIfIncreased(order, amount(order.getTotalAmount()), proposed);
+            }
+            request.setPriceDifference(proposed.subtract(verifiedAmount));
             request.setRequestStatus(OrderModificationRequestStatus.PENDING_CANCEL);
             invoiceRepository.findElectronicallyIntegratedInvoicesByOrderId(order.getOrderId()).stream()
                     .findFirst().ifPresent(invoice -> request.setOriginalInvoiceId(invoice.getInvoiceId()));
@@ -408,10 +422,52 @@ public class OrderModificationRequestServiceImpl {
             Order order = orderRepository.findByIdForUpdate(request.getOrderId())
                     .orElseThrow(() -> new AppException(OrderModificationErrorCode.ORDER_NOT_ELIGIBLE));
             cancelOrder(order, request, actorId);
+        } else if (request.getRequestType() == OrderModificationRequestType.ITEM_CHANGE) {
+            Order order = orderRepository.findByIdForUpdate(request.getOrderId())
+                    .orElseThrow(() -> new AppException(OrderModificationErrorCode.ORDER_NOT_ELIGIBLE));
+            synchronizeSameOrderInvoiceAdjustment(order, request, resultInvoice);
         }
         request.setRequestStatus(OrderModificationRequestStatus.APPROVED);
         audit(actorId, request, "TAX_RESULT_RECORDED", previous, request.getRequestStatus(), request.getTaxResultReference());
         return toResponse(request);
+    }
+
+    private void synchronizeSameOrderInvoiceAdjustment(
+            Order order, OrderModificationRequest request, SalesInvoice resultInvoice) {
+        BigDecimal delta = BigDecimal.ZERO;
+        if ("ADJUSTMENT".equalsIgnoreCase(resultInvoice.getInvoiceType())) {
+            delta = amount(resultInvoice.getTotalAmount());
+        } else if ("REPLACEMENT".equalsIgnoreCase(resultInvoice.getInvoiceType())) {
+            UUID origId = resultInvoice.getOriginalInvoiceId() != null
+                    ? resultInvoice.getOriginalInvoiceId()
+                    : request.getOriginalInvoiceId();
+            if (origId != null && !origId.equals(resultInvoice.getInvoiceId())) {
+                BigDecimal originalTotal = invoiceRepository.findByInvoiceIdForUpdate(origId)
+                        .map(orig -> amount(orig.getTotalAmount()))
+                        .orElse(amount(resultInvoice.getTotalAmount()));
+                delta = amount(resultInvoice.getTotalAmount()).subtract(originalTotal);
+            }
+        }
+        BigDecimal previousTotal = amount(order.getTotalAmount());
+        BigDecimal newTotal = previousTotal.add(delta).max(BigDecimal.ZERO);
+        enforceIncrementalCreditLimitIfIncreased(order, previousTotal, newTotal);
+        if (order.getSubtotal() != null) {
+            order.setSubtotal(amount(order.getSubtotal()).add(delta).max(BigDecimal.ZERO));
+        }
+        order.setTotalAmount(newTotal);
+        if (order.getRemainingDebtAmount() != null || order.getDepositAmount() != null) {
+            order.setRemainingDebtAmount(newTotal.subtract(amount(order.getDepositAmount())).max(BigDecimal.ZERO));
+        }
+        order.setUpdatedAt(OffsetDateTime.now());
+        BigDecimal verifiedAmount = amount(payments.getVerifiedPaymentSummary(order.getOrderId()).verifiedAmount());
+        request.setPriceDifference(newTotal.subtract(verifiedAmount));
+        if (verifiedAmount.signum() <= 0) {
+            order.setPaymentStatus(PaymentStatus.UNPAID.name());
+        } else if (verifiedAmount.compareTo(newTotal) >= 0) {
+            order.setPaymentStatus(PaymentStatus.PAID.name());
+        } else {
+            order.setPaymentStatus(PaymentStatus.PARTIALLY_PAID.name());
+        }
     }
 
     private void reconcileVerifiedReceiptsForTaxResult(
@@ -419,14 +475,25 @@ public class OrderModificationRequestServiceImpl {
     ) {
         if (request.getOriginalInvoiceId() == null) return;
         boolean fullCancellation = request.getRequestType() == OrderModificationRequestType.FULL_CANCELLATION;
-        // An Issued_Undelivered partial adjustment offsets its original invoice but keeps the same order.
-        // Only a full cancellation or UC-21 replacement order may move receipt value across invoice/order boundaries.
         boolean replacementOrder = request.getReplacementOrderId() != null;
-        if (!fullCancellation && !replacementOrder) return;
+        boolean sameOrderReplacement = "REPLACEMENT".equalsIgnoreCase(resultInvoice.getInvoiceType())
+                && request.getOrderId().equals(resultInvoice.getOrderId())
+                && !request.getOriginalInvoiceId().equals(resultInvoice.getInvoiceId());
+        boolean negativeAdjustmentWithRefund = request.getRequestType() == OrderModificationRequestType.ITEM_CHANGE
+                && "ADJUSTMENT".equalsIgnoreCase(resultInvoice.getInvoiceType())
+                && amount(resultInvoice.getTotalAmount()).signum() < 0
+                && request.getOrderId().equals(resultInvoice.getOrderId())
+                && request.getRefundTransactionId() != null;
+        if (!fullCancellation && !replacementOrder && !sameOrderReplacement && !negativeAdjustmentWithRefund) {
+            return;
+        }
+        UUID targetOrderId = fullCancellation ? null : resultInvoice.getOrderId();
+        UUID targetInvoiceId = fullCancellation
+                ? null
+                : (negativeAdjustmentWithRefund ? request.getOriginalInvoiceId() : resultInvoice.getInvoiceId());
         paymentAllocations.reconcileOrderModification(new OrderModificationSettlementCommand(
                 request.getOrderId(), request.getOriginalInvoiceId(),
-                fullCancellation ? null : resultInvoice.getOrderId(),
-                fullCancellation ? null : resultInvoice.getInvoiceId(),
+                targetOrderId, targetInvoiceId,
                 request.getRefundTransactionId(), actorId,
                 "Đối soát phân bổ theo UC-26 " + request.getModificationRequestId()
         ));
@@ -665,15 +732,37 @@ public class OrderModificationRequestServiceImpl {
         BigDecimal subtotal = currentItems.stream().map(item -> amount(item.getLineTotal())).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal invoiceDiscount = invoices.stream().filter(invoice -> !SalesInvoiceStatus.CANCELLED.name().equalsIgnoreCase(invoice.getStatus()))
                 .map(invoice -> amount(invoice.getDiscountAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal previousTotal = amount(order.getTotalAmount());
         BigDecimal total = invoices.stream().filter(invoice -> !SalesInvoiceStatus.CANCELLED.name().equalsIgnoreCase(invoice.getStatus()))
                 .map(invoice -> amount(invoice.getTotalAmount())).reduce(BigDecimal.ZERO, BigDecimal::add)
                 .add(amount(order.getShippingFee()));
+        enforceIncrementalCreditLimitIfIncreased(order, previousTotal, total);
         order.setSubtotal(subtotal);
         order.setDiscountAmount(currentItems.stream().map(item -> amount(item.getDiscountAmount()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add).add(invoiceDiscount));
         order.setTotalAmount(total);
         if (order.getRemainingDebtAmount() != null || order.getDepositAmount() != null) {
             order.setRemainingDebtAmount(total.subtract(amount(order.getDepositAmount())).max(BigDecimal.ZERO));
+        }
+    }
+
+    private void enforceIncrementalCreditLimitIfIncreased(
+            Order order, BigDecimal previousTotal, BigDecimal newTotal
+    ) {
+        if (creditControlApi == null
+                || !PaymentMethod.CREDIT.name().equalsIgnoreCase(order.getPaymentMethod())
+                || OrderStatus.DRAFT.name().equalsIgnoreCase(order.getOrderStatus())
+                || OrderStatus.CANCELLED.name().equalsIgnoreCase(order.getOrderStatus())) {
+            return;
+        }
+        BigDecimal delta = newTotal.subtract(previousTotal);
+        if (delta.compareTo(BigDecimal.ZERO) <= 0) {
+            return;
+        }
+        CreditAuthorizationDecision decision = creditControlApi.authorize(new CreditAuthorizationCommand(
+                order.getCustomerId(), order.getOrderId(), order.getOrderChannel(), delta));
+        if (decision != null && !decision.approved()) {
+            throw new AppException(SalesErrorCode.CREDIT_LIMIT_EXCEEDED);
         }
     }
 
@@ -720,6 +809,18 @@ public class OrderModificationRequestServiceImpl {
     public boolean hasActiveRequest(UUID orderId) {
         return requestRepository.existsByOrderIdAndRequestStatusIn(orderId,
                 List.of(OrderModificationRequestStatus.PENDING_REVIEW, OrderModificationRequestStatus.PENDING_CANCEL));
+    }
+
+    public boolean hasPendingTerminationRequest(UUID orderId) {
+        if (orderId == null) {
+            return false;
+        }
+        return requestRepository.existsByOrderIdAndRequestStatusIn(
+                orderId, List.of(OrderModificationRequestStatus.PENDING_CANCEL))
+                || requestRepository.existsByOrderIdAndRequestStatusInAndRequestTypeIn(
+                        orderId,
+                        List.of(OrderModificationRequestStatus.PENDING_REVIEW),
+                        List.of(OrderModificationRequestType.FULL_CANCELLATION));
     }
 
     private void applyPendingConfirmationItemChange(Order order, OrderModificationRequest request) {

@@ -13,6 +13,7 @@ import com.aquasuite.ims.dto.sales.response.SalesOrderPaymentInfoDto;
 import com.aquasuite.ims.exception.AppException;
 import com.aquasuite.ims.exception.CommonErrorCode;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -44,6 +45,12 @@ public class PaymentVerificationServiceImpl {
     /** Xác định kế toán đang thực hiện quyết định. */
     private final IamQueryService iam;
     private final PaymentAllocationService paymentAllocationService;
+    @Autowired(required = false)
+    private CashAccountBalanceUpdater cashAccountBalanceUpdater;
+
+    public void setCashAccountBalanceUpdater(CashAccountBalanceUpdater cashAccountBalanceUpdater) {
+        this.cashAccountBalanceUpdater = cashAccountBalanceUpdater;
+    }
 
     /**
      * Liệt kê khoản chuyển khoản đang chờ xác minh theo thứ tự ghi nhận, có thể lọc theo đơn.
@@ -136,6 +143,9 @@ public class PaymentVerificationServiceImpl {
         locked.setApprovedBy(actorId);
         locked.setApprovedAt(now);
         transactions.saveAndFlush(locked);
+        if (cashAccountBalanceUpdater != null) {
+            cashAccountBalanceUpdater.creditVerifiedReceipt(locked.getPaymentMethod(), locked.getAmount());
+        }
 
         BigDecimal newVerified = verified.add(locked.getAmount());
         sales.updatePaymentStatus(orderId,

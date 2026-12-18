@@ -1574,4 +1574,59 @@ class SalesOrderServiceTest {
         assertThat(result).containsExactly(activeRequest);
         verify(modificationService).listActiveForCustomer(customerId);
     }
+
+    @Test
+    @DisplayName("UC-22: Từ chối đơn Online đã thu tiền một phần (PARTIALLY_PAID) vẫn tạo yêu cầu hoàn tiền theo số đã xác minh")
+    void rejectOnlineOrder_PartiallyPaid_CreatesPendingCustomerRefundForVerifiedAmount() {
+        UUID orderId = UUID.randomUUID();
+        Order onlineOrder = Order.builder()
+                .orderId(orderId)
+                .orderCode("SO-20261218-PARTIAL")
+                .customerId(customerId)
+                .orderType(OrderType.RETAIL.name())
+                .orderChannel(OrderChannel.ONLINE.name())
+                .orderStatus(OrderStatus.PENDING_CONFIRMATION.name())
+                .paymentStatus(PaymentStatus.PARTIALLY_PAID.name())
+                .paymentMethod(PaymentMethod.BANK_TRANSFER.name())
+                .totalAmount(new BigDecimal("5000000"))
+                .build();
+
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(onlineOrder));
+        when(orderRepository.findById(orderId)).thenReturn(Optional.of(onlineOrder));
+        when(onlinePayosPaymentRepository.findByOrderId(orderId)).thenReturn(Optional.empty());
+        when(orderReceivableApi.getVerifiedPaymentSummary(orderId))
+                .thenReturn(new com.aquasuite.ims.dto.finance.response.VerifiedPaymentSummary(
+                        orderId, new BigDecimal("1500000")));
+        when(orderItemRepository.findByOrderId(orderId)).thenReturn(List.of());
+        when(salesInvoiceRepository.findByOrderIdAndInvoiceType(orderId, "STORE")).thenReturn(Optional.empty());
+
+        SalesOrderDetailResponse response = salesOrderService.rejectOnlineOrder(
+                orderId, RejectOnlineOrderRequest.builder().reason("Hết hàng nhập").build());
+
+        assertThat(response.getOrderStatus()).isEqualTo("CANCELLED");
+        verify(orderReceivableApi).createPendingCustomerRefund(org.mockito.ArgumentMatchers.argThat(cmd ->
+                orderId.equals(cmd.orderId()) && new BigDecimal("1500000").compareTo(cmd.amount()) == 0));
+    }
+
+    @Test
+    @DisplayName("getOrderPaymentInfo khóa thanh toán khi đơn có yêu cầu hủy đang PENDING_CANCEL hoặc chờ duyệt")
+    void getOrderPaymentInfo_BlocksPaymentDuringPendingTermination() {
+        UUID orderId = UUID.randomUUID();
+        Order processingOrder = Order.builder()
+                .orderId(orderId)
+                .orderCode("SO-GUARD-01")
+                .customerId(customerId)
+                .orderStatus(OrderStatus.PROCESSING.name())
+                .paymentStatus(PaymentStatus.UNPAID.name())
+                .totalAmount(new BigDecimal("1000000"))
+                .build();
+        when(orderRepository.findById(orderId)).thenReturn(Optional.of(processingOrder));
+        when(salesInvoiceRepository.findByOrderIdAndInvoiceType(orderId, "STORE")).thenReturn(Optional.empty());
+        when(modificationService.hasPendingTerminationRequest(orderId)).thenReturn(true);
+
+        var info = salesOrderService.getOrderPaymentInfo(orderId);
+
+        assertThat(info).isPresent();
+        assertThat(info.get().validForPayment()).isFalse();
+    }
 }

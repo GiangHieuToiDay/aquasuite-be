@@ -15,9 +15,7 @@ import com.aquasuite.ims.entity.finance.CashAccount;
 import com.aquasuite.ims.entity.finance.PaymentInvoiceAllocation;
 import com.aquasuite.ims.entity.finance.PaymentReceiptRefundSettlement;
 import com.aquasuite.ims.entity.finance.PaymentVoucher;
-import com.aquasuite.ims.entity.finance.SupplierInvoice;
 import com.aquasuite.ims.entity.finance.Transaction;
-import com.aquasuite.ims.entity.inventory.Supplier;
 import com.aquasuite.ims.entity.sales.Order;
 import com.aquasuite.ims.entity.sales.SalesInvoice;
 import com.aquasuite.ims.enums.finance.CashAccountStatus;
@@ -25,9 +23,6 @@ import com.aquasuite.ims.enums.finance.CashAccountType;
 import com.aquasuite.ims.enums.finance.PaymentAllocationStatus;
 import com.aquasuite.ims.enums.finance.PaymentVoucherCategory;
 import com.aquasuite.ims.enums.finance.PaymentVoucherStatus;
-import com.aquasuite.ims.enums.finance.SupplierInvoicePaymentStatus;
-import com.aquasuite.ims.enums.finance.SupplierInvoiceStatus;
-import com.aquasuite.ims.enums.finance.ThreeWayMatchStatus;
 import com.aquasuite.ims.exception.AppException;
 import com.aquasuite.ims.exception.CommonErrorCode;
 import com.aquasuite.ims.exception.finance.FinancialReportErrorCode;
@@ -37,9 +32,7 @@ import com.aquasuite.ims.repository.finance.CashAccountRepository;
 import com.aquasuite.ims.repository.finance.PaymentInvoiceAllocationRepository;
 import com.aquasuite.ims.repository.finance.PaymentReceiptRefundSettlementRepository;
 import com.aquasuite.ims.repository.finance.PaymentVoucherRepository;
-import com.aquasuite.ims.repository.finance.SupplierInvoiceRepository;
 import com.aquasuite.ims.repository.finance.TransactionRepository;
-import com.aquasuite.ims.repository.inventory.SupplierRepository;
 import com.aquasuite.ims.repository.sales.EInvoiceIntegrationLogRepository;
 import com.aquasuite.ims.repository.sales.OrderRepository;
 import com.aquasuite.ims.repository.sales.SalesInvoiceRepository;
@@ -80,7 +73,6 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
     static final ZoneId VIETNAM_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final BigDecimal ZERO = BigDecimal.ZERO;
     private static final BigDecimal OWNER_APPROVAL_THRESHOLD = new BigDecimal("20000000");
-    private static final int DUE_SOON_DAYS = 7;
     private static final int MAX_BUCKET_ITEMS = 50;
     private static final int MAX_PREPOPULATED_BUCKETS = 120;
     private static final DateTimeFormatter VN_DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
@@ -90,14 +82,12 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
 
     private final CashAccountRepository cashAccountRepository;
     private final PaymentVoucherRepository paymentVoucherRepository;
-    private final SupplierInvoiceRepository supplierInvoiceRepository;
     private final TransactionRepository transactionRepository;
     private final PaymentInvoiceAllocationRepository paymentInvoiceAllocationRepository;
     private final PaymentReceiptRefundSettlementRepository paymentReceiptRefundSettlementRepository;
     private final SalesInvoiceRepository salesInvoiceRepository;
     private final EInvoiceIntegrationLogRepository eInvoiceIntegrationLogRepository;
     private final CustomerRepository customerRepository;
-    private final SupplierRepository supplierRepository;
     private final OrderRepository orderRepository;
     private final FinancialReportService financialReportService;
 
@@ -146,49 +136,10 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
         }
         BigDecimal totalLiquidAssets = totalCashBalance.add(totalBankBalance);
 
-        // Reuse FinancialReportService so AR/AP and P&L match Reports 100%
+        // Reuse FinancialReportService so AR and P&L match Reports 100%
         DebtAgingReportResponse arAging = financialReportService.getDebtAgingReport("AR", today);
         BigDecimal totalReceivablesAr = arAging != null ? amount(arAging.grandTotalRemaining()) : ZERO;
         BigDecimal overdueReceivablesAr = sumOverdueFromAging(arAging);
-
-        DebtAgingReportResponse apAging = financialReportService.getDebtAgingReport("AP", today);
-        BigDecimal totalPayablesAp = ZERO;
-        BigDecimal overduePayablesAp = ZERO;
-        if (apAging != null) {
-            if (supplierId == null) {
-                totalPayablesAp = amount(apAging.grandTotalRemaining());
-                overduePayablesAp = sumOverdueFromAging(apAging);
-            } else if (apAging.rows() != null) {
-                for (DebtAgingPartnerRowResponse row : apAging.rows()) {
-                    if (supplierId.equals(row.partnerId())) {
-                        totalPayablesAp = totalPayablesAp.add(amount(row.totalRemaining()));
-                        overduePayablesAp = overduePayablesAp
-                                .add(amount(row.overdue1To30()))
-                                .add(amount(row.overdue31To60()))
-                                .add(amount(row.overdue61To90()))
-                                .add(amount(row.overdueOver90()));
-                    }
-                }
-            }
-        }
-
-        List<SupplierInvoice> confirmedUnpaidInvoices = loadConfirmedUnpaidInvoices(supplierId);
-        BigDecimal dueSoonPayablesAp = ZERO;
-        long dueSoonInvoiceCount = 0;
-        long overdueApInvoiceCount = 0;
-        LocalDate dueSoonHorizon = today.plusDays(DUE_SOON_DAYS);
-        for (SupplierInvoice inv : confirmedUnpaidInvoices) {
-            BigDecimal rem = remainingOf(inv);
-            if (rem.compareTo(ZERO) <= 0 || inv.getDueDate() == null) {
-                continue;
-            }
-            if (inv.getDueDate().isBefore(today)) {
-                overdueApInvoiceCount++;
-            } else if (!inv.getDueDate().isAfter(dueSoonHorizon)) {
-                dueSoonInvoiceCount++;
-                dueSoonPayablesAp = dueSoonPayablesAp.add(rem);
-            }
-        }
 
         PnlReportResponse pnl = financialReportService.getPnlReport(effectiveFrom, effectiveTo);
         BigDecimal periodGrossRevenue = pnl != null ? amount(pnl.grossRevenue()) : ZERO;
@@ -224,15 +175,6 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
                 .map(v -> amount(v.getAmount()))
                 .reduce(ZERO, BigDecimal::add);
 
-        List<SupplierInvoice> mismatchedInvoices = loadMismatchedOrPendingReviewInvoices(supplierId);
-        long mismatchedSupplierInvoiceCount = mismatchedInvoices.size();
-        BigDecimal mismatchedAmount = mismatchedInvoices.stream()
-                .map(inv -> {
-                    BigDecimal rem = remainingOf(inv);
-                    return rem.compareTo(ZERO) > 0 ? rem : amount(inv.getTotalAmount());
-                })
-                .reduce(ZERO, BigDecimal::add);
-
         List<Transaction> pendingRefunds = loadPendingRefundCandidates();
         long pendingRefundCount = pendingRefunds.size();
         BigDecimal pendingRefundAmount = sumTransactions(pendingRefunds);
@@ -242,12 +184,9 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
 
         List<SmartAccountingAlertItem> alerts = buildSmartAlerts(
                 lowBalanceAccountCount, lowBalanceAmount,
-                overdueApInvoiceCount, overduePayablesAp,
-                mismatchedSupplierInvoiceCount, mismatchedAmount,
                 ownerVoucherCount, ownerVoucherAmount,
                 pendingVoucherApprovalCount, pendingVoucherAmount,
                 pendingRefundCount, pendingRefundAmount,
-                dueSoonInvoiceCount, dueSoonPayablesAp,
                 arAging, overdueReceivablesAr,
                 unreconciledBankTransferCount, unreconciledBankTransferAmount,
                 unallocatedReceiptCount, unallocatedReceiptAmount,
@@ -262,9 +201,6 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
                 .lowBalanceAccountCount(lowBalanceAccountCount)
                 .totalReceivablesAr(totalReceivablesAr)
                 .overdueReceivablesAr(overdueReceivablesAr)
-                .totalPayablesAp(totalPayablesAp)
-                .overduePayablesAp(overduePayablesAp)
-                .dueSoonPayablesAp(dueSoonPayablesAp)
                 .periodGrossRevenue(periodGrossRevenue)
                 .periodNetRevenue(periodNetRevenue)
                 .periodOperatingExpense(periodOperatingExpense)
@@ -275,7 +211,6 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
                 .unreconciledBankTransferCount(unreconciledBankTransferCount)
                 .unallocatedReceiptCount(unallocatedReceiptCount)
                 .pendingVoucherApprovalCount(pendingVoucherApprovalCount)
-                .mismatchedSupplierInvoiceCount(mismatchedSupplierInvoiceCount)
                 .pendingRefundCount(pendingRefundCount)
                 .alerts(alerts)
                 .build();
@@ -417,36 +352,14 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
         // 3. CUSTOMER_REFUND_PENDING
         List<Transaction> pendingRefunds = loadPendingRefundCandidates();
 
-        // 4. THREE_WAY_MISMATCH
-        List<SupplierInvoice> mismatchedInvoices = loadMismatchedOrPendingReviewInvoices(null).stream()
-                .sorted(Comparator.comparing(SupplierInvoice::getDueDate, Comparator.nullsLast(Comparator.naturalOrder()))
-                        .thenComparing(SupplierInvoice::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
-                .toList();
-
-        // 5. AP_DUE_OR_OVERDUE
-        LocalDate dueSoonHorizon = today.plusDays(DUE_SOON_DAYS);
-        List<SupplierInvoice> dueOrOverdueInvoices = loadConfirmedUnpaidInvoices(null).stream()
-                .filter(inv -> remainingOf(inv).compareTo(ZERO) > 0)
-                .filter(inv -> inv.getDueDate() != null && !inv.getDueDate().isAfter(dueSoonHorizon))
-                .sorted(Comparator.comparing(SupplierInvoice::getDueDate)
-                        .thenComparing(SupplierInvoice::getInvoiceDate, Comparator.nullsLast(Comparator.naturalOrder())))
-                .toList();
-
-        // 6. BANK_TRANSFER_VERIFICATION
+        // 4. BANK_TRANSFER_VERIFICATION
         List<Transaction> pendingBankTransfers = loadPendingBankTransfers();
 
-        // 7. UNALLOCATED_RECEIPTS_AND_EINVOICE
+        // 5. UNALLOCATED_RECEIPTS_AND_EINVOICE
         List<ReceiptWithRemaining> unallocatedReceipts = loadUnallocatedVerifiedReceipts();
         List<SalesInvoice> pendingEInvoices = loadPendingElectronicInvoices();
 
         // Batch-load lookup maps
-        Set<UUID> supplierIds = new HashSet<>();
-        pendingVouchers.stream().map(PaymentVoucher::getSupplierId).filter(Objects::nonNull).forEach(supplierIds::add);
-        approvedVouchers.stream().map(PaymentVoucher::getSupplierId).filter(Objects::nonNull).forEach(supplierIds::add);
-        mismatchedInvoices.stream().map(SupplierInvoice::getSupplierId).filter(Objects::nonNull).forEach(supplierIds::add);
-        dueOrOverdueInvoices.stream().map(SupplierInvoice::getSupplierId).filter(Objects::nonNull).forEach(supplierIds::add);
-        Map<UUID, Supplier> suppliersById = loadSuppliersById(supplierIds);
-
         Set<UUID> customerIds = new HashSet<>();
         pendingRefunds.stream().map(Transaction::getCustomerId).filter(Objects::nonNull).forEach(customerIds::add);
         pendingBankTransfers.stream().map(Transaction::getCustomerId).filter(Objects::nonNull).forEach(customerIds::add);
@@ -472,16 +385,10 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
         // Bucket 3: CUSTOMER_REFUND_PENDING
         buckets.add(buildRefundBucket(pendingRefunds, customersById, ordersById));
 
-        // Bucket 4: THREE_WAY_MISMATCH
-        buckets.add(buildThreeWayMismatchBucket(mismatchedInvoices, suppliersById));
-
-        // Bucket 5: AP_DUE_OR_OVERDUE
-        buckets.add(buildApDueOrOverdueBucket(dueOrOverdueInvoices, suppliersById, today));
-
-        // Bucket 6: BANK_TRANSFER_VERIFICATION
+        // Bucket 4: BANK_TRANSFER_VERIFICATION
         buckets.add(buildBankTransferBucket(pendingBankTransfers, customersById, ordersById));
 
-        // Bucket 7: UNALLOCATED_RECEIPTS_AND_EINVOICE
+        // Bucket 5: UNALLOCATED_RECEIPTS_AND_EINVOICE
         buckets.add(buildUnallocatedAndEInvoiceBucket(unallocatedReceipts, pendingEInvoices, customersById, ordersById));
 
         long totalPendingTasks = buckets.stream().mapToLong(AccountingTaskBucketResponse::totalCount).sum();
@@ -493,10 +400,7 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
         long highPriorityCount = countHighPriorityTasks(
                 pendingVouchers,
                 pendingRefunds,
-                mismatchedInvoices,
-                dueOrOverdueInvoices,
-                pendingBankTransfers,
-                today);
+                pendingBankTransfers);
 
         return AccountingTaskCenterResponse.builder()
                 .generatedAt(OffsetDateTime.now(VIETNAM_ZONE))
@@ -563,7 +467,7 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
                         .title(v.getReason() != null && !v.getReason().isBlank()
                                 ? v.getReason()
                                 : "Phiếu chi đã duyệt chờ thực chi")
-                        .subtitle("Đã được phê duyệt, chờ kế toán xác nhận xuất quỹ / UNC")
+                        .subtitle("Đã được phê duyệt, chờ kế toán xác nhận chi tiền")
                         .counterpartyName(v.getRecipientName())
                         .amount(amount(v.getAmount()))
                         .dueDate(v.getVoucherDate())
@@ -627,110 +531,6 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
                 .totalCount(refunds.size())
                 .totalAmount(sumTransactions(refunds))
                 .priority(refunds.isEmpty() ? "LOW" : "HIGH")
-                .targetRoute(route)
-                .items(items)
-                .build();
-    }
-
-    private AccountingTaskBucketResponse buildThreeWayMismatchBucket(
-            List<SupplierInvoice> invoices,
-            Map<UUID, Supplier> suppliersById) {
-        String code = "THREE_WAY_MISMATCH";
-        String route = "/app/accounts-payable";
-        boolean hasMismatch = invoices.stream().anyMatch(i -> i.getMatchingStatus() == ThreeWayMatchStatus.MISMATCHED);
-        BigDecimal totalAmount = invoices.stream()
-                .map(inv -> {
-                    BigDecimal rem = remainingOf(inv);
-                    return rem.compareTo(ZERO) > 0 ? rem : amount(inv.getTotalAmount());
-                })
-                .reduce(ZERO, BigDecimal::add);
-
-        List<AccountingTaskItemResponse> items = invoices.stream()
-                .limit(MAX_BUCKET_ITEMS)
-                .map(inv -> {
-                    Supplier supplier = inv.getSupplierId() != null ? suppliersById.get(inv.getSupplierId()) : null;
-                    String supplierName = supplier != null ? supplier.getSupplierName() : "Nhà cung cấp";
-                    boolean isMismatched = inv.getMatchingStatus() == ThreeWayMatchStatus.MISMATCHED;
-                    BigDecimal amt = remainingOf(inv).compareTo(ZERO) > 0 ? remainingOf(inv) : amount(inv.getTotalAmount());
-                    return AccountingTaskItemResponse.builder()
-                            .bucketCode(code)
-                            .itemId(inv.getSupplierInvoiceId())
-                            .documentCode(inv.getSystemInvoiceCode())
-                            .title("HĐ NCC " + inv.getSupplierInvoiceNo())
-                            .subtitle(isMismatched
-                                    ? "Sai lệch số lượng/đơn giá giữa PO - Phiếu nhập - Hóa đơn"
-                                    : "Chưa hoàn tất đối chiếu 3 chiều PO - GRN - Invoice")
-                            .counterpartyName(supplierName)
-                            .amount(amt)
-                            .dueDate(inv.getDueDate())
-                            .createdAt(inv.getCreatedAt())
-                            .priority(isMismatched ? "HIGH" : "MEDIUM")
-                            .statusLabel(isMismatched ? "Lệch 3 chiều · Chờ Owner duyệt ngoại lệ" : "Chờ rà soát 3 chiều")
-                            .requiresOwnerAction(isMismatched)
-                            .targetRoute(route)
-                            .build();
-                })
-                .toList();
-
-        return AccountingTaskBucketResponse.builder()
-                .bucketCode(code)
-                .bucketTitle("Hóa đơn NCC lệch đối chiếu 3 chiều")
-                .description("Hóa đơn NCC đang lệch hoặc chờ rà soát PO ↔ GRN ↔ Invoice chưa được duyệt ngoại lệ")
-                .totalCount(invoices.size())
-                .totalAmount(totalAmount)
-                .priority(hasMismatch ? "HIGH" : (invoices.isEmpty() ? "LOW" : "MEDIUM"))
-                .targetRoute(route)
-                .items(items)
-                .build();
-    }
-
-    private AccountingTaskBucketResponse buildApDueOrOverdueBucket(
-            List<SupplierInvoice> invoices,
-            Map<UUID, Supplier> suppliersById,
-            LocalDate today) {
-        String code = "AP_DUE_OR_OVERDUE";
-        String route = "/app/accounts-payable";
-        boolean hasOverdue = invoices.stream().anyMatch(i -> i.getDueDate() != null && i.getDueDate().isBefore(today));
-        BigDecimal totalAmount = invoices.stream()
-                .map(AccountingDashboardServiceImpl::remainingOf)
-                .reduce(ZERO, BigDecimal::add);
-
-        List<AccountingTaskItemResponse> items = invoices.stream()
-                .limit(MAX_BUCKET_ITEMS)
-                .map(inv -> {
-                    Supplier supplier = inv.getSupplierId() != null ? suppliersById.get(inv.getSupplierId()) : null;
-                    String supplierName = supplier != null ? supplier.getSupplierName() : "Nhà cung cấp";
-                    LocalDate due = inv.getDueDate();
-                    boolean overdue = due != null && due.isBefore(today);
-                    long diffDays = due != null ? Math.abs(ChronoUnit.DAYS.between(today, due)) : 0;
-                    String statusLabel = overdue
-                            ? "Quá hạn " + diffDays + " ngày"
-                            : (diffDays == 0 ? "Đến hạn hôm nay" : "Đến hạn sau " + diffDays + " ngày");
-                    return AccountingTaskItemResponse.builder()
-                            .bucketCode(code)
-                            .itemId(inv.getSupplierInvoiceId())
-                            .documentCode(inv.getSystemInvoiceCode())
-                            .title("Nợ NCC · HĐ " + inv.getSupplierInvoiceNo())
-                            .subtitle("Hạn thanh toán: " + (due != null ? VN_DATE_FMT.format(due) : "—"))
-                            .counterpartyName(supplierName)
-                            .amount(remainingOf(inv))
-                            .dueDate(due)
-                            .createdAt(inv.getCreatedAt())
-                            .priority(overdue ? "HIGH" : "MEDIUM")
-                            .statusLabel(statusLabel)
-                            .requiresOwnerAction(false)
-                            .targetRoute(route)
-                            .build();
-                })
-                .toList();
-
-        return AccountingTaskBucketResponse.builder()
-                .bucketCode(code)
-                .bucketTitle("Công nợ NCC sắp đến hạn / quá hạn")
-                .description("Hóa đơn NCC chưa thanh toán đủ đã quá hạn hoặc sắp đến hạn trong 7 ngày")
-                .totalCount(invoices.size())
-                .totalAmount(totalAmount)
-                .priority(hasOverdue ? "HIGH" : (invoices.isEmpty() ? "LOW" : "MEDIUM"))
                 .targetRoute(route)
                 .items(items)
                 .build();
@@ -868,12 +668,9 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
 
     private List<SmartAccountingAlertItem> buildSmartAlerts(
             long lowBalanceAccountCount, BigDecimal lowBalanceAmount,
-            long overdueApInvoiceCount, BigDecimal overduePayablesAp,
-            long mismatchedSupplierInvoiceCount, BigDecimal mismatchedAmount,
             long ownerVoucherCount, BigDecimal ownerVoucherAmount,
             long pendingVoucherApprovalCount, BigDecimal pendingVoucherAmount,
             long pendingRefundCount, BigDecimal pendingRefundAmount,
-            long dueSoonInvoiceCount, BigDecimal dueSoonPayablesAp,
             DebtAgingReportResponse arAging, BigDecimal overdueReceivablesAr,
             long unreconciledBankTransferCount, BigDecimal unreconciledBankTransferAmount,
             long unallocatedReceiptCount, BigDecimal unallocatedReceiptAmount,
@@ -889,30 +686,6 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
                     .count(lowBalanceAccountCount)
                     .amount(lowBalanceAmount)
                     .targetRoute("/app/payment-vouchers")
-                    .build());
-        }
-
-        if (overduePayablesAp.compareTo(ZERO) > 0) {
-            alerts.add(SmartAccountingAlertItem.builder()
-                    .alertCode("OVERDUE_AP")
-                    .severity("HIGH")
-                    .title("Công nợ phải trả NCC quá hạn")
-                    .description("Có " + overdueApInvoiceCount + " hóa đơn NCC đã quá hạn thanh toán.")
-                    .count(overdueApInvoiceCount)
-                    .amount(overduePayablesAp)
-                    .targetRoute("/app/accounts-payable")
-                    .build());
-        }
-
-        if (mismatchedSupplierInvoiceCount > 0) {
-            alerts.add(SmartAccountingAlertItem.builder()
-                    .alertCode("THREE_WAY_MISMATCH")
-                    .severity("HIGH")
-                    .title("Hóa đơn NCC lệch / chờ rà soát đối chiếu 3 chiều")
-                    .description("Có " + mismatchedSupplierInvoiceCount + " hóa đơn NCC chưa khớp PO/GRN hoặc chưa duyệt ngoại lệ.")
-                    .count(mismatchedSupplierInvoiceCount)
-                    .amount(mismatchedAmount)
-                    .targetRoute("/app/accounts-payable")
                     .build());
         }
 
@@ -947,18 +720,6 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
                     .count(pendingRefundCount)
                     .amount(pendingRefundAmount)
                     .targetRoute("/app/payment-vouchers")
-                    .build());
-        }
-
-        if (dueSoonPayablesAp.compareTo(ZERO) > 0) {
-            alerts.add(SmartAccountingAlertItem.builder()
-                    .alertCode("DUE_SOON_AP")
-                    .severity("MEDIUM")
-                    .title("Công nợ NCC sắp đến hạn trong 7 ngày")
-                    .description("Có " + dueSoonInvoiceCount + " hóa đơn NCC đến hạn trong 7 ngày tới.")
-                    .count(dueSoonInvoiceCount)
-                    .amount(dueSoonPayablesAp)
-                    .targetRoute("/app/accounts-payable")
                     .build());
         }
 
@@ -1133,7 +894,21 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
         if (verifiedOrderReceipts.isEmpty()) {
             return List.of();
         }
-        List<UUID> txIds = verifiedOrderReceipts.stream()
+        Set<UUID> orderIds = verifiedOrderReceipts.stream()
+                .map(Transaction::getOrderId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, Order> ordersById = loadOrdersById(orderIds);
+        List<Transaction> activeOrderReceipts = verifiedOrderReceipts.stream()
+                .filter(tx -> {
+                    Order order = ordersById.get(tx.getOrderId());
+                    return order == null || !"CANCELLED".equalsIgnoreCase(order.getOrderStatus());
+                })
+                .toList();
+        if (activeOrderReceipts.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> txIds = activeOrderReceipts.stream()
                 .map(Transaction::getTransactionId)
                 .filter(Objects::nonNull)
                 .toList();
@@ -1154,7 +929,7 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
                                 Collectors.reducing(ZERO, s -> amount(s.getSettledAmount()), BigDecimal::add)));
 
         List<ReceiptWithRemaining> result = new ArrayList<>();
-        for (Transaction tx : verifiedOrderReceipts) {
+        for (Transaction tx : activeOrderReceipts) {
             BigDecimal used = allocatedByTx.getOrDefault(tx.getTransactionId(), ZERO)
                     .add(refundedByTx.getOrDefault(tx.getTransactionId(), ZERO));
             BigDecimal rem = amount(tx.getAmount()).subtract(used);
@@ -1174,31 +949,6 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
                 .toList();
     }
 
-    private List<SupplierInvoice> loadConfirmedUnpaidInvoices(UUID supplierId) {
-        List<SupplierInvoice> all = safeList(supplierInvoiceRepository
-                .findByStatusAndPaymentStatusNotOrderByDueDateAscInvoiceDateAsc(
-                        SupplierInvoiceStatus.CONFIRMED, SupplierInvoicePaymentStatus.PAID));
-        return all.stream()
-                .filter(inv -> inv.getStatus() == SupplierInvoiceStatus.CONFIRMED)
-                .filter(inv -> inv.getPaymentStatus() != SupplierInvoicePaymentStatus.PAID)
-                .filter(inv -> supplierId == null || supplierId.equals(inv.getSupplierId()))
-                .toList();
-    }
-
-    private List<SupplierInvoice> loadMismatchedOrPendingReviewInvoices(UUID supplierId) {
-        Specification<SupplierInvoice> spec = (root, query, cb) -> cb.and(
-                cb.equal(root.get("status"), SupplierInvoiceStatus.CONFIRMED),
-                root.get("matchingStatus").in(List.of(ThreeWayMatchStatus.MISMATCHED, ThreeWayMatchStatus.PENDING_REVIEW)),
-                cb.or(cb.isFalse(root.get("discrepancyApproved")), cb.isNull(root.get("discrepancyApproved"))));
-        return safeList(supplierInvoiceRepository.findAll(spec)).stream()
-                .filter(inv -> inv.getStatus() == SupplierInvoiceStatus.CONFIRMED)
-                .filter(inv -> inv.getMatchingStatus() == ThreeWayMatchStatus.MISMATCHED
-                        || inv.getMatchingStatus() == ThreeWayMatchStatus.PENDING_REVIEW)
-                .filter(inv -> !Boolean.TRUE.equals(inv.getDiscrepancyApproved()))
-                .filter(inv -> supplierId == null || supplierId.equals(inv.getSupplierId()))
-                .toList();
-    }
-
     private List<SalesInvoice> loadPendingElectronicInvoices() {
         Specification<SalesInvoice> spec = (root, query, cb) -> cb.and(
                 cb.upper(root.get("status")).in(List.of("ISSUED", "DISPATCHED")),
@@ -1215,14 +965,6 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
                         || si.getSignedAt() == null)
                 .sorted(Comparator.comparing(SalesInvoice::getIssueDate, Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
-    }
-
-    private Map<UUID, Supplier> loadSuppliersById(Set<UUID> ids) {
-        if (ids.isEmpty()) {
-            return Collections.emptyMap();
-        }
-        return safeList(supplierRepository.findAllById(ids)).stream()
-                .collect(Collectors.toMap(Supplier::getSupplierId, s -> s, (a, b) -> a));
     }
 
     private Map<UUID, Customer> loadCustomersById(Set<UUID> ids) {
@@ -1307,19 +1049,10 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
     private long countHighPriorityTasks(
             List<PaymentVoucher> pendingVouchers,
             List<Transaction> pendingRefunds,
-            List<SupplierInvoice> mismatchedInvoices,
-            List<SupplierInvoice> dueOrOverdueInvoices,
-            List<Transaction> pendingBankTransfers,
-            LocalDate today) {
+            List<Transaction> pendingBankTransfers) {
         long count = 0;
         count += pendingVouchers.stream().filter(this::requiresOwnerApproval).count();
         count += pendingRefunds.size();
-        count += mismatchedInvoices.stream()
-                .filter(i -> i.getMatchingStatus() == ThreeWayMatchStatus.MISMATCHED)
-                .count();
-        count += dueOrOverdueInvoices.stream()
-                .filter(i -> i.getDueDate() != null && i.getDueDate().isBefore(today))
-                .count();
         count += pendingBankTransfers.size();
         return count;
     }
@@ -1337,10 +1070,6 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
                 .add(amount(aging.totalOverdue31To60()))
                 .add(amount(aging.totalOverdue61To90()))
                 .add(amount(aging.totalOverdueOver90()));
-    }
-
-    private static BigDecimal remainingOf(SupplierInvoice inv) {
-        return amount(inv.getTotalAmount()).subtract(amount(inv.getPaidAmount())).max(ZERO);
     }
 
     private static BigDecimal sumVouchers(List<PaymentVoucher> vouchers) {

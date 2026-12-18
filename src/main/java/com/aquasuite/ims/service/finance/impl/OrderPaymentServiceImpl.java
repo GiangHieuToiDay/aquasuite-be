@@ -17,6 +17,7 @@ import com.aquasuite.ims.dto.sales.response.SalesOrderPaymentInfoDto;
 import com.aquasuite.ims.exception.AppException;
 import com.aquasuite.ims.exception.CommonErrorCode;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
@@ -40,6 +41,12 @@ public class OrderPaymentServiceImpl {
     private final FinanceLockRepository locks;
     /** Applies newly verified cash receipts to eligible electronic invoices in FIFO order. */
     private final PaymentAllocationService paymentAllocationService;
+    @Autowired(required = false)
+    private CashAccountBalanceUpdater cashAccountBalanceUpdater;
+
+    public void setCashAccountBalanceUpdater(CashAccountBalanceUpdater cashAccountBalanceUpdater) {
+        this.cashAccountBalanceUpdater = cashAccountBalanceUpdater;
+    }
 
     /**
      * Khóa đơn, kiểm tra yêu cầu gửi lại và số còn phải trả, rồi lưu một giao dịch.
@@ -93,6 +100,7 @@ public class OrderPaymentServiceImpl {
                 .approvedAt(cash ? now : null).createdAt(now).build();
         transactions.saveAndFlush(transaction);
         if (cash) {
+            creditCashAccountIfPresent(transaction.getPaymentMethod(), transaction.getAmount());
             BigDecimal verified = summary.verifiedPaid().add(request.amount());
             sales.updatePaymentStatus(orderId, verified.compareTo(order.totalAmount()) == 0 ? "PAID" : "PARTIALLY_PAID");
             paymentAllocationService.autoAllocateVerifiedReceipt(transaction.getTransactionId(), actorId);
@@ -187,7 +195,14 @@ public class OrderPaymentServiceImpl {
                 .createdAt(OffsetDateTime.now())
                 .build();
         transactions.saveAndFlush(transaction);
+        creditCashAccountIfPresent(transaction.getPaymentMethod(), transaction.getAmount());
         return response(transaction);
+    }
+
+    private void creditCashAccountIfPresent(String paymentMethod, BigDecimal amount) {
+        if (cashAccountBalanceUpdater != null) {
+            cashAccountBalanceUpdater.creditVerifiedReceipt(paymentMethod, amount);
+        }
     }
 
     /**

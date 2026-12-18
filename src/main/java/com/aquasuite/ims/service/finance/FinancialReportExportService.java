@@ -83,7 +83,6 @@ public class FinancialReportExportService {
             case "REVENUE" -> exportRevenueExcel(reportService.getRevenueReport(from, to, groupBy));
             case "PNL" -> exportPnlExcel(reportService.getPnlReport(from, to));
             case "AR_AGING" -> exportDebtAgingExcel(reportService.getDebtAgingReport("AR", asOfDate));
-            case "AP_AGING" -> exportDebtAgingExcel(reportService.getDebtAgingReport("AP", asOfDate));
             case "INVENTORY" -> exportInventoryValuationExcel(
                     reportService.getInventoryValuationReport(warehouseCode, categoryId, brandId, keyword));
             default -> throw new AppException(FinancialReportErrorCode.UNSUPPORTED_REPORT_TYPE, String.valueOf(type));
@@ -105,7 +104,6 @@ public class FinancialReportExportService {
             case "REVENUE" -> exportRevenuePdf(reportService.getRevenueReport(from, to, groupBy));
             case "PNL" -> exportPnlPdf(reportService.getPnlReport(from, to));
             case "AR_AGING" -> exportDebtAgingPdf(reportService.getDebtAgingReport("AR", asOfDate));
-            case "AP_AGING" -> exportDebtAgingPdf(reportService.getDebtAgingReport("AP", asOfDate));
             case "INVENTORY" -> exportInventoryValuationPdf(
                     reportService.getInventoryValuationReport(warehouseCode, categoryId, brandId, keyword));
             default -> throw new AppException(FinancialReportErrorCode.UNSUPPORTED_REPORT_TYPE, String.valueOf(type));
@@ -232,11 +230,8 @@ public class FinancialReportExportService {
     }
 
     public StatementDocument exportDebtAgingExcel(DebtAgingReportResponse report) {
-        boolean isAr = "AR".equalsIgnoreCase(report.agingType());
-        String sheetName = isAr ? "Tuoi_no_Phai_thu_AR" : "Tuoi_no_Phai_tra_AP";
-        String title = isAr
-                ? "BÁO CÁO PHÂN TÍCH TUỔI NỢ PHẢI THU KHÁCH HÀNG (AR)"
-                : "BÁO CÁO PHÂN TÍCH TUỔI NỢ PHẢI TRẢ NHÀ CUNG CẤP (AP)";
+        String sheetName = "Tuoi_no_Khach_hang";
+        String title = "BÁO CÁO PHÂN TÍCH TUỔI NỢ KHÁCH HÀNG";
 
         try (XSSFWorkbook workbook = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             Sheet sheet = workbook.createSheet(sheetName);
@@ -247,10 +242,10 @@ public class FinancialReportExportService {
                     sheet, styles, colCount,
                     title,
                     "Tính đến ngày: " + formatDate(report.asOfDate()),
-                    "Báo cáo tuổi nợ " + report.agingType());
+                    "Báo cáo tuổi nợ khách hàng");
 
             String[] headers = {
-                "STT", "Mã đối tác", isAr ? "Khách hàng" : "Nhà cung cấp", "Điện thoại",
+                "STT", "Mã đối tác", "Khách hàng", "Điện thoại",
                 "Số HĐ mở", "Hạn TT sớm nhất", "Trong hạn (VNĐ)", "Quá hạn 1-30 ngày",
                 "Quá hạn 31-60 ngày", "Quá hạn 61-90 ngày", "Quá hạn >90 ngày", "Tổng dư nợ (VNĐ)"
             };
@@ -485,10 +480,7 @@ public class FinancialReportExportService {
     }
 
     public StatementDocument exportDebtAgingPdf(DebtAgingReportResponse report) {
-        boolean isAr = "AR".equalsIgnoreCase(report.agingType());
-        String title = isAr
-                ? "BÁO CÁO PHÂN TÍCH TUỔI NỢ PHẢI THU KHÁCH HÀNG (AR)"
-                : "BÁO CÁO PHÂN TÍCH TUỔI NỢ PHẢI TRẢ NHÀ CUNG CẤP (AP)";
+        String title = "BÁO CÁO PHÂN TÍCH TUỔI NỢ KHÁCH HÀNG";
 
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             Document document = new Document(PageSize.A4.rotate(), 24, 24, 24, 24);
@@ -496,13 +488,13 @@ public class FinancialReportExportService {
             document.open();
 
             PdfFonts fonts = loadPdfFonts();
-            addPdfHeader(document, fonts, "Báo cáo phân tích tuổi nợ (" + report.agingType() + ")",
+            addPdfHeader(document, fonts, "Báo cáo phân tích tuổi nợ khách hàng",
                     title, "Tính đến ngày: " + formatDate(report.asOfDate()));
 
             PdfPTable table = new PdfPTable(new float[] {0.4f, 0.9f, 1.9f, 0.65f, 1.15f, 1.15f, 1.15f, 1.15f, 1.15f, 1.25f});
             table.setWidthPercentage(100);
             table.setHeaderRows(1);
-            for (String h : List.of("STT", "Mã", isAr ? "Khách hàng" : "Nhà cung cấp", "Số HĐ",
+            for (String h : List.of("STT", "Mã", "Khách hàng", "Số HĐ",
                     "Trong hạn", "1-30 ngày", "31-60 ngày", "61-90 ngày", ">90 ngày", "Tổng dư nợ")) {
                 table.addCell(pdfHeaderCell(h, fonts));
             }
@@ -969,7 +961,7 @@ public class FinancialReportExportService {
             throw new AppException(FinancialReportErrorCode.UNSUPPORTED_REPORT_TYPE, String.valueOf(type));
         }
         String normalized = type.trim().toUpperCase(Locale.ROOT);
-        if (!List.of("REVENUE", "PNL", "AR_AGING", "AP_AGING", "INVENTORY").contains(normalized)) {
+        if (!List.of("REVENUE", "PNL", "AR_AGING", "INVENTORY").contains(normalized)) {
             throw new AppException(FinancialReportErrorCode.UNSUPPORTED_REPORT_TYPE, type);
         }
         return normalized;

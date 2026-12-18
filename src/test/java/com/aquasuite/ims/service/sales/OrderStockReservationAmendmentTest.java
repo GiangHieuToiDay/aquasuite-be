@@ -1,6 +1,8 @@
 package com.aquasuite.ims.service.sales;
 
 import com.aquasuite.ims.dto.catalog.response.CatalogSkuSummaryDto;
+import com.aquasuite.ims.dto.finance.command.CreditAuthorizationCommand;
+import com.aquasuite.ims.dto.finance.response.CreditAuthorizationDecision;
 import com.aquasuite.ims.dto.finance.response.OrderReceivableView;
 import com.aquasuite.ims.dto.iam.response.UserSummaryDto;
 import com.aquasuite.ims.dto.sales.request.UpdateSalesInvoiceRequest;
@@ -13,6 +15,7 @@ import com.aquasuite.ims.entity.sales.SalesInvoiceItem;
 import com.aquasuite.ims.exception.AppException;
 import com.aquasuite.ims.exception.inventory.ReservationErrorCode;
 import com.aquasuite.ims.exception.sales.ProjectDepositErrorCode;
+import com.aquasuite.ims.exception.sales.SalesErrorCode;
 import com.aquasuite.ims.repository.inventory.InventoryRepository;
 import com.aquasuite.ims.repository.inventory.StockReservationRepository;
 import com.aquasuite.ims.repository.sales.OrderItemRepository;
@@ -293,6 +296,7 @@ class OrderStockReservationAmendmentTest {
         when(orders.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
         when(catalog.getSkuSummary(variant1Id)).thenReturn(Optional.of(
                 CatalogSkuSummaryDto.builder().variantId(variant1Id).sku("SKU-1").sellingPrice(new BigDecimal("10")).status("ACTIVE").build()));
+        when(legacyInventory.checkAvailability(variant1Id, new BigDecimal("2"))).thenReturn(true);
         when(iam.getCurrentUserId()).thenReturn(actorId);
         when(finance.getOrderReceivable(orderId)).thenReturn(Optional.of(
                 new OrderReceivableView(orderId, new BigDecimal("60"), new BigDecimal("8"), BigDecimal.ZERO,
@@ -310,6 +314,71 @@ class OrderStockReservationAmendmentTest {
         verify(legacyInventory, never()).reserveStock(any(), any());
         verify(uc29).synchronizeAmendedOrder(order, actorId);
         assertThat(order.getDepositAmount()).isEqualByComparingTo("12.00");
+    }
+
+    @Test
+    void salesInvoiceUpdateDraftRejectsCreditLimitIncreaseOnCreditOrder() {
+        SalesInvoiceRepository invRepo = mock(SalesInvoiceRepository.class);
+        SalesInvoiceItemRepository invItemRepo = mock(SalesInvoiceItemRepository.class);
+        OrderModificationRequestRepository modRepo = mock(OrderModificationRequestRepository.class);
+        CatalogLookupService catalog = mock(CatalogLookupService.class);
+        InventoryService legacyInventory = mock(InventoryService.class);
+        CreditControlService credit = mock(CreditControlService.class);
+        CustomerService crm = mock(CustomerService.class);
+        ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+        OrderReservationService uc29 = mock(OrderReservationService.class);
+
+        SalesInvoiceServiceImpl invoiceService = new SalesInvoiceServiceImpl(
+                invRepo, invItemRepo, orders, items, modRepo, catalog, legacyInventory, finance,
+                credit, crm, iam, events, uc29);
+
+        UUID invoiceId = UUID.randomUUID();
+        Order order = Order.builder()
+                .orderId(orderId).orderCode("DH-CREDIT").customerId(customerId).salesStaffId(actorId)
+                .orderType("RETAIL").orderChannel("COUNTER").orderStatus("PROCESSING")
+                .paymentMethod("CREDIT").totalAmount(new BigDecimal("40")).build();
+        SalesInvoice invoice = SalesInvoice.builder()
+                .invoiceId(invoiceId).invoiceCode("INV-1").orderId(orderId).customerId(customerId)
+                .invoiceType("STORE").batchNo(1).status("DRAFT").issueDate(OffsetDateTime.now()).build();
+        OrderItem existingItem = OrderItem.builder()
+                .orderItemId(item1Id).orderId(orderId).variantId(variant1Id).sku("SKU-1")
+                .productName("Prod 1").variantName("Var 1").quantity(new BigDecimal("4"))
+                .unitPrice(new BigDecimal("10")).discountAmount(BigDecimal.ZERO).lineTotal(new BigDecimal("40")).build();
+        SalesInvoiceItem existingInvItem = SalesInvoiceItem.builder()
+                .invoiceItemId(UUID.randomUUID()).invoiceId(invoiceId).orderItemId(item1Id).variantId(variant1Id)
+                .quantity(new BigDecimal("4")).unitPrice(new BigDecimal("10")).discountAmount(BigDecimal.ZERO)
+                .taxRate(BigDecimal.ZERO).lineTotal(new BigDecimal("40")).build();
+
+        when(invRepo.findByInvoiceIdForUpdate(invoiceId)).thenReturn(Optional.of(invoice));
+        when(orders.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(modRepo.existsByOrderIdAndRequestStatusIn(eq(orderId), any())).thenReturn(false);
+        when(invItemRepo.findByInvoiceIdOrderByInvoiceItemIdAsc(invoiceId)).thenReturn(List.of(existingInvItem));
+        when(invRepo.findByOrderIdOrderByBatchNoAscCreatedAtAsc(orderId)).thenReturn(List.of(invoice));
+        when(items.findByOrderId(orderId)).thenReturn(List.of(existingItem));
+        when(items.findById(item1Id)).thenReturn(Optional.of(existingItem));
+        when(items.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(invRepo.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(catalog.getSkuSummary(variant1Id)).thenReturn(Optional.of(
+                CatalogSkuSummaryDto.builder().variantId(variant1Id).sku("SKU-1").sellingPrice(new BigDecimal("10")).status("ACTIVE").build()));
+        when(legacyInventory.checkAvailability(variant1Id, new BigDecimal("2"))).thenReturn(true);
+        when(iam.getCurrentUserId()).thenReturn(actorId);
+        when(finance.getOrderReceivable(orderId)).thenReturn(Optional.of(
+                new OrderReceivableView(orderId, new BigDecimal("60"), BigDecimal.ZERO, BigDecimal.ZERO,
+                        new BigDecimal("60"), "UNPAID", BigDecimal.ZERO, false)));
+        when(credit.authorize(new CreditAuthorizationCommand(customerId, orderId, "COUNTER", new BigDecimal("20.00"))))
+                .thenReturn(new CreditAuthorizationDecision(false, "CREDIT_LIMIT_EXCEEDED", new BigDecimal("10.00")));
+
+        UpdateSalesInvoiceRequest req = new UpdateSalesInvoiceRequest();
+        UpdateSalesInvoiceRequest.UpdateInvoiceItemInput line = new UpdateSalesInvoiceRequest.UpdateInvoiceItemInput();
+        line.setVariantId(variant1Id);
+        line.setQuantity(new BigDecimal("6"));
+        line.setDiscountAmount(BigDecimal.ZERO);
+        req.setItems(List.of(line));
+
+        assertThatThrownBy(() -> invoiceService.updateDraftInvoice(invoiceId, req))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(SalesErrorCode.CREDIT_LIMIT_EXCEEDED);
     }
 
     private StockReservationRepository.ReservationRow row(StockReservationService.Reservation reservation) {
