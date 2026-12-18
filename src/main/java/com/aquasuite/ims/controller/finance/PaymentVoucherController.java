@@ -124,6 +124,12 @@ public class PaymentVoucherController {
         return ApiResponse.ok(paymentVoucherService.findByRefundTransactionId(refundTransactionId).orElse(null));
     }
 
+    @GetMapping("/payment-vouchers/by-goods-receipt/{receiptId}")
+    @PreAuthorize("hasAnyRole('ACCOUNTANT','SHOP_OWNER')")
+    public ApiResponse<PaymentVoucherListItemResponse> findByGoodsReceiptId(@PathVariable UUID receiptId) {
+        return ApiResponse.ok(paymentVoucherService.findByGoodsReceiptId(receiptId).orElse(null));
+    }
+
     @GetMapping("/payment-vouchers/{id}")
     @PreAuthorize("hasAnyRole('ACCOUNTANT','SHOP_OWNER')")
     public ApiResponse<PaymentVoucherDetailResponse> getVoucherDetail(@PathVariable UUID id) {

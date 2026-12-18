@@ -178,7 +178,7 @@ class FlywayMigrationIT {
     }
 
     @Test
-    void retiredComboSeedIsRepairedWithoutDeletingCategory(@org.junit.jupiter.api.io.TempDir java.nio.file.Path legacy) throws Exception {
+    void mismatchedHistoryStopsWithoutRepairOrDeletingCategory(@org.junit.jupiter.api.io.TempDir java.nio.file.Path legacy) throws Exception {
         var migrations = new org.springframework.core.io.ClassPathResource("db/migration").getFile().toPath();
         try (var files = java.nio.file.Files.list(migrations)) {
             for (var file : files.filter(p -> p.toString().endsWith(".sql")).toList()) {
@@ -194,9 +194,10 @@ class FlywayMigrationIT {
         var current = config(url).load();
         org.junit.jupiter.api.Assertions.assertFalse(current.validateWithResult().validationSuccessful);
 
-        new com.aquasuite.ims.config.FlywayConfig().flywayMigrationStrategy().migrate(current);
+        assertThrows(FlywayException.class,
+                () -> new com.aquasuite.ims.config.FlywayConfig().flywayMigrationStrategy().migrate(current));
 
-        assertTrue(current.validateWithResult().validationSuccessful);
+        org.junit.jupiter.api.Assertions.assertFalse(current.validateWithResult().validationSuccessful);
         var db = BundleCoreTestSupport.DB;
         try (var connection = DriverManager.getConnection(url, db.getUsername(), db.getPassword());
                 var statement = connection.createStatement();

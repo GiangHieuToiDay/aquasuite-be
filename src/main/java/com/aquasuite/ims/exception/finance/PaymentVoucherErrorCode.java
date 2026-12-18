@@ -8,6 +8,8 @@ import org.springframework.http.HttpStatus;
 @Getter
 @RequiredArgsConstructor
 public enum PaymentVoucherErrorCode implements BaseErrorCode {
+    GOODS_RECEIPT_VOUCHER_EXISTS("PV_017", "Phiếu nhập đã có phiếu chi còn hiệu lực", HttpStatus.CONFLICT),
+    INVALID_GOODS_RECEIPT("PV_018", "Phiếu nhập không hợp lệ hoặc chưa xác nhận", HttpStatus.BAD_REQUEST),
     CASH_ACCOUNT_NOT_FOUND("PV_001", "Không tìm thấy quỹ tiền mặt hoặc tài khoản ngân hàng", HttpStatus.NOT_FOUND),
     CASH_ACCOUNT_INACTIVE("PV_002", "Tài khoản quỹ đang tạm ngưng hoạt động", HttpStatus.BAD_REQUEST),
     CASH_ACCOUNT_CODE_EXISTS("PV_003", "Mã tài khoản quỹ đã tồn tại: {0}", HttpStatus.CONFLICT),

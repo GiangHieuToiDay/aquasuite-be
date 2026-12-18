@@ -66,6 +66,7 @@ class PaymentVoucherServiceImplTest {
     @Mock private PaymentSettlementServiceImpl paymentSettlementService;
     @Mock private IamQueryService iamQueryService;
     @Mock private SupplierRepository supplierRepository;
+    @Mock private com.aquasuite.ims.repository.inventory.GoodsReceiptRepository goodsReceiptRepository;
     @Mock private CustomerRepository customerRepository;
     @Mock private OrderRepository orderRepository;
 
@@ -82,6 +83,20 @@ class PaymentVoucherServiceImplTest {
     private UUID orderId;
     private CashAccount mainCash;
     private CashAccount mainBank;
+
+    @Test
+    void rejectsSecondActiveVoucherForSameGoodsReceipt() {
+        UUID receiptId = UUID.randomUUID();
+        var receipt = com.aquasuite.ims.entity.inventory.GoodsReceipt.builder().goodsReceiptId(receiptId).status("CONFIRMED").build();
+        when(goodsReceiptRepository.findById(receiptId)).thenReturn(Optional.of(receipt));
+        when(paymentVoucherRepository.findActiveByGoodsReceiptIncludingLegacy(receiptId))
+                .thenReturn(Optional.of(PaymentVoucher.builder().build()));
+        var request = CreatePaymentVoucherRequest.builder().idempotencyKey(UUID.randomUUID())
+                .sourceGoodsReceiptId(receiptId).voucherCategory(PaymentVoucherCategory.SUPPLIER_PAYMENT).build();
+        assertThatThrownBy(() -> service.createVoucher(request)).isInstanceOf(AppException.class);
+        verify(paymentVoucherRepository).lockGoodsReceipt(receiptId);
+        verify(paymentVoucherRepository, never()).saveAndFlush(any());
+    }
 
     @BeforeEach
     void setUp() {

@@ -349,6 +349,7 @@ class AccountingErpCrossModuleQaTest {
                 paymentSettlementService,
                 iamQueryService,
                 supplierRepository,
+                goodsReceiptRepository,
                 customerRepository,
                 orderRepository);
 
