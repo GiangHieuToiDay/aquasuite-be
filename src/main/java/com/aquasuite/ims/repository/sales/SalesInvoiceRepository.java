@@ -21,7 +21,18 @@ public interface SalesInvoiceRepository extends JpaRepository<SalesInvoice, UUID
                    i.invoiceType as invoiceType, i.status as status from SalesInvoice i
             """;
 
-    @Query(DELIVERY_HEADER + "where i.orderId = :orderId and i.status = 'ISSUED' order by i.invoiceCode, i.invoiceId")
+    @Query(DELIVERY_HEADER + """
+            where i.orderId = :orderId
+              and i.status = 'ISSUED'
+              and upper(coalesce(i.invoiceType, '')) <> 'ADJUSTMENT'
+              and not exists (
+                  select 1 from SalesInvoice r
+                  where r.originalInvoiceId = i.invoiceId
+                    and upper(coalesce(r.invoiceType, '')) = 'REPLACEMENT'
+                    and upper(coalesce(r.status, '')) <> 'CANCELLED'
+              )
+            order by i.invoiceCode, i.invoiceId
+            """)
     List<DeliveryHeader> findIssuedDeliveryHeaders(@Param("orderId") UUID orderId);
 
     @Query(DELIVERY_HEADER + "where i.invoiceId = :id")

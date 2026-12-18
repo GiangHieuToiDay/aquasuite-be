@@ -58,6 +58,8 @@ public interface PaymentVoucherService {
 
     PaymentVoucherDetailResponse submitVoucher(UUID voucherId);
 
+    PaymentVoucherDetailResponse cancelDraftVoucher(UUID voucherId);
+
     PaymentVoucherDetailResponse approveVoucher(UUID voucherId);
 
     PaymentVoucherDetailResponse rejectVoucher(UUID voucherId, VoucherActionReasonRequest request);

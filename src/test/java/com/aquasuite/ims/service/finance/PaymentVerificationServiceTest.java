@@ -1,6 +1,7 @@
 package com.aquasuite.ims.service.finance;
 
 import com.aquasuite.ims.entity.finance.Transaction;
+import com.aquasuite.ims.service.finance.impl.CashAccountBalanceUpdater;
 import com.aquasuite.ims.service.finance.impl.PaymentVerificationServiceImpl;
 import com.aquasuite.ims.repository.finance.TransactionRepository;
 import com.aquasuite.ims.service.iam.IamQueryService;
@@ -129,5 +130,20 @@ class PaymentVerificationServiceTest {
     @Test void rejectWithoutReasonIsRejected() {
         assertThatThrownBy(() -> service.reject(paymentId, "  ")).isInstanceOf(AppException.class);
         verify(transactions, never()).findByIdForUpdate(any());
+    }
+
+    @Test void verifyCreditsDefaultBankAccountBalance() {
+        CashAccountBalanceUpdater updater = mock(CashAccountBalanceUpdater.class);
+        service.setCashAccountBalanceUpdater(updater);
+        when(iam.getCurrentUserId()).thenReturn(actorId);
+        Transaction pending = transfer("PENDING", "7000000");
+        when(transactions.findOrderIdById(paymentId)).thenReturn(Optional.of(orderId));
+        when(sales.lockOrderPaymentInfo(orderId)).thenReturn(Optional.of(order));
+        when(transactions.findByIdForUpdate(paymentId)).thenReturn(Optional.of(pending));
+        when(transactions.findByOrderIdAndTransactionTypeIgnoreCase(orderId, "RECEIPT")).thenReturn(List.of(pending));
+
+        service.verify(paymentId);
+
+        verify(updater).creditVerifiedReceipt("BANK_TRANSFER", new BigDecimal("7000000"));
     }
 }

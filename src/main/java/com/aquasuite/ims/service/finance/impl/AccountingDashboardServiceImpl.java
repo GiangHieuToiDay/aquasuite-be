@@ -894,7 +894,21 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
         if (verifiedOrderReceipts.isEmpty()) {
             return List.of();
         }
-        List<UUID> txIds = verifiedOrderReceipts.stream()
+        Set<UUID> orderIds = verifiedOrderReceipts.stream()
+                .map(Transaction::getOrderId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, Order> ordersById = loadOrdersById(orderIds);
+        List<Transaction> activeOrderReceipts = verifiedOrderReceipts.stream()
+                .filter(tx -> {
+                    Order order = ordersById.get(tx.getOrderId());
+                    return order == null || !"CANCELLED".equalsIgnoreCase(order.getOrderStatus());
+                })
+                .toList();
+        if (activeOrderReceipts.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> txIds = activeOrderReceipts.stream()
                 .map(Transaction::getTransactionId)
                 .filter(Objects::nonNull)
                 .toList();
@@ -915,7 +929,7 @@ public class AccountingDashboardServiceImpl implements AccountingDashboardServic
                                 Collectors.reducing(ZERO, s -> amount(s.getSettledAmount()), BigDecimal::add)));
 
         List<ReceiptWithRemaining> result = new ArrayList<>();
-        for (Transaction tx : verifiedOrderReceipts) {
+        for (Transaction tx : activeOrderReceipts) {
             BigDecimal used = allocatedByTx.getOrDefault(tx.getTransactionId(), ZERO)
                     .add(refundedByTx.getOrDefault(tx.getTransactionId(), ZERO));
             BigDecimal rem = amount(tx.getAmount()).subtract(used);

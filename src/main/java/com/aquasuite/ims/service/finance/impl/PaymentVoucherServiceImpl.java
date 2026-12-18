@@ -721,6 +721,18 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
 
     @Override
     @Transactional
+    public PaymentVoucherDetailResponse cancelDraftVoucher(UUID voucherId) {
+        PaymentVoucher voucher = paymentVoucherRepository.findByIdForUpdate(voucherId)
+                .orElseThrow(() -> new AppException(PaymentVoucherErrorCode.VOUCHER_NOT_FOUND));
+        if (voucher.getStatus() != PaymentVoucherStatus.DRAFT) {
+            throw new AppException(PaymentVoucherErrorCode.INVALID_VOUCHER_STATUS, voucher.getStatus().name());
+        }
+        voucher.setStatus(PaymentVoucherStatus.CANCELLED);
+        return buildDetailResponse(paymentVoucherRepository.saveAndFlush(voucher));
+    }
+
+    @Override
+    @Transactional
     public PaymentVoucherDetailResponse approveVoucher(UUID voucherId) {
         PaymentVoucher voucher = paymentVoucherRepository.findByIdForUpdate(voucherId)
                 .orElseThrow(() -> new AppException(PaymentVoucherErrorCode.VOUCHER_NOT_FOUND));

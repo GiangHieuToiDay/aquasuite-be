@@ -507,6 +507,58 @@ class FinancialReportServiceImplTest {
     }
 
     @Test
+    void arAgingAdjustsOriginalInvoiceWithAdjustmentAndSupersedesReplacedInvoice() {
+        LocalDate asOfDate = LocalDate.of(2026, 12, 5);
+        UUID customerId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        Order activeOrder = Order.builder()
+                .orderId(orderId).orderCode("ORD-ADJ").customerId(customerId)
+                .orderChannel("COUNTER").orderStatus("PROCESSING").paymentStatus("UNPAID")
+                .build();
+        Customer customer = Customer.builder()
+                .customerId(customerId).customerCode("KH-ADJ").customerName("Đại lý Minh Phát")
+                .phone("0912345678").build();
+
+        UUID origId = UUID.randomUUID();
+        UUID adjId = UUID.randomUUID();
+        UUID replacedOrigId = UUID.randomUUID();
+        UUID repId = UUID.randomUUID();
+
+        SalesInvoice orig = SalesInvoice.builder()
+                .invoiceId(origId).invoiceCode("INV-ORIG").orderId(orderId).customerId(customerId)
+                .invoiceType("STORE").status("ISSUED").dueDate(asOfDate.minusDays(5))
+                .totalAmount(new BigDecimal("1000000")).build();
+        SalesInvoice adjReduce = SalesInvoice.builder()
+                .invoiceId(adjId).invoiceCode("ADJ-01").orderId(orderId).customerId(customerId)
+                .originalInvoiceId(origId).invoiceType("ADJUSTMENT").status("ISSUED")
+                .dueDate(asOfDate.minusDays(5)).totalAmount(new BigDecimal("-300000")).build();
+
+        SalesInvoice replacedOrig = SalesInvoice.builder()
+                .invoiceId(replacedOrigId).invoiceCode("INV-OLD-2").orderId(orderId).customerId(customerId)
+                .invoiceType("STORE").status("ISSUED").dueDate(asOfDate.minusDays(10))
+                .totalAmount(new BigDecimal("2000000")).build();
+        SalesInvoice rep = SalesInvoice.builder()
+                .invoiceId(repId).invoiceCode("REP-01").orderId(orderId).customerId(customerId)
+                .originalInvoiceId(replacedOrigId).invoiceType("REPLACEMENT").status("ISSUED")
+                .dueDate(asOfDate).totalAmount(new BigDecimal("2500000")).build();
+
+        when(salesInvoiceRepository.findAll()).thenReturn(List.of(orig, adjReduce, replacedOrig, rep));
+        when(orderRepository.findAllById(any())).thenReturn(List.of(activeOrder));
+        when(paymentInvoiceAllocationRepository.findByInvoiceIdInAndAllocationStatus(
+                any(), eq(PaymentAllocationStatus.ACTIVE))).thenReturn(List.of());
+        when(transactionRepository.findByCustomerIdInAndStatusIgnoreCase(any(), eq("VERIFIED")))
+                .thenReturn(List.of());
+        when(customerRepository.findAllById(any())).thenReturn(List.of(customer));
+
+        DebtAgingReportResponse ar = service.getDebtAgingReport("AR", asOfDate);
+        // orig 1,000,000 - 300,000 (1-30d) + rep 2,500,000 (current) = 3,200,000 across 2 effective invoices
+        assertEquals(2, ar.totalOpenInvoices());
+        assertBigDecimalEquals("2500000", ar.totalCurrentAmount());
+        assertBigDecimalEquals("700000", ar.totalOverdue1To30());
+        assertBigDecimalEquals("3200000", ar.grandTotalRemaining());
+    }
+
+    @Test
     void inventoryValuationAndExcelPdfExportsAndArReconciliationWorkCorrectly() throws Exception {
         UUID variant1Id = UUID.randomUUID();
         UUID variant2Id = UUID.randomUUID();

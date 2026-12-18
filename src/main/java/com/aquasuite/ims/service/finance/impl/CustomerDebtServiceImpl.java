@@ -367,15 +367,28 @@ public class CustomerDebtServiceImpl implements CustomerDebtService {
      * @return kết quả tổng hợp công nợ và các danh sách chi tiết
      */
     private DebtCalculation calculate(CustomerDebtProfileDto customer, Documents documents) {
+        Set<UUID> cancelledOrderIds = documents.orders().stream()
+                .filter(order -> customer.customerId().equals(order.customerId()))
+                .filter(order -> "CANCELLED".equalsIgnoreCase(order.orderStatus()))
+                .map(SalesOrderDebtDto::orderId)
+                .collect(Collectors.toSet());
         List<SalesOrderDebtDto> orders = documents.orders().stream()
                 .filter(order -> customer.customerId().equals(order.customerId()))
                 .filter(order -> !"CANCELLED".equalsIgnoreCase(order.orderStatus())
                         && !"DRAFT".equalsIgnoreCase(order.orderStatus())).toList();
         Set<UUID> activeOrderIds = orders.stream().map(SalesOrderDebtDto::orderId).collect(Collectors.toSet());
-        List<SalesInvoiceDebtDto> invoices = documents.invoices().stream()
+        List<SalesInvoiceDebtDto> integratedInvoices = documents.invoices().stream()
                 .filter(invoice -> customer.customerId().equals(invoice.customerId()))
                 .filter(invoice -> activeOrderIds.contains(invoice.orderId()))
                 .filter(this::isElectronicallyIntegratedInvoice).toList();
+        Map<UUID, BigDecimal> effectiveInvoiceTotals = ActiveInvoiceDebtResolver.resolveEffectiveTotals(
+                integratedInvoices.stream()
+                        .map(inv -> new ActiveInvoiceDebtResolver.Entry(
+                                inv.invoiceId(), inv.invoiceType(), inv.originalInvoiceId(), inv.totalAmount()))
+                        .toList());
+        List<SalesInvoiceDebtDto> invoices = integratedInvoices.stream()
+                .filter(invoice -> effectiveInvoiceTotals.containsKey(invoice.invoiceId()))
+                .toList();
         Map<UUID, UUID> invoiceOrder = invoices.stream().collect(Collectors.toMap(SalesInvoiceDebtDto::invoiceId, SalesInvoiceDebtDto::orderId));
         Map<UUID, List<PaymentInvoiceAllocation>> allocationsByTransaction = documents.transactions().isEmpty()
                 ? Map.of()
@@ -408,8 +421,8 @@ public class CustomerDebtServiceImpl implements CustomerDebtService {
                 }
             }
             // A receipt linked to a Store invoice is still unallocated until UC-63 creates allocation rows.
-            // This keeps an advance/receipt from being silently assigned to whichever delivery invoice happens to exist.
-            if (transaction.getOrderId() != null) {
+            // Cancelled orders' unrefunded receipts await refund payout and must not reduce debt on other active orders.
+            if (transaction.getOrderId() != null && !cancelledOrderIds.contains(transaction.getOrderId())) {
                 BigDecimal refundedAmount = refundedByTransaction.getOrDefault(transaction.getTransactionId(), ZERO);
                 BigDecimal receiptAmount = positive(amount(transaction.getAmount())
                         .subtract(allocatedToCurrentInvoices).subtract(refundedAmount));
@@ -439,7 +452,8 @@ public class CustomerDebtServiceImpl implements CustomerDebtService {
         LocalDate nearestDue = null;
         for (SalesInvoiceDebtDto invoice : invoices) {
             BigDecimal paid = invoicePaid.getOrDefault(invoice.invoiceId(), ZERO);
-            BigDecimal invoiceOutstanding = positive(amount(invoice.totalAmount()).subtract(paid));
+            BigDecimal effectiveTotal = effectiveInvoiceTotals.getOrDefault(invoice.invoiceId(), amount(invoice.totalAmount()));
+            BigDecimal invoiceOutstanding = positive(effectiveTotal.subtract(paid));
             // signedAt is the legal/electronic issuance moment. issueDate is only the internal Store-invoice creation time.
             LocalDate electronicIssueDate = invoice.signedAt() != null
                     ? invoice.signedAt().toLocalDate() : invoice.issueDate().toLocalDate();
@@ -453,12 +467,14 @@ public class CustomerDebtServiceImpl implements CustomerDebtService {
             invoiceResponses.add(InvoiceDebtResponse.builder().invoiceId(invoice.invoiceId()).invoiceCode(invoice.invoiceCode())
                     .invoiceSymbol(invoice.invoiceSymbol()).orderId(invoice.orderId())
                     .issueDate(invoice.signedAt() != null ? invoice.signedAt() : invoice.issueDate())
-                    .signedAt(invoice.signedAt()).dueDate(due).status(invoice.status()).totalAmount(amount(invoice.totalAmount()))
+                    .signedAt(invoice.signedAt()).dueDate(due).status(invoice.status()).totalAmount(effectiveTotal)
                     .verifiedPaidAmount(paid).outstandingAmount(invoiceOutstanding).build());
         }
         Map<UUID, BigDecimal> invoicedAmountByOrder = invoices.stream().collect(Collectors.groupingBy(
                 SalesInvoiceDebtDto::orderId,
-                Collectors.reducing(ZERO, invoice -> amount(invoice.totalAmount()), BigDecimal::add)));
+                Collectors.reducing(ZERO,
+                        invoice -> effectiveInvoiceTotals.getOrDefault(invoice.invoiceId(), amount(invoice.totalAmount())),
+                        BigDecimal::add)));
         BigDecimal unbilledCommitment = orders.stream().map(order -> positive(amount(order.totalAmount())
                         .subtract(invoicedAmountByOrder.getOrDefault(order.orderId(), ZERO))))
                 .reduce(ZERO, BigDecimal::add);

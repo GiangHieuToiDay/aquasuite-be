@@ -925,7 +925,7 @@ public class FinancialReportServiceImpl implements FinancialReportService {
                 : safeList(orderRepository.findAllById(orderIds)).stream()
                         .collect(Collectors.toMap(Order::getOrderId, o -> o, (a, b) -> a));
 
-        List<SalesInvoice> activeInvoices = candidateInvoices.stream()
+        List<SalesInvoice> eligibleInvoices = candidateInvoices.stream()
                 .filter(inv -> {
                     Order order = inv.getOrderId() != null ? ordersById.get(inv.getOrderId()) : null;
                     if (order == null || order.getOrderStatus() == null) {
@@ -936,11 +936,21 @@ public class FinancialReportServiceImpl implements FinancialReportService {
                 })
                 .toList();
 
+        Map<UUID, BigDecimal> effectiveTotals = ActiveInvoiceDebtResolver.resolveEffectiveTotals(
+                eligibleInvoices.stream()
+                        .map(inv -> new ActiveInvoiceDebtResolver.Entry(
+                                inv.getInvoiceId(), inv.getInvoiceType(), inv.getOriginalInvoiceId(), inv.getTotalAmount()))
+                        .toList());
+        List<SalesInvoice> activeInvoices = eligibleInvoices.stream()
+                .filter(inv -> effectiveTotals.containsKey(inv.getInvoiceId()))
+                .toList();
+
         if (activeInvoices.isEmpty()) {
             return emptyDebtAging("AR", asOfDate);
         }
 
         List<UUID> invoiceIds = activeInvoices.stream().map(SalesInvoice::getInvoiceId).toList();
+        Set<UUID> activeInvoiceIdSet = new HashSet<>(invoiceIds);
         Map<UUID, BigDecimal> allocatedByInvoice = safeList(paymentInvoiceAllocationRepository
                 .findByInvoiceIdInAndAllocationStatus(invoiceIds, PaymentAllocationStatus.ACTIVE))
                 .stream()
@@ -948,12 +958,17 @@ public class FinancialReportServiceImpl implements FinancialReportService {
                         PaymentInvoiceAllocation::getInvoiceId,
                         Collectors.reducing(ZERO, a -> amount(a.getAllocatedAmount()), BigDecimal::add)));
 
-        // Align with CustomerDebtServiceImpl: unallocated verified receipts on the same order reduce unpaid balance
+        // Align with CustomerDebtServiceImpl: unallocated verified receipts on the same active order reduce unpaid balance
         Set<UUID> customerIds = activeInvoices.stream()
                 .map(SalesInvoice::getCustomerId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
-        Map<UUID, BigDecimal> unallocatedByOrder = computeUnallocatedVerifiedReceiptsByOrder(customerIds);
+        Set<UUID> activeInvoiceOrderIds = activeInvoices.stream()
+                .map(SalesInvoice::getOrderId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, BigDecimal> unallocatedByOrder = computeUnallocatedVerifiedReceiptsByOrder(
+                customerIds, activeInvoiceIdSet, activeInvoiceOrderIds);
 
         // Sort invoices per order by dueDate asc, issueDate asc so unallocated order receipts apply FIFO
         List<SalesInvoice> sortedInvoices = activeInvoices.stream()
@@ -967,7 +982,8 @@ public class FinancialReportServiceImpl implements FinancialReportService {
 
         for (SalesInvoice invoice : sortedInvoices) {
             BigDecimal allocatedPaid = allocatedByInvoice.getOrDefault(invoice.getInvoiceId(), ZERO);
-            BigDecimal remaining = amount(invoice.getTotalAmount()).subtract(allocatedPaid).max(ZERO);
+            BigDecimal effectiveTotal = effectiveTotals.getOrDefault(invoice.getInvoiceId(), amount(invoice.getTotalAmount()));
+            BigDecimal remaining = effectiveTotal.subtract(allocatedPaid).max(ZERO);
             if (remaining.compareTo(ZERO) <= 0) {
                 continue;
             }
@@ -998,15 +1014,16 @@ public class FinancialReportServiceImpl implements FinancialReportService {
         return assembleDebtAgingReport("AR", asOfDate, accumulators.values());
     }
 
-    private Map<UUID, BigDecimal> computeUnallocatedVerifiedReceiptsByOrder(Set<UUID> customerIds) {
-        if (customerIds.isEmpty()) {
+    private Map<UUID, BigDecimal> computeUnallocatedVerifiedReceiptsByOrder(
+            Set<UUID> customerIds, Set<UUID> activeInvoiceIds, Set<UUID> activeOrderIds) {
+        if (customerIds.isEmpty() || activeOrderIds.isEmpty()) {
             return new HashMap<>();
         }
         List<Transaction> verifiedReceipts = safeList(transactionRepository
                 .findByCustomerIdInAndStatusIgnoreCase(customerIds, "VERIFIED"))
                 .stream()
                 .filter(tx -> "RECEIPT".equalsIgnoreCase(tx.getTransactionType()))
-                .filter(tx -> tx.getOrderId() != null)
+                .filter(tx -> tx.getOrderId() != null && activeOrderIds.contains(tx.getOrderId()))
                 .toList();
         if (verifiedReceipts.isEmpty()) {
             return new HashMap<>();
@@ -1016,6 +1033,7 @@ public class FinancialReportServiceImpl implements FinancialReportService {
         Map<UUID, BigDecimal> allocatedByTx = safeList(paymentInvoiceAllocationRepository
                 .findByTransactionIdInAndAllocationStatus(txIds, PaymentAllocationStatus.ACTIVE))
                 .stream()
+                .filter(a -> a.getInvoiceId() != null && activeInvoiceIds.contains(a.getInvoiceId()))
                 .collect(Collectors.groupingBy(
                         PaymentInvoiceAllocation::getTransactionId,
                         Collectors.reducing(ZERO, a -> amount(a.getAllocatedAmount()), BigDecimal::add)));

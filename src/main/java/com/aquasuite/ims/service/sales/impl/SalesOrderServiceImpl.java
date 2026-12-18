@@ -1404,21 +1404,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             syncPayosStatusWithGateway(order, payosPayment, false);
         }
 
-        if (PaymentStatus.PAID.name().equalsIgnoreCase(order.getPaymentStatus())) {
+        boolean orderMarkedPaid = PaymentStatus.PAID.name().equalsIgnoreCase(order.getPaymentStatus());
+        if (orderMarkedPaid) {
             recordPayosFinanceReceipt(order, payosPayment, currentStaffId);
-            if (orderReceivableApi != null && order.getTotalAmount() != null && order.getTotalAmount().signum() > 0) {
-                UUID storeInvoiceId = salesInvoiceRepository.findByOrderIdAndInvoiceType(orderId, "STORE")
-                        .map(SalesInvoice::getInvoiceId)
-                        .orElse(null);
-                orderReceivableApi.createPendingCustomerRefund(
-                        new com.aquasuite.ims.dto.finance.command.PendingCustomerRefundCommand(
-                                order.getCustomerId(),
-                                order.getOrderId(),
-                                storeInvoiceId,
-                                order.getTotalAmount(),
-                                "Hoàn tiền do từ chối/hủy đơn hàng Online " + order.getOrderCode() + ": " + reason,
-                                currentStaffId));
-            }
         } else if (payosPayment != null && !"CANCELLED".equalsIgnoreCase(payosPayment.getStatus())) {
             if (payosClient != null && payosPayment.getPayosOrderCode() != null) {
                 try {
@@ -1431,6 +1419,30 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             payosPayment.setStatus("CANCELLED");
             payosPayment.setUpdatedAt(OffsetDateTime.now());
             onlinePayosPaymentRepository.save(payosPayment);
+        }
+
+        if (orderReceivableApi != null) {
+            var verifiedSummary = orderReceivableApi.getVerifiedPaymentSummary(orderId);
+            BigDecimal verifiedPaid = verifiedSummary != null && verifiedSummary.verifiedAmount() != null
+                    ? verifiedSummary.verifiedAmount()
+                    : BigDecimal.ZERO;
+            if (verifiedPaid.signum() <= 0 && orderMarkedPaid
+                    && order.getTotalAmount() != null && order.getTotalAmount().signum() > 0) {
+                verifiedPaid = order.getTotalAmount();
+            }
+            if (verifiedPaid.signum() > 0) {
+                UUID storeInvoiceId = salesInvoiceRepository.findByOrderIdAndInvoiceType(orderId, "STORE")
+                        .map(SalesInvoice::getInvoiceId)
+                        .orElse(null);
+                orderReceivableApi.createPendingCustomerRefund(
+                        new com.aquasuite.ims.dto.finance.command.PendingCustomerRefundCommand(
+                                order.getCustomerId(),
+                                order.getOrderId(),
+                                storeInvoiceId,
+                                verifiedPaid,
+                                "Hoàn tiền do từ chối/hủy đơn hàng Online " + order.getOrderCode() + ": " + reason,
+                                currentStaffId));
+            }
         }
 
         if (order.getSalesStaffId() == null && currentStaffId != null) {
@@ -1819,7 +1831,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     }
 
     private SalesOrderPaymentInfoDto toPaymentInfo(Order order) {
-        boolean isValid = !OrderStatus.CANCELLED.name().equalsIgnoreCase(order.getOrderStatus());
+        boolean hasPendingTermination = modificationService != null
+                && modificationService.hasPendingTerminationRequest(order.getOrderId());
+        boolean isValid = !OrderStatus.CANCELLED.name().equalsIgnoreCase(order.getOrderStatus())
+                && !hasPendingTermination;
         return SalesOrderPaymentInfoDto.builder()
                 .orderId(order.getOrderId())
                 .orderCode(order.getOrderCode())

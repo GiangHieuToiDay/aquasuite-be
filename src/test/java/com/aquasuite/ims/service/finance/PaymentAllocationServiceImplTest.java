@@ -14,6 +14,8 @@ import com.aquasuite.ims.dto.finance.request.PaymentAllocationLineRequest;
 import com.aquasuite.ims.dto.finance.request.ReversePaymentAllocationRequest;
 import com.aquasuite.ims.dto.finance.response.PaymentAllocationReceiptView;
 import com.aquasuite.ims.dto.finance.response.PaymentAllocationLineResponse;
+import com.aquasuite.ims.dto.finance.response.PaymentAllocationTargetResponse;
+import com.aquasuite.ims.dto.finance.response.PaymentAllocationTargetsResponse;
 import com.aquasuite.ims.repository.finance.PaymentInvoiceAllocationRepository;
 import com.aquasuite.ims.repository.finance.PaymentReceiptRefundSettlementRepository;
 import com.aquasuite.ims.repository.finance.TransactionRepository;
@@ -616,6 +618,123 @@ class PaymentAllocationServiceImplTest {
                 .isInstanceOfSatisfying(AppException.class, error ->
                         assertThat(error.getErrorCode()).isEqualTo(PaymentAllocationErrorCode.REFUND_NOT_VERIFIED));
         verify(refundSettlementRepository, never()).saveAllAndFlush(any());
+    }
+
+    @Test
+    void getTargetsAppliesNegativeAdjustmentAndHidesReplacedOriginalInvoice() {
+        UUID replacedOrigId = UUID.randomUUID();
+        UUID repId = UUID.randomUUID();
+        UUID adjId = UUID.randomUUID();
+        SalesInvoiceDebtDto replacedOrig = new SalesInvoiceDebtDto(replacedOrigId, orderId, customerId, "INV-ORIG",
+                "STORE", "MISA-ORIG", OffsetDateTime.now(), OffsetDateTime.now(), 30, null, "ISSUED",
+                new BigDecimal("100.00"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("100.00"), null, "STORE");
+        SalesInvoiceDebtDto rep = new SalesInvoiceDebtDto(repId, orderId, customerId, "INV-REP",
+                "REPLACEMENT", "MISA-REP", OffsetDateTime.now(), OffsetDateTime.now(), 30, null, "ISSUED",
+                new BigDecimal("120.00"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("120.00"), replacedOrigId, "REPLACEMENT");
+        SalesInvoiceDebtDto adj = new SalesInvoiceDebtDto(adjId, orderId, customerId, "INV-ADJ",
+                "ADJUSTMENT", "MISA-ADJ", OffsetDateTime.now(), OffsetDateTime.now(), 30, null, "ISSUED",
+                new BigDecimal("-40.00"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("-40.00"), invoiceTwoId, "ADJUSTMENT");
+
+        when(transactionRepository.findById(receiptId)).thenReturn(Optional.of(receipt));
+        when(salesOrderApi.getOrderPaymentInfo(orderId)).thenReturn(Optional.of(order));
+        when(allocationRepository.findByTransactionIdAndAllocationStatus(receiptId, PaymentAllocationStatus.ACTIVE))
+                .thenReturn(List.of());
+        when(salesReceivableApi.findElectronicallyIntegratedInvoicesByOrderId(orderId))
+                .thenReturn(List.of(replacedOrig, rep, invoiceTwo, adj));
+        when(allocationRepository.findByInvoiceIdInAndAllocationStatus(any(), eq(PaymentAllocationStatus.ACTIVE)))
+                .thenReturn(List.of());
+
+        PaymentAllocationTargetsResponse targets = service.getTargets(receiptId);
+
+        assertThat(targets.invoices()).extracting(PaymentAllocationTargetResponse::invoiceId)
+                .containsExactly(repId, invoiceTwoId);
+        assertThat(targets.invoices().get(0).totalAmount()).isEqualByComparingTo("120.00");
+        assertThat(targets.invoices().get(1).totalAmount()).isEqualByComparingTo("40.00");
+        assertThat(targets.invoices().get(1).outstandingAmount()).isEqualByComparingTo("40.00");
+    }
+
+    @Test
+    void allocateRejectsSupersededInvoiceAndRespectsNegativeAdjustmentCap() {
+        UUID replacedOrigId = UUID.randomUUID();
+        UUID repId = UUID.randomUUID();
+        UUID adjId = UUID.randomUUID();
+        SalesInvoiceDebtDto replacedOrig = new SalesInvoiceDebtDto(replacedOrigId, orderId, customerId, "INV-ORIG",
+                "STORE", "MISA-ORIG", OffsetDateTime.now(), OffsetDateTime.now(), 30, null, "ISSUED",
+                new BigDecimal("100.00"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("100.00"), null, "STORE");
+        SalesInvoiceDebtDto rep = new SalesInvoiceDebtDto(repId, orderId, customerId, "INV-REP",
+                "REPLACEMENT", "MISA-REP", OffsetDateTime.now(), OffsetDateTime.now(), 30, null, "ISSUED",
+                new BigDecimal("120.00"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("120.00"), replacedOrigId, "REPLACEMENT");
+        SalesInvoiceDebtDto adj = new SalesInvoiceDebtDto(adjId, orderId, customerId, "INV-ADJ",
+                "ADJUSTMENT", "MISA-ADJ", OffsetDateTime.now(), OffsetDateTime.now(), 30, null, "ISSUED",
+                new BigDecimal("-50.00"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("-50.00"), invoiceTwoId, "ADJUSTMENT");
+
+        when(transactionRepository.findOrderIdById(receiptId)).thenReturn(Optional.of(orderId));
+        when(salesOrderApi.lockOrderPaymentInfo(orderId)).thenReturn(Optional.of(order));
+        when(transactionRepository.findByIdForUpdate(receiptId)).thenReturn(Optional.of(receipt));
+        when(allocationRepository.findByTransactionIdAndAllocationRequestId(eq(receiptId), any())).thenReturn(List.of());
+        when(salesReceivableApi.findElectronicallyIntegratedInvoicesByOrderId(orderId))
+                .thenReturn(List.of(replacedOrig, rep, invoiceTwo, adj));
+
+        when(salesReceivableApi.findInvoicesByIds(java.util.Set.of(replacedOrigId))).thenReturn(List.of(replacedOrig));
+        assertThatThrownBy(() -> service.allocate(receiptId, request(line(replacedOrigId, "50.00")), actorId))
+                .isInstanceOfSatisfying(AppException.class, error ->
+                        assertThat(error.getErrorCode()).isEqualTo(PaymentAllocationErrorCode.INVALID_ALLOCATION_TARGET));
+
+        when(salesReceivableApi.findInvoicesByIds(java.util.Set.of(invoiceTwoId))).thenReturn(List.of(invoiceTwo));
+        when(allocationRepository.findByTransactionIdAndAllocationStatus(receiptId, PaymentAllocationStatus.ACTIVE))
+                .thenReturn(List.of());
+        when(allocationRepository.findByInvoiceIdInAndAllocationStatus(any(), eq(PaymentAllocationStatus.ACTIVE)))
+                .thenReturn(List.of());
+        // invoiceTwo effective total is 140 - 50 = 90 -> allocating 100 must fail
+        assertThatThrownBy(() -> service.allocate(receiptId, request(line(invoiceTwoId, "100.00")), actorId))
+                .isInstanceOfSatisfying(AppException.class, error ->
+                        assertThat(error.getErrorCode()).isEqualTo(PaymentAllocationErrorCode.INVOICE_BALANCE_EXCEEDED));
+    }
+
+    @Test
+    void reconcileOrderModificationSameOrderReplacementPreservesOtherBatches() {
+        UUID repInvoiceId = UUID.randomUUID();
+        SalesInvoiceDebtDto repInvoice = new SalesInvoiceDebtDto(repInvoiceId, orderId, customerId, "INV-REP",
+                "REPLACEMENT", "MISA-REP", OffsetDateTime.now(), OffsetDateTime.now(), 30, null, "ISSUED",
+                new BigDecimal("40.00"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("40.00"), invoiceOneId, "REPLACEMENT");
+        PaymentInvoiceAllocation batch1Alloc = PaymentInvoiceAllocation.builder()
+                .allocationId(UUID.randomUUID()).allocationRequestId(UUID.randomUUID()).transactionId(receiptId)
+                .orderId(orderId).invoiceId(invoiceOneId).allocatedAmount(new BigDecimal("30.00"))
+                .allocationType(PaymentAllocationType.MANUAL).allocationStatus(PaymentAllocationStatus.ACTIVE).build();
+        PaymentInvoiceAllocation batch2Alloc = PaymentInvoiceAllocation.builder()
+                .allocationId(UUID.randomUUID()).allocationRequestId(UUID.randomUUID()).transactionId(receiptId)
+                .orderId(orderId).invoiceId(invoiceTwoId).allocatedAmount(new BigDecimal("70.00"))
+                .allocationType(PaymentAllocationType.MANUAL).allocationStatus(PaymentAllocationStatus.ACTIVE).build();
+
+        when(salesOrderApi.lockOrderPaymentInfo(orderId)).thenReturn(Optional.of(order));
+        when(allocationRepository.findByOrderIdAndAllocationStatus(orderId, PaymentAllocationStatus.ACTIVE))
+                .thenReturn(List.of(batch1Alloc, batch2Alloc));
+        when(salesReceivableApi.findInvoicesByIds(List.of(invoiceOneId, repInvoiceId)))
+                .thenReturn(List.of(invoiceOne, repInvoice));
+        when(salesReceivableApi.findElectronicallyIntegratedInvoicesByOrderId(orderId))
+                .thenReturn(List.of(invoiceOne, invoiceTwo, repInvoice));
+        when(transactionRepository.findByOrderIdAndTransactionTypeIgnoreCase(orderId, "RECEIPT"))
+                .thenReturn(List.of(receipt));
+        when(transactionRepository.findByIdForUpdate(receiptId)).thenReturn(Optional.of(receipt));
+        when(allocationRepository.findByTransactionIdAndAllocationStatus(receiptId, PaymentAllocationStatus.ACTIVE))
+                .thenReturn(List.of(batch1Alloc, batch2Alloc));
+        when(refundSettlementRepository.sumByReceiptTransactionId(receiptId)).thenReturn(BigDecimal.ZERO);
+
+        service.reconcileOrderModification(new OrderModificationSettlementCommand(
+                orderId, invoiceOneId, orderId, repInvoiceId, null, actorId, "Thay thế hóa đơn đợt 1 trên cùng đơn"));
+
+        assertThat(batch1Alloc.getAllocationStatus()).isEqualTo(PaymentAllocationStatus.REVERSED);
+        assertThat(batch2Alloc.getAllocationStatus()).isEqualTo(PaymentAllocationStatus.ACTIVE);
+
+        ArgumentCaptor<List<PaymentInvoiceAllocation>> allocationCaptor = ArgumentCaptor.forClass(List.class);
+        verify(allocationRepository, times(2)).saveAllAndFlush(allocationCaptor.capture());
+        List<PaymentInvoiceAllocation> repointedRows = allocationCaptor.getAllValues().get(1);
+        assertThat(repointedRows).singleElement().satisfies(repointed -> {
+            assertThat(repointed.getOrderId()).isEqualTo(orderId);
+            assertThat(repointed.getInvoiceId()).isEqualTo(repInvoiceId);
+            assertThat(repointed.getAllocatedAmount()).isEqualByComparingTo("30.00");
+            assertThat(repointed.getAllocationType()).isEqualTo(PaymentAllocationType.REPOINTED);
+        });
     }
 
     private SalesInvoiceDebtDto invoice(UUID id, String code, String total) {

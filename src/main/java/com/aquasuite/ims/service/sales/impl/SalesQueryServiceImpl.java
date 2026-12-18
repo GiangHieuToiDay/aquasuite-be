@@ -7,6 +7,7 @@ import com.aquasuite.ims.entity.sales.OrderPaymentMilestone;
 import com.aquasuite.ims.entity.sales.Quotation;
 import com.aquasuite.ims.entity.sales.SalesInvoice;
 import com.aquasuite.ims.enums.sales.OrderModificationRequestStatus;
+import com.aquasuite.ims.enums.sales.OrderModificationRequestType;
 import com.aquasuite.ims.enums.sales.OrderStatus;
 import com.aquasuite.ims.enums.sales.PaymentStatus;
 import com.aquasuite.ims.event.sales.OrderPaymentRecorded;
@@ -365,7 +366,15 @@ public class SalesQueryServiceImpl implements SalesQueryService {
     // ── Helper mappers ──────────────────────────────────────────────────────
 
     private SalesOrderPaymentInfoDto toPaymentInfo(Order order) {
-        boolean isValid = !OrderStatus.CANCELLED.name().equalsIgnoreCase(order.getOrderStatus());
+        boolean hasPendingTermination = orderModificationRequestRepository != null
+                && (orderModificationRequestRepository.existsByOrderIdAndRequestStatusIn(
+                        order.getOrderId(),
+                        List.of(OrderModificationRequestStatus.PENDING_CANCEL))
+                || orderModificationRequestRepository.existsByOrderIdAndRequestStatusInAndRequestTypeIn(
+                        order.getOrderId(),
+                        List.of(OrderModificationRequestStatus.PENDING_REVIEW),
+                        List.of(OrderModificationRequestType.FULL_CANCELLATION)));
+        boolean isValid = !OrderStatus.CANCELLED.name().equalsIgnoreCase(order.getOrderStatus()) && !hasPendingTermination;
         return SalesOrderPaymentInfoDto.builder()
                 .orderId(order.getOrderId())
                 .orderCode(order.getOrderCode())

@@ -157,6 +157,14 @@ public class PaymentVoucherController {
                 "Đã trình duyệt phiếu chi");
     }
 
+    @PostMapping("/payment-vouchers/{id}/cancel")
+    @PreAuthorize("hasAnyRole('ACCOUNTANT','SHOP_OWNER')")
+    public ApiResponse<PaymentVoucherDetailResponse> cancelDraftVoucher(@PathVariable UUID id) {
+        return ApiResponse.ok(
+                paymentVoucherService.cancelDraftVoucher(id),
+                "Đã hủy phiếu chi nháp");
+    }
+
     @PostMapping("/payment-vouchers/{id}/approve")
     @PreAuthorize("hasAnyRole('ACCOUNTANT','SHOP_OWNER')")
     public ApiResponse<PaymentVoucherDetailResponse> approveVoucher(@PathVariable UUID id) {

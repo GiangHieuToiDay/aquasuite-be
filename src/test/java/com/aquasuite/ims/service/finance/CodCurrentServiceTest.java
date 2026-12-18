@@ -1,6 +1,7 @@
 package com.aquasuite.ims.service.finance;
 
 import com.aquasuite.ims.service.finance.CodService;
+import com.aquasuite.ims.service.finance.impl.CashAccountBalanceUpdater;
 import com.aquasuite.ims.repository.finance.*;
 import com.aquasuite.ims.entity.finance.Transaction;
 import com.aquasuite.ims.dto.finance.response.CodPayload.*;
@@ -160,5 +161,12 @@ class CodCurrentServiceTest {
         when(repo.findByOrderIdAndTransactionTypeIgnoreCase(order,"RECEIPT")).thenReturn(List.of(t));
         assertThatThrownBy(()->service.claim(claim())).isInstanceOf(AppException.class);
         verify(repo,never()).saveAndFlush(any());
+    }
+    @Test void acceptingCodCreditsDefaultCashAccountBalance() {
+        CashAccountBalanceUpdater updater = mock(CashAccountBalanceUpdater.class);
+        service.setCashAccountBalanceUpdater(updater);
+        as(accountant, "ACCOUNTANT");
+        service.review(id, new Review(0, null), true);
+        verify(updater).creditVerifiedReceipt("CASH", new BigDecimal("100"));
     }
 }

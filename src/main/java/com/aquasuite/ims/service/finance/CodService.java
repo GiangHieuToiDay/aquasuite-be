@@ -6,6 +6,7 @@ import com.aquasuite.ims.dto.finance.response.CodPayload.*;
 import com.aquasuite.ims.repository.finance.FinanceLockRepository;
 import com.aquasuite.ims.repository.finance.TransactionRepository;
 import com.aquasuite.ims.service.finance.PaymentAllocationService;
+import com.aquasuite.ims.service.finance.impl.CashAccountBalanceUpdater;
 import com.aquasuite.ims.service.fulfillment.DeliveryCodQueryService;
 import com.aquasuite.ims.dto.fulfillment.response.DeliveryCodSnapshot;
 import com.aquasuite.ims.service.iam.IamQueryService;
@@ -71,6 +72,12 @@ public class CodService {
     private final DeliveryCodQueryService deliveries;
     private final IamQueryService iam;
     private final PaymentAllocationService paymentAllocationService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CashAccountBalanceUpdater cashAccountBalanceUpdater;
+
+    public void setCashAccountBalanceUpdater(CashAccountBalanceUpdater cashAccountBalanceUpdater) {
+        this.cashAccountBalanceUpdater = cashAccountBalanceUpdater;
+    }
 
     @Transactional
     public Collection claim(@NotNull @Valid Claim request) {
@@ -148,6 +155,9 @@ public class CodService {
         t.setApprovedAt(OffsetDateTime.now());
         t.setRejectReason(accept ? null : request.reason().trim());
         transactions.saveAndFlush(t);
+        if (accept && cashAccountBalanceUpdater != null) {
+            cashAccountBalanceUpdater.creditVerifiedReceipt(t.getPaymentMethod(), t.getAmount());
+        }
         if (accept) sales.updatePaymentStatus(orderId,
                 paid.add(t.getAmount()).compareTo(order.totalAmount()) == 0 ? "PAID" : "PARTIALLY_PAID");
         if (accept) paymentAllocationService.autoAllocateVerifiedReceipt(t.getTransactionId(), actor);

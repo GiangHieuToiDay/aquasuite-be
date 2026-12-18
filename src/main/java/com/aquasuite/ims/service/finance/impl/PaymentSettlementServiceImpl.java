@@ -32,7 +32,8 @@ public class PaymentSettlementServiceImpl {
     @Transactional(readOnly = true)
     public VerifiedPaymentSummary getVerifiedPaymentSummary(UUID orderId) {
         BigDecimal amount = transactionRepository.sumVerifiedAmountByOrderId(orderId);
-        return new VerifiedPaymentSummary(orderId, amount == null ? BigDecimal.ZERO : amount);
+        BigDecimal netVerified = amount == null ? BigDecimal.ZERO : amount.max(BigDecimal.ZERO);
+        return new VerifiedPaymentSummary(orderId, netVerified);
     }
     @Transactional
     public UUID createPendingCustomerRefund(PendingCustomerRefundCommand command) {

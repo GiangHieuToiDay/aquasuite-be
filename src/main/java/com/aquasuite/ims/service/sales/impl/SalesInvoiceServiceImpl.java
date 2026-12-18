@@ -19,6 +19,7 @@ import com.aquasuite.ims.entity.sales.SalesInvoiceItem;
 import com.aquasuite.ims.enums.sales.OrderModificationRequestStatus;
 import com.aquasuite.ims.enums.sales.OrderStatus;
 import com.aquasuite.ims.enums.sales.OrderType;
+import com.aquasuite.ims.enums.sales.PaymentMethod;
 import com.aquasuite.ims.enums.sales.PaymentStatus;
 import com.aquasuite.ims.enums.sales.SalesInvoiceStatus;
 import com.aquasuite.ims.enums.sales.SalesInvoiceType;
@@ -956,6 +957,9 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
             }
         }
 
+        BigDecimal previousOrderTotal = safeAmount(order.getTotalAmount());
+        enforceIncrementalCreditLimitIfIncreased(order, previousOrderTotal, newOrderTotal);
+
         order.setTotalAmount(newOrderTotal);
         if (order.getDepositPercent() != null && order.getDepositPercent().compareTo(BigDecimal.ZERO) > 0) {
             BigDecimal newDeposit = newOrderTotal.multiply(order.getDepositPercent())
@@ -968,6 +972,28 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
         }
         order.setUpdatedAt(OffsetDateTime.now());
         orderRepository.saveAndFlush(order);
+    }
+
+    private void enforceIncrementalCreditLimitIfIncreased(
+            Order order, BigDecimal previousTotal, BigDecimal newTotal) {
+        if (creditControlApi == null
+                || !PaymentMethod.CREDIT.name().equalsIgnoreCase(order.getPaymentMethod())
+                || OrderStatus.DRAFT.name().equalsIgnoreCase(order.getOrderStatus())
+                || OrderStatus.CANCELLED.name().equalsIgnoreCase(order.getOrderStatus())) {
+            return;
+        }
+        BigDecimal delta = newTotal.subtract(previousTotal);
+        if (delta.compareTo(BigDecimal.ZERO) <= 0) {
+            return;
+        }
+        var decision = creditControlApi.authorize(new com.aquasuite.ims.dto.finance.command.CreditAuthorizationCommand(
+                order.getCustomerId(),
+                order.getOrderId(),
+                order.getOrderChannel(),
+                delta));
+        if (decision != null && !decision.approved()) {
+            throw new AppException(SalesErrorCode.CREDIT_LIMIT_EXCEEDED);
+        }
     }
 
     private void ensureOrderAllowsInvoiceMutation(Order order) {

@@ -638,5 +638,34 @@ class PaymentVoucherServiceImplTest {
             assertThat(refundTx.getApprovedAt()).isNull();
             verify(settlementRepo).deleteAll(List.of(matching));
         }
+
+        @Test
+        void cancelDraftVoucherMarksDraftAsCancelledAndRejectsSubmittedVoucher() {
+            UUID draftId = UUID.randomUUID();
+            PaymentVoucher draft = PaymentVoucher.builder()
+                    .voucherId(draftId)
+                    .voucherCode("DNTT-202612-0001")
+                    .voucherCategory(PaymentVoucherCategory.CUSTOMER_REFUND)
+                    .payeeType(PayeeType.CUSTOMER)
+                    .cashAccountId(cashAccountId)
+                    .paymentMethod(VoucherPaymentMethod.CASH)
+                    .debitAccount("131")
+                    .creditAccount("111")
+                    .amount(new BigDecimal("500000.00"))
+                    .recipientName("Khách A")
+                    .reason("Hoàn tiền đơn hủy")
+                    .status(PaymentVoucherStatus.DRAFT)
+                    .createdBy(accountantId)
+                    .build();
+            when(paymentVoucherRepository.findByIdForUpdate(draftId)).thenReturn(Optional.of(draft));
+            when(cashAccountRepository.findAllById(any())).thenReturn(List.of(mainCash));
+
+            PaymentVoucherDetailResponse cancelled = service.cancelDraftVoucher(draftId);
+            assertThat(cancelled.getStatus()).isEqualTo(PaymentVoucherStatus.CANCELLED);
+
+            draft.setStatus(PaymentVoucherStatus.PENDING_APPROVAL);
+            assertThatThrownBy(() -> service.cancelDraftVoucher(draftId))
+                    .isInstanceOf(AppException.class);
+        }
     }
 }
