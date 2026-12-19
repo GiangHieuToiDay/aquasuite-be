@@ -4,6 +4,8 @@ import com.aquasuite.ims.entity.sales.Quotation;
 import com.aquasuite.ims.enums.sales.QuotationStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.Collection;
@@ -18,9 +20,8 @@ public interface QuotationRepository extends JpaRepository<Quotation, UUID>, Jpa
 
     List<Quotation> findByQuotationCodeOrderByRevisionNoDesc(String quotationCode);
 
-    Optional<Quotation> findTopByQuotationCodeStartingWithOrderByQuotationCodeDesc(String prefix);
-
-    long countByQuotationCodeStartingWith(String prefix);
+    @Query("select distinct q.quotationCode from Quotation q where q.quotationCode like concat(:prefix, '%')")
+    List<String> findCodesByPrefix(@Param("prefix") String prefix);
 
     boolean existsByQuotationCodeAndStatusIn(String quotationCode, Collection<QuotationStatus> statuses);
 

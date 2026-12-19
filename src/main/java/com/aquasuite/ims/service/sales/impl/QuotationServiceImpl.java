@@ -53,6 +53,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -1409,18 +1410,14 @@ public class QuotationServiceImpl implements QuotationService {
         String datePart = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMM"));
         String prefix = "QT-" + datePart + "-";
 
-        Optional<Quotation> top = quotationRepository.findTopByQuotationCodeStartingWithOrderByQuotationCodeDesc(prefix);
-        int nextSeq = 1;
-        if (top.isPresent()) {
-            String lastCode = top.get().getQuotationCode();
-            try {
-                String seqStr = lastCode.substring(prefix.length());
-                nextSeq = Integer.parseInt(seqStr) + 1;
-            } catch (Exception ex) {
-                nextSeq = (int) quotationRepository.countByQuotationCodeStartingWith(prefix) + 1;
-            }
-        }
-        return String.format("%s%04d", prefix, nextSeq);
+        BigInteger nextSeq = quotationRepository.findCodesByPrefix(prefix).stream()
+                .map(code -> code.substring(prefix.length()))
+                .filter(suffix -> suffix.matches("[0-9]+"))
+                .map(BigInteger::new)
+                .max(BigInteger::compareTo)
+                .orElse(BigInteger.ZERO)
+                .add(BigInteger.ONE);
+        return prefix + String.format("%04d", nextSeq);
     }
 
     private void validateUnitQuantity(String unit, BigDecimal quantity) {
