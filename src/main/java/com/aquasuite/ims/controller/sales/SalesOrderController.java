@@ -173,6 +173,12 @@ public class SalesOrderController {
                 "Order modification request reviewed successfully.");
     }
 
+    @PostMapping("/api/v1/sales/order-modification-requests/{requestId}/complete-refund-only")
+    @PreAuthorize("hasRole('ACCOUNTANT')")
+    public ApiResponse<OrderModificationRequestResponse> completeRefundOnlyCancellation(@PathVariable UUID requestId) {
+        return ApiResponse.ok(getModService().completeRefundOnlyCancellation(requestId, iamApi.getCurrentUserId()));
+    }
+
     @PostMapping("/api/v1/sales/order-modification-requests/{requestId}/tax-result")
     @PreAuthorize("hasRole('ACCOUNTANT')")
     public ApiResponse<OrderModificationRequestResponse> recordTaxResult(

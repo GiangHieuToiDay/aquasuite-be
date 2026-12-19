@@ -98,6 +98,8 @@ public interface SalesOrderService {
 
     OrderModificationRequestResponse recordTaxResult(UUID requestId, RecordOrderModificationTaxResultRequest request, UUID actorId);
 
+    OrderModificationRequestResponse completeRefundOnlyCancellation(UUID requestId, UUID actorId);
+
     void sendResultEmail(UUID requestId, UUID actorId);
 
     default java.util.List<SalesOrderSummaryResponse> getMyCustomerOrders() {

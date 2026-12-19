@@ -29,6 +29,23 @@ public interface PaymentVoucherRepository
 
     boolean existsByVoucherCode(String voucherCode);
 
+    @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(CAST(:receiptId AS text), 0))) locked", nativeQuery = true)
+    int lockGoodsReceipt(@Param("receiptId") UUID receiptId);
+
+    Optional<PaymentVoucher> findFirstBySourceGoodsReceiptIdAndStatusNotIn(UUID receiptId, Collection<PaymentVoucherStatus> statuses);
+
+    @Query(value = """
+        SELECT v.* FROM payment_vouchers v JOIN goods_receipts g ON g.goods_receipt_id = :receiptId
+        WHERE v.status NOT IN ('REJECTED','CANCELLED','VOIDED') AND v.voucher_category = 'SUPPLIER_PAYMENT'
+          AND (v.source_goods_receipt_id = :receiptId OR (v.source_goods_receipt_id IS NULL AND
+            (v.reason = concat('Thanh toán tiền nhập hàng theo phiếu nhập kho ', g.receipt_code)
+             OR v.reason LIKE concat('Thanh toán tiền nhập hàng theo phiếu nhập kho ', g.receipt_code, ' (%'))))
+        ORDER BY v.created_at DESC LIMIT 1
+        """, nativeQuery = true)
+    Optional<PaymentVoucher> findActiveByGoodsReceiptIncludingLegacy(@Param("receiptId") UUID receiptId);
+
+
+
     Optional<PaymentVoucher> findFirstByLinkedRefundTransactionIdAndStatusNotIn(
             UUID linkedRefundTransactionId, Collection<PaymentVoucherStatus> excludedStatuses);
 

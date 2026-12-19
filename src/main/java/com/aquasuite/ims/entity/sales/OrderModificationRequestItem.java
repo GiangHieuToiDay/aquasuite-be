@@ -60,6 +60,18 @@ public class OrderModificationRequestItem {
     @Column(name = "unit_price_snapshot", nullable = false, updatable = false, precision = 15, scale = 2)
     private BigDecimal unitPriceSnapshot;
 
+    @Column(name = "approved_unit_price", precision = 15, scale = 2)
+    private BigDecimal approvedUnitPrice;
+
+    @Column(name = "approved_sku", length = 100)
+    private String approvedSku;
+
+    @Column(name = "approved_product_name", length = 255)
+    private String approvedProductName;
+
+    @Column(name = "approved_variant_name", length = 255)
+    private String approvedVariantName;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
 

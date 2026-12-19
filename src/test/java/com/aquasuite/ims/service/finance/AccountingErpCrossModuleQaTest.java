@@ -349,6 +349,7 @@ class AccountingErpCrossModuleQaTest {
                 paymentSettlementService,
                 iamQueryService,
                 supplierRepository,
+                goodsReceiptRepository,
                 customerRepository,
                 orderRepository);
 
@@ -713,6 +714,9 @@ class AccountingErpCrossModuleQaTest {
                 });
         lenient().when(salesInvoiceRepository.findById(any(UUID.class)))
                 .thenAnswer(inv -> Optional.ofNullable(salesInvoiceStore.get(inv.getArgument(0))));
+        lenient().when(salesInvoiceRepository.findOrderIdByInvoiceId(any(UUID.class)))
+                .thenAnswer(inv -> Optional.ofNullable(salesInvoiceStore.get(inv.getArgument(0)))
+                        .map(SalesInvoice::getOrderId));
         lenient().when(salesInvoiceRepository.findByInvoiceIdForUpdate(any(UUID.class)))
                 .thenAnswer(inv -> Optional.ofNullable(salesInvoiceStore.get(inv.getArgument(0))));
         lenient().when(salesInvoiceRepository.findByInvoiceIdIn(anyCollection()))

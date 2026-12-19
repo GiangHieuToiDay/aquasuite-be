@@ -4,7 +4,7 @@
 
 - **Work ID**: UC-26
 - **Feature / Use Case**: Process Order Modification or Cancellation Requests
-- **Version**: 1.1
+- **Version**: 1.2
 - **Owner**: AquaSuite Sales Team
 - **Owning Module**: `sales`
 - **Risk Reasons**: money, inventory, concurrency, data migration, public contract, cross-module
@@ -24,7 +24,7 @@ UC-20 submits a formal request to change or cancel a confirmed, pre-dispatch ord
 - Show the request action for eligible orders and clearly state that staff review is required.
 - Approve or reject `FULL_CANCELLATION`, `ADDRESS_CHANGE`, and `ITEM_CHANGE` requests for eligible pre-dispatch orders.
 - Route an approved `PENDING_CONFIRMATION` full cancellation through the existing UC-22 rejection flow so PayOS links and paid-order refunds are handled consistently.
-- Allow pending-confirmation item changes only for unpaid `CASH` orders, which have no active PayOS amount to invalidate.
+- Allow item changes, including SKU swaps, for eligible paid `PROCESSING` orders with Shop Owner approval and settlement of any difference. Pending-confirmation item changes remain limited to unpaid `CASH` orders, which have no active PayOS amount to invalidate.
 - Block UC-22 order confirmation while a request for that order is `PENDING_REVIEW` or `PENDING_CANCEL`.
 - Persist requested line removals, quantity reductions, and swaps in the two shared sales tables.
 - Apply store-only changes atomically to the order, its reservations, and its Draft store invoice.
@@ -42,7 +42,7 @@ UC-20 submits a formal request to change or cancel a confirmed, pre-dispatch ord
 
 | Actor | Allowed operations | Restriction |
 |---|---|---|
-| Sales Staff | List/detail; approve address change and unpaid, non-tax cancellation; reject eligible requests; send result email | Cannot approve item change, a partial/fully paid cancellation, a refund, or a tax-linked decision. |
+| Sales Staff | List/detail; approve address change; reject eligible requests; send result email | Cannot approve item change or full cancellation, a refund, or a tax-linked decision. |
 | Shop Owner | List/detail; approve or reject every request type; release reservations in the approved business flow | Cannot mark an external tax invoice or refund as verified. |
 | Accountant | List/detail only for `PENDING_CANCEL`; record the internal tax-result reference | Does not approve/reject a request, choose a substitute product, or approve a refund. |
 | Customer | Submit a request for their own eligible `PENDING_CONFIRMATION` or `PROCESSING` order | Cannot select another customer/order, directly mutate order data, approve a request, or submit through staff-only endpoints. |
@@ -56,8 +56,8 @@ UC-20 submits a formal request to change or cancel a confirmed, pre-dispatch ord
 2. Delivery is checked before payment and tax linkage. Any dispatched/in-transit/delivered delivery blocks approval. Returns after acceptance belong to UC-37; partial acceptance at the door belongs to UC-39 to UC-41.
 3. Request types are `FULL_CANCELLATION`, `ADDRESS_CHANGE`, and `ITEM_CHANGE`. Line remove/reduce without a replacement is an `ITEM_CHANGE`, not a separate partial-cancellation type.
 4. `PENDING_CANCEL` belongs to `order_modification_requests.request_status`, not to `orders.order_status`. A `PROCESSING` order stays locked from direct mutation until the tax/refund result is final. An approved `PENDING_CONFIRMATION` full cancellation is completed through UC-22 in the same transaction; UC-22 retains responsibility for cancelling a PayOS link or recording the paid receipt and creating its Pending refund.
-5. A store invoice with no tax e-invoice link is Draft and can be changed together with the order. A tax-linked invoice is immutable; UC-26 uses a replacement invoice for a swap/new order or an adjustment invoice for cancellation/eligible adjustment.
-6. A fully paid `PROCESSING` cancellation requires Shop Owner approval, `PENDING_CANCEL`, a confirmed tax result where applicable, and Accountant-approved refund. A paid swap is blocked; staff may instead process the approved cancellation path and create a new order through UC-21. A paid `PENDING_CONFIRMATION` cancellation uses the existing UC-22 rejection flow, which records the PayOS receipt and creates a Pending refund; UC-64 still owns refund approval.
+5. A Draft store invoice can be changed together with the order. An `ISSUED` store invoice with no electronic link is retained in history: an approved item change creates an `INTERNAL_REPLACEMENT` with the complete effective lines and cancels the original internal invoice; full cancellation cancels it without deleting history. An internal replacement is not an electronic replacement and may later be linked to the externally issued HĐĐT. Incomplete electronic-link data, active legacy allocations, or an unconfirmed delivery block this path until resolved. A tax-linked invoice remains immutable; its existing adjustment/replacement flow is unchanged.
+6. A fully paid `PROCESSING` cancellation requires Shop Owner approval, `PENDING_CANCEL`, a confirmed tax result where applicable, and Accountant-approved refund. A paid `PROCESSING` order may be changed, including swapping to the customer-selected SKU, with Shop Owner approval. The replacement SKU price is captured at approval; the resulting difference follows the existing payment or refund flow. The pre-dispatch and invoice checks still apply. A paid `PENDING_CONFIRMATION` cancellation uses the existing UC-22 rejection flow, which records the PayOS receipt and creates a Pending refund; UC-64 still owns refund approval.
 7. Price difference is calculated once as `new order total - Verified payments already applied`. A positive amount is an obligation for UC-23 against the updated Draft or replacement invoice. A negative amount creates a Pending refund for UC-64; UC-26 never verifies the payment/refund.
 8. For `ISSUED_UNDELIVERED`, stock remains committed/reserved in the warehouse. A pre-dispatch line change may use the tax partial-adjustment path for only removed lines; the original invoice remains valid and is offset by that amount. Physical delivery stays in UC-39 to UC-41.
 9. A pending-confirmation item change has no stock reservation or Draft store invoice to update. The service updates the order lines and totals atomically before confirmation; combo components are not eligible for this path.
@@ -137,6 +137,9 @@ UC-20 submits a formal request to change or cancel a confirmed, pre-dispatch ord
 | AC-10 | Staff approval applies a pending-order address/item change; an approved pending-order cancellation uses UC-22 payment/refund handling | Service tests |
 | AC-11 | UC-22 confirmation/rejection checks active requests after locking the order and conflicts while one awaits staff review | Service test and verification of shared order-lock paths |
 | AC-12 | My Orders shows active-request status instead of the submit action; the action returns after a request reaches a terminal state and the customer refreshes | Customer API, frontend contract, and UI tests |
+| AC-13 | An eligible paid `PROCESSING` order can be swapped to the requested SKU after Shop Owner approval; the approved price is retained and any difference follows the existing settlement flow | Service and PostgreSQL tests |
+| AC-14 | An eligible unlinked `ISSUED` invoice is replaced internally for item changes, or cancelled with history retained for full cancellation; unpaid, paid and credit orders respect refund and credit controls | PostgreSQL tests and cross-module regression |
+| AC-15 | An active delivery draft, incomplete electronic link or legacy active allocation blocks the internal-invoice path without changing the order, invoice or receipt | PostgreSQL tests |
 
 ## 8. Open Decisions
 
@@ -144,6 +147,7 @@ UC-20 submits a formal request to change or cancel a confirmed, pre-dispatch ord
 |---|---|---|
 | Two shared tables are created once in `sales`; UC-20 creates and UC-26 processes them | Product Owner | APPROVED |
 | `PENDING_CANCEL` is a request state, not an order status | Product Owner | APPROVED |
+| Paid `PROCESSING` orders may swap SKU with Shop Owner approval; use the replacement price at approval and retain existing settlement and pre-dispatch rules | Product Owner | APPROVED |
 | Tax result is recorded manually by Accountant in v1; no provider API | Product Owner | APPROVED |
 | UC-64 owns refund approval/execution; UC-26 only creates/observes the pending refund | Product Owner | APPROVED |
 | Customer submits change/cancel requests for owned pre-dispatch `PROCESSING` and `PENDING_CONFIRMATION` orders; staff reviews them, and confirmation is blocked while review is pending | Project Owner | APPROVED — 2026-11-29 |

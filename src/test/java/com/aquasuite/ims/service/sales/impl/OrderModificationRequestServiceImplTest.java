@@ -52,6 +52,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
@@ -260,6 +261,87 @@ class OrderModificationRequestServiceImplTest {
     }
 
     @Test
+    void unpaidDraftReductionProratesInvoiceDiscountAndRetainsOriginalTaxRate() {
+        UUID requestId = UUID.randomUUID(), orderId = UUID.randomUUID(), itemId = UUID.randomUUID();
+        UUID variantId = UUID.randomUUID(), invoiceId = UUID.randomUUID();
+        var request = OrderModificationRequest.builder().modificationRequestId(requestId).orderId(orderId)
+                .customerId(UUID.randomUUID()).requestStatus(OrderModificationRequestStatus.PENDING_REVIEW)
+                .requestType(OrderModificationRequestType.ITEM_CHANGE).build();
+        var order = Order.builder().orderId(orderId).orderStatus("PROCESSING").totalAmount(new BigDecimal("198.00")).build();
+        var line = OrderItem.builder().orderItemId(itemId).orderId(orderId).variantId(variantId)
+                .quantity(new BigDecimal("2")).unitPrice(new BigDecimal("100")).discountAmount(BigDecimal.ZERO)
+                .lineTotal(new BigDecimal("200")).build();
+        var invoice = SalesInvoice.builder().invoiceId(invoiceId).status("DRAFT").subtotal(new BigDecimal("200"))
+                .discountAmount(new BigDecimal("20")).taxAmount(new BigDecimal("18")).totalAmount(new BigDecimal("198")).build();
+        var invoiceItem = SalesInvoiceItem.builder().invoiceItemId(UUID.randomUUID()).invoiceId(invoiceId).orderItemId(itemId)
+                .variantId(variantId).quantity(new BigDecimal("2")).unitPrice(new BigDecimal("100"))
+                .discountAmount(BigDecimal.ZERO).taxRate(new BigDecimal("10")).lineTotal(new BigDecimal("200")).build();
+        var change = OrderModificationRequestItem.builder().modificationRequestId(requestId).orderItemId(itemId)
+                .originalVariantId(variantId).changeAction(OrderModificationItemAction.REDUCE)
+                .originalQuantity(new BigDecimal("2")).requestedQuantity(BigDecimal.ONE).unitPriceSnapshot(new BigDecimal("100")).build();
+        var decision = new ApproveOrderModificationRequest(); decision.setDecisionNote("Reduce");
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(invoice));
+        when(payments.getVerifiedPaymentSummary(orderId)).thenReturn(new VerifiedPaymentSummary(orderId, BigDecimal.ZERO));
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(requestId)).thenReturn(List.of(change));
+        when(orderItemRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(line));
+        when(invoiceItemRepository.findByInvoiceIdInForUpdate(List.of(invoiceId))).thenReturn(List.of(invoiceItem));
+        when(reservations.findByOrder(orderId)).thenReturn(List.of());
+        when(mapper.toResponse(request)).thenReturn(new OrderModificationRequestResponse());
+        when(mapper.toItemResponses(any())).thenReturn(List.of());
+        service.approve(requestId, decision, UUID.randomUUID(), true);
+        assertEquals(0, invoice.getDiscountAmount().compareTo(new BigDecimal("10")));
+        assertEquals(0, invoice.getTaxAmount().compareTo(new BigDecimal("9")));
+        assertEquals(0, order.getTotalAmount().compareTo(new BigDecimal("99")));
+    }
+
+    @Test
+    void refundOnlyCancellationWaitsForVerifiedRefundAndNeedsNoTaxInvoice() {
+        UUID requestId = UUID.randomUUID(), orderId = UUID.randomUUID(), refundId = UUID.randomUUID();
+        OrderModificationRequest request = OrderModificationRequest.builder().modificationRequestId(requestId)
+                .orderId(orderId).customerId(UUID.randomUUID()).requestStatus(OrderModificationRequestStatus.PENDING_CANCEL)
+                .requestType(OrderModificationRequestType.FULL_CANCELLATION).refundTransactionId(refundId).build();
+        Order order = Order.builder().orderId(orderId).orderStatus("PROCESSING").build();
+        SalesInvoice invoice = SalesInvoice.builder().invoiceId(UUID.randomUUID()).orderId(orderId).status("DRAFT").build();
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(invoice));
+        when(payments.findCustomerRefund(refundId)).thenReturn(
+                Optional.of(new com.aquasuite.ims.dto.finance.response.RefundSettlementView(refundId, orderId, BigDecimal.TEN, "PENDING")),
+                Optional.of(new com.aquasuite.ims.dto.finance.response.RefundSettlementView(refundId, orderId, BigDecimal.TEN, "VERIFIED")));
+        when(reservations.findByOrder(orderId)).thenReturn(List.of());
+        when(mapper.toResponse(request)).thenReturn(new OrderModificationRequestResponse());
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(requestId)).thenReturn(List.of());
+        when(mapper.toItemResponses(any())).thenReturn(List.of());
+        assertThrows(AppException.class, () -> service.completeRefundOnlyCancellation(requestId, UUID.randomUUID()));
+        assertEquals("PROCESSING", order.getOrderStatus());
+        service.completeRefundOnlyCancellation(requestId, UUID.randomUUID());
+        assertEquals("CANCELLED", order.getOrderStatus());
+        assertEquals("CANCELLED", invoice.getStatus());
+        assertEquals(OrderModificationRequestStatus.APPROVED, request.getRequestStatus());
+    }
+
+    @Test
+    void refundOnlyCancellationRejectsRefundFromAnotherOrder() {
+        UUID requestId = UUID.randomUUID(), orderId = UUID.randomUUID(), refundId = UUID.randomUUID();
+        var request = OrderModificationRequest.builder().modificationRequestId(requestId).orderId(orderId)
+                .requestStatus(OrderModificationRequestStatus.PENDING_CANCEL)
+                .requestType(OrderModificationRequestType.FULL_CANCELLATION).refundTransactionId(refundId).build();
+        var order = Order.builder().orderId(orderId).orderStatus("PROCESSING").build();
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of());
+        when(payments.findCustomerRefund(refundId)).thenReturn(Optional.of(
+                new com.aquasuite.ims.dto.finance.response.RefundSettlementView(refundId, UUID.randomUUID(), BigDecimal.TEN, "VERIFIED")));
+        assertThrows(AppException.class, () -> service.completeRefundOnlyCancellation(requestId, UUID.randomUUID()));
+        assertEquals("PROCESSING", order.getOrderStatus());
+    }
+
+    @Test
     void paidCancellationWaitsForRefundVerificationInsteadOfCancellingOrder() {
         UUID requestId = UUID.randomUUID();
         UUID orderId = UUID.randomUUID();
@@ -292,6 +374,119 @@ class OrderModificationRequestServiceImplTest {
         assertEquals(refundId, request.getRefundTransactionId());
         assertEquals("PROCESSING", order.getOrderStatus());
         verify(payments).createPendingCustomerRefund(any());
+    }
+
+    @Test
+    void paidReductionCalculatesRefundIncludingTaxAndProportionalInvoiceDiscount() {
+        UUID requestId = UUID.randomUUID(), orderId = UUID.randomUUID(), itemId = UUID.randomUUID(), variantId = UUID.randomUUID(), invoiceId = UUID.randomUUID();
+        var request = OrderModificationRequest.builder().modificationRequestId(requestId).orderId(orderId).customerId(UUID.randomUUID())
+                .requestStatus(OrderModificationRequestStatus.PENDING_REVIEW).requestType(OrderModificationRequestType.ITEM_CHANGE).build();
+        var order = Order.builder().orderId(orderId).orderStatus("PROCESSING").totalAmount(new BigDecimal("198.00")).build();
+        var line = OrderItem.builder().orderItemId(itemId).orderId(orderId).variantId(variantId).quantity(new BigDecimal("2"))
+                .unitPrice(new BigDecimal("100")).discountAmount(BigDecimal.ZERO).lineTotal(new BigDecimal("200")).build();
+        var invoice = SalesInvoice.builder().invoiceId(invoiceId).status("DRAFT").subtotal(new BigDecimal("200"))
+                .discountAmount(new BigDecimal("20")).taxAmount(new BigDecimal("18")).totalAmount(new BigDecimal("198")).build();
+        var invoiceLine = SalesInvoiceItem.builder().invoiceItemId(UUID.randomUUID()).invoiceId(invoiceId).orderItemId(itemId)
+                .variantId(variantId).quantity(new BigDecimal("2")).unitPrice(new BigDecimal("100"))
+                .discountAmount(BigDecimal.ZERO).taxRate(new BigDecimal("10")).lineTotal(new BigDecimal("200")).build();
+        var change = OrderModificationRequestItem.builder().orderItemId(itemId).originalVariantId(variantId).originalQuantity(new BigDecimal("2"))
+                .requestedQuantity(BigDecimal.ONE).unitPriceSnapshot(new BigDecimal("100")).changeAction(OrderModificationItemAction.REDUCE).build();
+        var decision = new ApproveOrderModificationRequest(); decision.setDecisionNote("Reduce");
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(invoice));
+        when(invoiceRepository.findElectronicallyIntegratedInvoicesByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceItemRepository.findByInvoiceIdInForUpdate(List.of(invoiceId))).thenReturn(List.of(invoiceLine));
+        when(payments.getVerifiedPaymentSummary(orderId)).thenReturn(new VerifiedPaymentSummary(orderId, new BigDecimal("198")));
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(requestId)).thenReturn(List.of(change));
+        when(orderItemRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(line));
+        when(payments.createPendingCustomerRefund(any())).thenReturn(UUID.randomUUID());
+        when(mapper.toResponse(request)).thenReturn(new OrderModificationRequestResponse());
+        when(mapper.toItemResponses(any())).thenReturn(List.of());
+        service.approve(requestId, decision, UUID.randomUUID(), true);
+        var capture = org.mockito.ArgumentCaptor.forClass(com.aquasuite.ims.dto.finance.command.PendingCustomerRefundCommand.class);
+        verify(payments).createPendingCustomerRefund(capture.capture());
+        assertEquals(0, capture.getValue().amount().compareTo(new BigDecimal("99")));
+        assertEquals(0, request.getApprovedOrderTotal().compareTo(new BigDecimal("99")));
+        assertEquals(0, invoiceLine.getQuantity().compareTo(new BigDecimal("2")));
+    }
+
+    @Test
+    void paidSwapUsesPriceApprovedByOwnerWhenCompletingDraftInvoice() {
+        UUID requestId = UUID.randomUUID(), orderId = UUID.randomUUID(), itemId = UUID.randomUUID();
+        UUID oldVariant = UUID.randomUUID(), newVariant = UUID.randomUUID(), invoiceId = UUID.randomUUID();
+        var request = OrderModificationRequest.builder().modificationRequestId(requestId).orderId(orderId).customerId(UUID.randomUUID())
+                .requestStatus(OrderModificationRequestStatus.PENDING_REVIEW).requestType(OrderModificationRequestType.ITEM_CHANGE).build();
+        var order = Order.builder().orderId(orderId).orderStatus("PROCESSING").totalAmount(new BigDecimal("110"))
+                .subtotal(new BigDecimal("100")).paymentStatus("PAID").build();
+        var line = OrderItem.builder().orderItemId(itemId).orderId(orderId).variantId(oldVariant).quantity(BigDecimal.ONE)
+                .unitPrice(new BigDecimal("100")).discountAmount(BigDecimal.ZERO).lineTotal(new BigDecimal("100")).build();
+        var invoice = SalesInvoice.builder().invoiceId(invoiceId).status("DRAFT").subtotal(new BigDecimal("100"))
+                .discountAmount(BigDecimal.ZERO).taxAmount(new BigDecimal("10")).totalAmount(new BigDecimal("110")).build();
+        var invoiceLine = SalesInvoiceItem.builder().invoiceItemId(UUID.randomUUID()).invoiceId(invoiceId).orderItemId(itemId)
+                .variantId(oldVariant).quantity(BigDecimal.ONE).unitPrice(new BigDecimal("100"))
+                .discountAmount(BigDecimal.ZERO).taxRate(new BigDecimal("10")).lineTotal(new BigDecimal("100")).build();
+        var change = OrderModificationRequestItem.builder().orderItemId(itemId).originalVariantId(oldVariant).originalQuantity(BigDecimal.ONE)
+                .requestedVariantId(newVariant).unitPriceSnapshot(new BigDecimal("100")).changeAction(OrderModificationItemAction.SWAP).build();
+        var sku = CatalogSkuSummaryDto.builder().variantId(newVariant).sku("NEW").productName("New")
+                .sellingPrice(new BigDecimal("200")).status("ACTIVE").build();
+        var items = new java.util.ArrayList<OrderItem>(); items.add(line);
+        var decision = new ApproveOrderModificationRequest(); decision.setDecisionNote("Swap");
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(invoice));
+        when(invoiceRepository.findElectronicallyIntegratedInvoicesByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceItemRepository.findByInvoiceIdInForUpdate(List.of(invoiceId))).thenReturn(List.of(invoiceLine));
+        when(payments.getVerifiedPaymentSummary(orderId)).thenReturn(new VerifiedPaymentSummary(orderId, new BigDecimal("110")));
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(requestId)).thenReturn(List.of(change));
+        when(orderItemRepository.findByOrderIdForUpdate(orderId)).thenAnswer(inv -> List.copyOf(items));
+        when(orderItemRepository.save(any(OrderItem.class))).thenAnswer(inv -> { OrderItem saved = inv.getArgument(0); items.add(saved); return saved; });
+        when(reservations.findByOrder(orderId)).thenReturn(List.of());
+        when(catalogApi.getSkuSummary(newVariant)).thenReturn(Optional.of(sku));
+        when(mapper.toResponse(request)).thenReturn(new OrderModificationRequestResponse());
+        when(mapper.toItemResponses(any())).thenReturn(List.of());
+        service.approve(requestId, decision, UUID.randomUUID(), true);
+        assertEquals(0, request.getApprovedOrderTotal().compareTo(new BigDecimal("220")));
+        service.completeRefundOnlyCancellation(requestId, UUID.randomUUID());
+        assertEquals(OrderModificationRequestStatus.APPROVED, request.getRequestStatus());
+        assertEquals(0, order.getTotalAmount().compareTo(new BigDecimal("220")));
+        assertEquals("PARTIALLY_PAID", order.getPaymentStatus());
+        assertEquals(newVariant, items.get(1).getVariantId());
+        assertEquals(0, items.get(1).getUnitPrice().compareTo(new BigDecimal("200")));
+        verify(catalogApi).getSkuSummary(newVariant);
+    }
+
+    @Test
+    void paidReductionCalculatesRefundUsingDiscountedLineTotal() {
+        UUID requestId = UUID.randomUUID(), orderId = UUID.randomUUID(), itemId = UUID.randomUUID(), variantId = UUID.randomUUID();
+        OrderModificationRequest request = OrderModificationRequest.builder().modificationRequestId(requestId)
+                .orderId(orderId).customerId(UUID.randomUUID()).requestStatus(OrderModificationRequestStatus.PENDING_REVIEW)
+                .requestType(OrderModificationRequestType.ITEM_CHANGE).build();
+        Order order = Order.builder().orderId(orderId).orderStatus("PROCESSING").totalAmount(new BigDecimal("180.00")).build();
+        OrderItem line = OrderItem.builder().orderItemId(itemId).orderId(orderId).variantId(variantId)
+                .quantity(new BigDecimal("2")).unitPrice(new BigDecimal("100"))
+                .discountAmount(new BigDecimal("20")).lineTotal(new BigDecimal("180")).build();
+        OrderModificationRequestItem change = OrderModificationRequestItem.builder().orderItemId(itemId)
+                .originalVariantId(variantId).originalQuantity(new BigDecimal("2"))
+                .requestedQuantity(BigDecimal.ONE).changeAction(OrderModificationItemAction.REDUCE).build();
+        ApproveOrderModificationRequest decision = new ApproveOrderModificationRequest(); decision.setDecisionNote("Reduce");
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findElectronicallyIntegratedInvoicesByOrderId(orderId)).thenReturn(List.of());
+        when(payments.getVerifiedPaymentSummary(orderId)).thenReturn(new VerifiedPaymentSummary(orderId, new BigDecimal("180")));
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(requestId)).thenReturn(List.of(change));
+        when(orderItemRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(line));
+        when(payments.createPendingCustomerRefund(any())).thenReturn(UUID.randomUUID());
+        when(mapper.toResponse(request)).thenReturn(new OrderModificationRequestResponse());
+        when(mapper.toItemResponses(any())).thenReturn(List.of());
+        service.approve(requestId, decision, UUID.randomUUID(), true);
+        var capture = org.mockito.ArgumentCaptor.forClass(com.aquasuite.ims.dto.finance.command.PendingCustomerRefundCommand.class);
+        verify(payments).createPendingCustomerRefund(capture.capture());
+        assertEquals(0, capture.getValue().amount().compareTo(new BigDecimal("90")));
     }
 
     // =============================== ADDRESS_CHANGE on paid order ===============================
@@ -387,7 +582,10 @@ class OrderModificationRequestServiceImplTest {
         when(catalogApi.getSkuSummary(newVariantId)).thenReturn(Optional.of(newSku));
         when(reservations.findByOrder(orderId)).thenReturn(List.of(
                 new StockReservationService.Reservation(reservationId, orderId, orderItemId, oldVariantId,
-                        "WH-01", new BigDecimal("1.00"), new BigDecimal("1.00"),
+                        "WH-01", new BigDecimal("0.60"), new BigDecimal("0.60"),
+                        BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO),
+                new StockReservationService.Reservation(UUID.randomUUID(), orderId, orderItemId, oldVariantId,
+                        "WH-02", new BigDecimal("0.40"), new BigDecimal("0.40"),
                         BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO)));
         when(orderItemRepository.save(any(OrderItem.class))).thenReturn(replacementLine);
         when(mapper.toResponse(request)).thenReturn(new OrderModificationRequestResponse());
@@ -397,8 +595,11 @@ class OrderModificationRequestServiceImplTest {
 
         assertEquals(OrderModificationRequestStatus.APPROVED, request.getRequestStatus());
         assertEquals(BigDecimal.ZERO, orderItem.getQuantity());
-        verify(reservations).release(any(StockReservationService.Release.class));
-        verify(reservations).reserve(any(StockReservationService.Reserve.class));
+        verify(reservations, org.mockito.Mockito.times(2)).release(any(StockReservationService.Release.class));
+        var reserved = org.mockito.ArgumentCaptor.forClass(StockReservationService.Reserve.class);
+        verify(reservations, org.mockito.Mockito.times(2)).reserve(reserved.capture());
+        assertEquals(0, reserved.getAllValues().stream().map(StockReservationService.Reserve::requestedQty)
+                .reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(BigDecimal.ONE));
     }
 
     // =============================== FULL_CANCELLATION unpaid ===============================
@@ -452,7 +653,7 @@ class OrderModificationRequestServiceImplTest {
                 .replacementOrderId(replacementOrderId).build();
         Order order = Order.builder().orderId(orderId).orderStatus("PROCESSING").build();
         SalesInvoice resultInvoice = SalesInvoice.builder().invoiceId(invoiceId)
-                .orderId(replacementOrderId).status("ISSUED").build();
+                .orderId(replacementOrderId).customerId(request.getCustomerId()).status("ISSUED").build();
         SalesInvoice draftInvoice = SalesInvoice.builder().invoiceId(UUID.randomUUID())
                 .orderId(orderId).status("DRAFT").build();
         RecordOrderModificationTaxResultRequest body = new RecordOrderModificationTaxResultRequest();
@@ -474,6 +675,74 @@ class OrderModificationRequestServiceImplTest {
 
         assertEquals(OrderModificationRequestStatus.APPROVED, request.getRequestStatus());
         assertEquals("CANCELLED", order.getOrderStatus());
+    }
+
+    @Test
+    void replacementInvoiceTotalsMustMatchApprovedOrderValue() {
+        UUID requestId=UUID.randomUUID(), orderId=UUID.randomUUID(), targetId=UUID.randomUUID(), customer=UUID.randomUUID(), invoiceId=UUID.randomUUID();
+        var request=OrderModificationRequest.builder().modificationRequestId(requestId).orderId(orderId).customerId(customer)
+                .requestStatus(OrderModificationRequestStatus.PENDING_CANCEL).requestType(OrderModificationRequestType.ITEM_CHANGE)
+                .approvedOrderTotal(new BigDecimal("220")).build();
+        var order=Order.builder().orderId(orderId).orderStatus("PROCESSING").build();
+        var replacement=Order.builder().orderId(targetId).customerId(customer).orderStatus("PROCESSING").totalAmount(new BigDecimal("220")).build();
+        var invoice=SalesInvoice.builder().invoiceId(invoiceId).orderId(targetId).customerId(customer).status("ISSUED")
+                .invoiceType("STORE").totalAmount(new BigDecimal("200")).build();
+        var body=new RecordOrderModificationTaxResultRequest(); body.setTaxResultReference("REF"); body.setResultingInvoiceId(invoiceId); body.setReplacementOrderId(targetId);
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(targetId)).thenReturn(Optional.of(replacement));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByInvoiceIdForUpdate(invoiceId)).thenReturn(Optional.of(invoice));
+        when(invoiceRepository.findByOrderIdForUpdate(targetId)).thenReturn(List.of(invoice));
+        assertThrows(AppException.class, () -> service.recordTaxResult(requestId, body, UUID.randomUUID()));
+        assertEquals("PROCESSING", order.getOrderStatus());
+        invoice.setTotalAmount(new BigDecimal("220"));
+        when(invoiceRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of());
+        when(reservations.findByOrder(orderId)).thenReturn(List.of());
+        when(mapper.toResponse(request)).thenReturn(new OrderModificationRequestResponse());
+        when(mapper.toItemResponses(any())).thenReturn(List.of());
+        service.recordTaxResult(requestId, body, UUID.randomUUID());
+        assertEquals("CANCELLED", order.getOrderStatus());
+        assertEquals(OrderModificationRequestStatus.APPROVED, request.getRequestStatus());
+    }
+
+    @Test
+    void replacementOrderWithDifferentTotalIsRejected() {
+        UUID requestId=UUID.randomUUID(), orderId=UUID.randomUUID(), otherOrder=UUID.randomUUID(), customer=UUID.randomUUID(), invoiceId=UUID.randomUUID();
+        var request=OrderModificationRequest.builder().modificationRequestId(requestId).orderId(orderId).customerId(customer)
+                .requestStatus(OrderModificationRequestStatus.PENDING_CANCEL).requestType(OrderModificationRequestType.ITEM_CHANGE)
+                .approvedOrderTotal(new BigDecimal("200")).build();
+        var order=Order.builder().orderId(orderId).orderStatus("PROCESSING").build();
+        var replacement=Order.builder().orderId(otherOrder).customerId(customer).orderStatus("PROCESSING").totalAmount(new BigDecimal("250")).build();
+        var invoice=SalesInvoice.builder().invoiceId(invoiceId).orderId(otherOrder).customerId(customer).status("ISSUED").build();
+        var body=new RecordOrderModificationTaxResultRequest(); body.setTaxResultReference("REF"); body.setResultingInvoiceId(invoiceId); body.setReplacementOrderId(otherOrder);
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(otherOrder)).thenReturn(Optional.of(replacement));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByInvoiceIdForUpdate(invoiceId)).thenReturn(Optional.of(invoice));
+        assertThrows(AppException.class, () -> service.recordTaxResult(requestId, body, UUID.randomUUID()));
+        assertEquals("PROCESSING", order.getOrderStatus());
+    }
+
+    @Test
+    void replacementInvoiceFromAnotherCustomerIsRejected() {
+        UUID requestId = UUID.randomUUID(), orderId = UUID.randomUUID(), replacementOrderId = UUID.randomUUID(), invoiceId = UUID.randomUUID();
+        var request = OrderModificationRequest.builder().modificationRequestId(requestId).orderId(orderId)
+                .customerId(UUID.randomUUID()).requestStatus(OrderModificationRequestStatus.PENDING_CANCEL)
+                .requestType(OrderModificationRequestType.ITEM_CHANGE).build();
+        var order = Order.builder().orderId(orderId).orderStatus("PROCESSING").build();
+        var invoice = SalesInvoice.builder().invoiceId(invoiceId).orderId(replacementOrderId)
+                .customerId(UUID.randomUUID()).status("ISSUED").build();
+        var body = new RecordOrderModificationTaxResultRequest();
+        body.setTaxResultReference("REF"); body.setReplacementOrderId(replacementOrderId); body.setResultingInvoiceId(invoiceId);
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByInvoiceIdForUpdate(invoiceId)).thenReturn(Optional.of(invoice));
+        assertThrows(AppException.class, () -> service.recordTaxResult(requestId, body, UUID.randomUUID()));
+        assertEquals(OrderModificationRequestStatus.PENDING_CANCEL, request.getRequestStatus());
+        assertEquals("PROCESSING", order.getOrderStatus());
     }
 
     @Test
@@ -509,6 +778,26 @@ class OrderModificationRequestServiceImplTest {
 
         assertEquals(OrderModificationRequestStatus.APPROVED, request.getRequestStatus());
         assertEquals("CANCELLED", order.getOrderStatus());
+    }
+
+    @Test
+    void taxLinkedRequestRejectsUnrelatedOrCancelledResultInvoice() {
+        UUID requestId = UUID.randomUUID(), orderId = UUID.randomUUID(), originalId = UUID.randomUUID(), resultId = UUID.randomUUID();
+        OrderModificationRequest request = OrderModificationRequest.builder().modificationRequestId(requestId).orderId(orderId)
+                .requestStatus(OrderModificationRequestStatus.PENDING_CANCEL).requestType(OrderModificationRequestType.ITEM_CHANGE)
+                .originalInvoiceId(originalId).build();
+        Order order = Order.builder().orderId(orderId).orderStatus("PROCESSING").build();
+        SalesInvoice invoice = SalesInvoice.builder().invoiceId(resultId).orderId(orderId).invoiceType("STORE").status("ISSUED").build();
+        RecordOrderModificationTaxResultRequest body = new RecordOrderModificationTaxResultRequest();
+        body.setTaxResultReference("REF"); body.setResultingInvoiceId(resultId);
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByInvoiceIdForUpdate(resultId)).thenReturn(Optional.of(invoice));
+        assertThrows(AppException.class, () -> service.recordTaxResult(requestId, body, UUID.randomUUID()));
+        invoice.setInvoiceType("ADJUSTMENT"); invoice.setOriginalInvoiceId(originalId); invoice.setStatus("CANCELLED");
+        assertThrows(AppException.class, () -> service.recordTaxResult(requestId, body, UUID.randomUUID()));
+        assertEquals(OrderModificationRequestStatus.PENDING_CANCEL, request.getRequestStatus());
     }
 
     @Test
@@ -549,6 +838,95 @@ class OrderModificationRequestServiceImplTest {
         assertEquals("PROCESSING", order.getOrderStatus());
         assertEquals(new BigDecimal("140.00"), order.getTotalAmount());
         assertEquals(new BigDecimal("140.00"), request.getPriceDifference());
+    }
+
+    @Test
+    void taxAdjustmentDoesNotSubtractTaxFromOrderSubtotal() {
+        UUID requestId = UUID.randomUUID(), orderId = UUID.randomUUID(), originalId = UUID.randomUUID(), resultId = UUID.randomUUID();
+        var request = OrderModificationRequest.builder().modificationRequestId(requestId).orderId(orderId)
+                .customerId(UUID.randomUUID()).requestStatus(OrderModificationRequestStatus.PENDING_CANCEL)
+                .requestType(OrderModificationRequestType.ITEM_CHANGE).originalInvoiceId(originalId).build();
+        var order = Order.builder().orderId(orderId).orderStatus("PROCESSING")
+                .subtotal(new BigDecimal("200.00")).totalAmount(new BigDecimal("220.00")).build();
+        var adjustment = SalesInvoice.builder().invoiceId(resultId).orderId(orderId).originalInvoiceId(originalId)
+                .invoiceType("ADJUSTMENT").status("ISSUED").subtotal(new BigDecimal("-50.00"))
+                .taxAmount(new BigDecimal("-5.00")).totalAmount(new BigDecimal("-55.00")).build();
+        var body = new RecordOrderModificationTaxResultRequest(); body.setTaxResultReference("TAX"); body.setResultingInvoiceId(resultId);
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByInvoiceIdForUpdate(resultId)).thenReturn(Optional.of(adjustment));
+        when(payments.getVerifiedPaymentSummary(orderId)).thenReturn(new VerifiedPaymentSummary(orderId, BigDecimal.ZERO));
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(requestId)).thenReturn(List.of());
+        when(mapper.toResponse(request)).thenReturn(new OrderModificationRequestResponse());
+        when(mapper.toItemResponses(any())).thenReturn(List.of());
+        service.recordTaxResult(requestId, body, UUID.randomUUID());
+        assertEquals(0, order.getSubtotal().compareTo(new BigDecimal("150.00")));
+        assertEquals(0, order.getTotalAmount().compareTo(new BigDecimal("165.00")));
+    }
+
+    @Test
+    void historicalPendingItemRequestWithoutApprovedSnapshotIsNotGuessed() {
+        UUID requestId = UUID.randomUUID(), orderId = UUID.randomUUID();
+        var request = OrderModificationRequest.builder().modificationRequestId(requestId).orderId(orderId)
+                .requestStatus(OrderModificationRequestStatus.PENDING_CANCEL).requestType(OrderModificationRequestType.ITEM_CHANGE).build();
+        var order = Order.builder().orderId(orderId).orderStatus("PROCESSING").build();
+        var body = new RecordOrderModificationTaxResultRequest(); body.setTaxResultReference("REF"); body.setResultingInvoiceId(UUID.randomUUID());
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(requestId))
+                .thenReturn(List.of(OrderModificationRequestItem.builder().build()));
+        var ex = assertThrows(AppException.class, () -> service.recordTaxResult(requestId, body, UUID.randomUUID()));
+        assertEquals(OrderModificationErrorCode.APPROVED_SNAPSHOT_MISSING, ex.getErrorCode());
+        verify(paymentAllocations, never()).reconcileOrderModification(any());
+        assertEquals(OrderModificationRequestStatus.PENDING_CANCEL, request.getRequestStatus());
+    }
+
+    @Test
+    void sameOrderReplacementUsesApprovedSkuAndChecksInvoiceTotal() {
+        UUID requestId = UUID.randomUUID(), orderId = UUID.randomUUID(), originalId = UUID.randomUUID(), resultId = UUID.randomUUID();
+        UUID itemId = UUID.randomUUID(), oldVariant = UUID.randomUUID(), newVariant = UUID.randomUUID();
+        var request = OrderModificationRequest.builder().modificationRequestId(requestId).orderId(orderId).customerId(UUID.randomUUID())
+                .requestStatus(OrderModificationRequestStatus.PENDING_CANCEL).requestType(OrderModificationRequestType.ITEM_CHANGE)
+                .originalInvoiceId(originalId).approvedOrderTotal(new BigDecimal("220")).build();
+        var order = Order.builder().orderId(orderId).orderStatus("PROCESSING").totalAmount(new BigDecimal("110"))
+                .subtotal(new BigDecimal("100")).paymentStatus("PAID").build();
+        var oldLine = OrderItem.builder().orderItemId(itemId).orderId(orderId).variantId(oldVariant).quantity(BigDecimal.ONE)
+                .unitPrice(new BigDecimal("100")).discountAmount(BigDecimal.ZERO).lineTotal(new BigDecimal("100")).build();
+        var change = OrderModificationRequestItem.builder().orderItemId(itemId).originalVariantId(oldVariant)
+                .originalQuantity(BigDecimal.ONE).requestedVariantId(newVariant).unitPriceSnapshot(new BigDecimal("100"))
+                .changeAction(OrderModificationItemAction.SWAP).approvedUnitPrice(new BigDecimal("200"))
+                .approvedSku("NEW").approvedProductName("New product").build();
+        var original = SalesInvoice.builder().invoiceId(originalId).orderId(orderId).status("ISSUED")
+                .subtotal(new BigDecimal("100")).totalAmount(new BigDecimal("110")).build();
+        var result = SalesInvoice.builder().invoiceId(resultId).orderId(orderId).originalInvoiceId(originalId)
+                .invoiceType("REPLACEMENT").status("ISSUED").subtotal(new BigDecimal("200"))
+                .taxAmount(new BigDecimal("20")).totalAmount(new BigDecimal("210")).build();
+        var body = new RecordOrderModificationTaxResultRequest(); body.setTaxResultReference("REF"); body.setResultingInvoiceId(resultId);
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByInvoiceIdForUpdate(resultId)).thenReturn(Optional.of(result));
+        when(invoiceRepository.findByInvoiceIdForUpdate(originalId)).thenReturn(Optional.of(original));
+        assertThrows(AppException.class, () -> service.recordTaxResult(requestId, body, UUID.randomUUID()));
+        assertEquals(0, oldLine.getQuantity().compareTo(BigDecimal.ONE));
+        result.setTotalAmount(new BigDecimal("220"));
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(requestId)).thenReturn(List.of(change));
+        when(orderItemRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(oldLine));
+        when(orderItemRepository.save(any(OrderItem.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(reservations.findByOrder(orderId)).thenReturn(List.of());
+        when(payments.getVerifiedPaymentSummary(orderId)).thenReturn(new VerifiedPaymentSummary(orderId, new BigDecimal("110")));
+        when(mapper.toResponse(request)).thenReturn(new OrderModificationRequestResponse());
+        when(mapper.toItemResponses(any())).thenReturn(List.of());
+        service.recordTaxResult(requestId, body, UUID.randomUUID());
+        var saved = org.mockito.ArgumentCaptor.forClass(OrderItem.class);
+        verify(orderItemRepository).save(saved.capture());
+        assertEquals(newVariant, saved.getValue().getVariantId());
+        assertEquals(0, saved.getValue().getUnitPrice().compareTo(new BigDecimal("200")));
+        assertEquals("PARTIALLY_PAID", order.getPaymentStatus());
+        assertEquals(OrderModificationRequestStatus.APPROVED, request.getRequestStatus());
+        verify(catalogApi, never()).getSkuSummary(any());
     }
 
     @Test
@@ -612,10 +990,10 @@ class OrderModificationRequestServiceImplTest {
                 .paymentMethod("BANK_TRANSFER").paymentStatus("PAID")
                 .subtotal(new BigDecimal("200.00")).totalAmount(new BigDecimal("200.00")).build();
         SalesInvoice orig1 = SalesInvoice.builder().invoiceId(origInv1).orderId(incOrderId)
-                .invoiceType("STORE").status("ISSUED").totalAmount(new BigDecimal("200.00")).build();
+                .invoiceType("STORE").status("ISSUED").subtotal(new BigDecimal("200.00")).totalAmount(new BigDecimal("200.00")).build();
         SalesInvoice rep1 = SalesInvoice.builder().invoiceId(repInv).orderId(incOrderId)
                 .originalInvoiceId(origInv1).invoiceType("REPLACEMENT").status("ISSUED")
-                .totalAmount(new BigDecimal("250.00")).build();
+                .subtotal(new BigDecimal("250.00")).totalAmount(new BigDecimal("250.00")).build();
         RecordOrderModificationTaxResultRequest incBody = new RecordOrderModificationTaxResultRequest();
         incBody.setTaxResultReference("REP-INC-01");
         incBody.setResultingInvoiceId(repInv);
@@ -651,7 +1029,7 @@ class OrderModificationRequestServiceImplTest {
                 .subtotal(new BigDecimal("200.00")).totalAmount(new BigDecimal("200.00")).build();
         SalesInvoice adj = SalesInvoice.builder().invoiceId(adjInv).orderId(decOrderId)
                 .originalInvoiceId(origInv2).invoiceType("ADJUSTMENT").status("ISSUED")
-                .totalAmount(new BigDecimal("-60.00")).build();
+                .subtotal(new BigDecimal("-60.00")).totalAmount(new BigDecimal("-60.00")).build();
         RecordOrderModificationTaxResultRequest decBody = new RecordOrderModificationTaxResultRequest();
         decBody.setTaxResultReference("ADJ-DEC-01");
         decBody.setResultingInvoiceId(adjInv);
@@ -1023,10 +1401,30 @@ class OrderModificationRequestServiceImplTest {
                 .requestedDeliveryAddress("123 Street").build();
 
         when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
-        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of(
-                new OrderDeliverySnapshot(UUID.randomUUID(), orderId, null, "DISPATCHED")));
+        for (String status : List.of("DISPATCHED", "ASSIGNED", "IN_TRANSIT", "RESCHEDULED", "DELIVERED", "FAILED")) {
+            when(deliveries.lockByOrderId(orderId)).thenReturn(List.of(
+                    new OrderDeliverySnapshot(UUID.randomUUID(), orderId, null, status)));
+            assertThrows(AppException.class, () -> service.create(body, UUID.randomUUID()), status);
+        }
+    }
 
-        assertThrows(AppException.class, () -> service.create(body, UUID.randomUUID()));
+    @Test
+    void approveBlocksDeliveryStatesAfterDispatch() {
+        UUID orderId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        Order order = Order.builder().orderId(orderId).customerId(UUID.randomUUID()).orderStatus("PROCESSING").build();
+        OrderModificationRequest request = OrderModificationRequest.builder().modificationRequestId(requestId)
+                .orderId(orderId).requestStatus(OrderModificationRequestStatus.PENDING_REVIEW)
+                .requestType(OrderModificationRequestType.FULL_CANCELLATION).build();
+        ApproveOrderModificationRequest decision = new ApproveOrderModificationRequest();
+        decision.setDecisionNote("Approve");
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        for (String status : List.of("DISPATCHED", "ASSIGNED", "IN_TRANSIT", "RESCHEDULED", "DELIVERED", "FAILED")) {
+            when(deliveries.lockByOrderId(orderId)).thenReturn(List.of(
+                    new OrderDeliverySnapshot(UUID.randomUUID(), orderId, null, status)));
+            assertThrows(AppException.class, () -> service.approve(requestId, decision, UUID.randomUUID(), true), status);
+        }
     }
 
     @Test
@@ -1070,6 +1468,44 @@ class OrderModificationRequestServiceImplTest {
     }
 
     @Test
+    void createRejectsRemovingEveryLineForStaffAndCustomer() {
+        UUID orderId = UUID.randomUUID(), customerId = UUID.randomUUID();
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        Order order = Order.builder().orderId(orderId).customerId(customerId).orderStatus("PROCESSING").build();
+        OrderItem a = OrderItem.builder().orderItemId(first).orderId(orderId).variantId(UUID.randomUUID())
+                .quantity(BigDecimal.ONE).unitPrice(BigDecimal.TEN).build();
+        OrderItem b = OrderItem.builder().orderItemId(second).orderId(orderId).variantId(UUID.randomUUID())
+                .quantity(BigDecimal.ONE).unitPrice(BigDecimal.TEN).build();
+        var body = CreateOrderModificationRequest.builder().orderId(orderId).requestType("ITEM_CHANGE")
+                .customerReason("Remove all").items(List.of(
+                        CreateOrderModificationRequest.CreateOrderModificationItemRequest.builder().orderItemId(first).changeAction("REMOVE").build(),
+                        CreateOrderModificationRequest.CreateOrderModificationItemRequest.builder().orderItemId(second).changeAction("REMOVE").build())).build();
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(orderItemRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(a, b));
+        when(requestRepository.save(any(OrderModificationRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(itemRepository.save(any(OrderModificationRequestItem.class))).thenAnswer(inv -> inv.getArgument(0));
+        AppException staff = assertThrows(AppException.class, () -> service.create(body, UUID.randomUUID()));
+        AppException customer = assertThrows(AppException.class, () -> service.createForCustomer(body, UUID.randomUUID(), customerId));
+        assertEquals(OrderModificationErrorCode.EMPTY_ORDER_NOT_ALLOWED, staff.getErrorCode());
+        assertEquals(OrderModificationErrorCode.EMPTY_ORDER_NOT_ALLOWED, customer.getErrorCode());
+    }
+
+    @Test
+    void createExplainsPickupAddressAndCurrentOrderStatus() {
+        UUID orderId = UUID.randomUUID();
+        Order order = Order.builder().orderId(orderId).customerId(UUID.randomUUID()).orderStatus("PROCESSING")
+                .fulfillmentMethod("IN_STORE_PICKUP").build();
+        var body = CreateOrderModificationRequest.builder().orderId(orderId).requestType("ADDRESS_CHANGE")
+                .customerReason("Change").requestedDeliveryAddress("New address").build();
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        AppException pickup = assertThrows(AppException.class, () -> service.create(body, UUID.randomUUID()));
+        assertEquals(OrderModificationErrorCode.PICKUP_ADDRESS_CHANGE_NOT_ALLOWED, pickup.getErrorCode());
+        order.setOrderStatus("COMPLETED");
+        AppException completed = assertThrows(AppException.class, () -> service.create(body, UUID.randomUUID()));
+        assertTrue(completed.getMessage().contains("đã hoàn tất"));
+    }
+
+    @Test
     void createRemoveItemSuccessfully() {
         UUID orderId = UUID.randomUUID();
         UUID actorId = UUID.randomUUID();
@@ -1091,7 +1527,7 @@ class OrderModificationRequestServiceImplTest {
         when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
         when(requestRepository.existsByOrderIdAndRequestStatusIn(eq(orderId), any())).thenReturn(false);
         when(requestRepository.save(any(OrderModificationRequest.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(orderItemRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(orderItem));
+        when(orderItemRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(orderItem, OrderItem.builder().orderItemId(UUID.randomUUID()).orderId(orderId).variantId(UUID.randomUUID()).quantity(BigDecimal.ONE).build()));
         when(itemRepository.save(any(OrderModificationRequestItem.class))).thenAnswer(inv -> inv.getArgument(0));
         when(mapper.toResponse(any(OrderModificationRequest.class)))
                 .thenReturn(OrderModificationRequestResponse.builder().id(UUID.randomUUID()).build());
@@ -1158,6 +1594,39 @@ class OrderModificationRequestServiceImplTest {
 
         AppException thrown = assertThrows(AppException.class, () -> service.approve(requestId, body, actorId, true));
         assertEquals(SalesErrorCode.CREDIT_LIMIT_EXCEEDED, thrown.getErrorCode());
+    }
+
+    @Test
+    void internalInvoiceCreditIncreaseFailsClosedWhenCreditCheckUnavailable() {
+        UUID requestId=UUID.randomUUID(), orderId=UUID.randomUUID(), customerId=UUID.randomUUID();
+        UUID itemId=UUID.randomUUID(), variant=UUID.randomUUID(), newVariant=UUID.randomUUID(), invoiceId=UUID.randomUUID();
+        var request=OrderModificationRequest.builder().modificationRequestId(requestId).orderId(orderId).customerId(customerId)
+                .requestStatus(OrderModificationRequestStatus.PENDING_REVIEW).requestType(OrderModificationRequestType.ITEM_CHANGE).build();
+        var order=Order.builder().orderId(orderId).customerId(customerId).orderStatus("PROCESSING")
+                .orderChannel("COUNTER").paymentMethod("CREDIT").totalAmount(new BigDecimal("100")).build();
+        var item=OrderItem.builder().orderItemId(itemId).orderId(orderId).variantId(variant).quantity(BigDecimal.ONE)
+                .unitPrice(new BigDecimal("100")).lineTotal(new BigDecimal("100")).build();
+        var invoice=SalesInvoice.builder().invoiceId(invoiceId).orderId(orderId).invoiceType("STORE").status("ISSUED")
+                .subtotal(new BigDecimal("100")).totalAmount(new BigDecimal("100")).build();
+        var invoiceItem=SalesInvoiceItem.builder().invoiceItemId(UUID.randomUUID()).invoiceId(invoiceId).orderItemId(itemId)
+                .variantId(variant).quantity(BigDecimal.ONE).unitPrice(new BigDecimal("100")).lineTotal(new BigDecimal("100")).build();
+        var change=OrderModificationRequestItem.builder().orderItemId(itemId).originalVariantId(variant).originalQuantity(BigDecimal.ONE)
+                .changeAction(OrderModificationItemAction.SWAP).requestedVariantId(newVariant).build();
+        var sku=CatalogSkuSummaryDto.builder().variantId(newVariant).sku("NEW").sellingPrice(new BigDecimal("200")).status("ACTIVE").build();
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(deliveries.lockByOrderId(orderId)).thenReturn(List.of());
+        when(invoiceRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(invoice));
+        when(payments.getVerifiedPaymentSummary(orderId)).thenReturn(new VerifiedPaymentSummary(orderId,BigDecimal.ZERO));
+        when(invoiceItemRepository.findByInvoiceIdInForUpdate(any())).thenReturn(List.of(invoiceItem));
+        when(itemRepository.findByModificationRequestIdOrderByCreatedAtAsc(requestId)).thenReturn(List.of(change));
+        when(orderItemRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(item));
+        when(catalogApi.getSkuSummary(newVariant)).thenReturn(Optional.of(sku));
+        var body=new ApproveOrderModificationRequest(); body.setDecisionNote("Approved");
+        var ex=assertThrows(AppException.class, () -> service.approve(requestId,body,UUID.randomUUID(),true));
+        assertEquals(OrderModificationErrorCode.CREDIT_CHECK_UNAVAILABLE,ex.getErrorCode());
+        assertEquals("ISSUED",invoice.getStatus());
+        verify(invoiceRepository, never()).saveAndFlush(any());
     }
 
     @Test

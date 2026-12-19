@@ -906,6 +906,9 @@ public class FinancialReportServiceImpl implements FinancialReportService {
 
     private DebtAgingReportResponse buildArAging(LocalDate asOfDate) {
         List<SalesInvoice> allInvoices = safeList(salesInvoiceRepository.findAll());
+        Map<UUID, SalesInvoice> invoicesById = allInvoices.stream()
+                .filter(inv -> inv.getInvoiceId() != null)
+                .collect(Collectors.toMap(SalesInvoice::getInvoiceId, inv -> inv, (a, b) -> a));
         List<SalesInvoice> candidateInvoices = allInvoices.stream()
                 .filter(inv -> inv.getStatus() != null
                         && ("ISSUED".equalsIgnoreCase(inv.getStatus().trim())
@@ -973,7 +976,7 @@ public class FinancialReportServiceImpl implements FinancialReportService {
         // Sort invoices per order by dueDate asc, issueDate asc so unallocated order receipts apply FIFO
         List<SalesInvoice> sortedInvoices = activeInvoices.stream()
                 .sorted(Comparator
-                        .comparing((SalesInvoice inv) -> resolveInvoiceDueDate(inv, asOfDate))
+                        .comparing((SalesInvoice inv) -> resolveInvoiceDueDate(inv, asOfDate, invoicesById))
                         .thenComparing(SalesInvoice::getIssueDate, Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
 
@@ -999,7 +1002,7 @@ public class FinancialReportServiceImpl implements FinancialReportService {
                 continue;
             }
 
-            LocalDate dueDate = resolveInvoiceDueDate(invoice, asOfDate);
+            LocalDate dueDate = resolveInvoiceDueDate(invoice, asOfDate, invoicesById);
             long overdueDays = ChronoUnit.DAYS.between(dueDate, asOfDate);
             UUID customerId = invoice.getCustomerId();
             Customer customer = customersById.get(customerId);
@@ -1118,7 +1121,19 @@ public class FinancialReportServiceImpl implements FinancialReportService {
                 .build();
     }
 
-    private LocalDate resolveInvoiceDueDate(SalesInvoice invoice, LocalDate fallbackDate) {
+    private LocalDate resolveInvoiceDueDate(SalesInvoice invoice, LocalDate fallbackDate,
+                                            Map<UUID, SalesInvoice> invoicesById) {
+        Set<UUID> visited = new HashSet<>();
+        while (invoice.getDueDate() == null
+                && "INTERNAL_REPLACEMENT".equalsIgnoreCase(invoice.getInvoiceType())
+                && invoice.getOriginalInvoiceId() != null
+                && visited.add(invoice.getOriginalInvoiceId())) {
+            SalesInvoice original = invoicesById.get(invoice.getOriginalInvoiceId());
+            if (original == null) {
+                break;
+            }
+            invoice = original;
+        }
         if (invoice.getDueDate() != null) {
             return invoice.getDueDate();
         }

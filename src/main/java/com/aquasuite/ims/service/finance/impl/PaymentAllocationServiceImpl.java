@@ -75,6 +75,13 @@ public class PaymentAllocationServiceImpl implements PaymentAllocationService {
 
     @Override
     @Transactional(readOnly = true)
+    public boolean hasActiveAllocationsForInvoices(List<UUID> invoiceIds) {
+        return invoiceIds != null && !invoiceIds.isEmpty()
+                && !allocationRepository.findByInvoiceIdInAndAllocationStatus(invoiceIds, PaymentAllocationStatus.ACTIVE).isEmpty();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Page<PaymentAllocationReceiptResponse> listUnallocatedReceipts(Pageable pageable) {
         return listReceipts(PaymentAllocationReceiptView.UNALLOCATED, pageable);
     }

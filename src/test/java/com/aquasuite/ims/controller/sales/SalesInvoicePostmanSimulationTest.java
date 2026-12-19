@@ -109,6 +109,7 @@ public class SalesInvoicePostmanSimulationTest {
         private InventoryService inventoryApi;
         private PaymentService orderReceivableApi;
         private OrderModificationRequestRepository modificationRequestRepository;
+        private OrderRepository orderRepository;
 
         private final Map<UUID, Order> orderStore = new LinkedHashMap<>();
         private final Map<UUID, List<OrderItem>> orderItemStore = new LinkedHashMap<>();
@@ -140,7 +141,7 @@ public class SalesInvoicePostmanSimulationTest {
                                 .registerModule(new JavaTimeModule())
                                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
-                OrderRepository orderRepository = Mockito.mock(OrderRepository.class);
+                orderRepository = Mockito.mock(OrderRepository.class);
                 OrderItemRepository orderItemRepository = Mockito.mock(OrderItemRepository.class);
                 SalesInvoiceRepository salesInvoiceRepository = Mockito.mock(SalesInvoiceRepository.class);
                 SalesInvoiceItemRepository salesInvoiceItemRepository = Mockito.mock(SalesInvoiceItemRepository.class);
@@ -673,6 +674,9 @@ public class SalesInvoicePostmanSimulationTest {
         @org.junit.jupiter.api.Order(6)
         @DisplayName("[POSTMAN-INV-06] Split Batch 3 from Batch 2, UC-26 Lock Blocks Edits, Cancel Batch 3, Issue & Complete")
         void step6_splitBatchUc26LockCancelIssueAndFulfillmentContract() throws Exception {
+                // Exercise the split path when the order was not yet marked as staged.
+                orderStore.get(projectOrderId).setStagedDelivery(false);
+                Mockito.clearInvocations(orderRepository);
                 // 1. Tách 2 TOTO từ Đợt 2 sang Đợt 3
                 CreateDraftInvoiceRequest splitReq = CreateDraftInvoiceRequest.builder()
                                 .batchName("Đợt 3 - Bổ sung")
@@ -689,6 +693,9 @@ public class SalesInvoicePostmanSimulationTest {
                                 .andExpect(jsonPath("$.data.status").value("DRAFT"))
                                 .andExpect(jsonPath("$.data.totalAmount").value(11000000)) // 10M + 10% VAT
                                 .andReturn();
+
+                assertThat(orderStore.get(projectOrderId).isStagedDelivery()).isTrue();
+                verify(orderRepository).saveAndFlush(orderStore.get(projectOrderId));
 
                 projectBatch3Id = UUID.fromString(objectMapper.readTree(
                                 splitRes.getResponse().getContentAsString(StandardCharsets.UTF_8)).get("data")

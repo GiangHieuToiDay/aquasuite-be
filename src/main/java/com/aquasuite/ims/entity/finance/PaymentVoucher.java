@@ -77,6 +77,9 @@ public class PaymentVoucher {
     @Column(name = "linked_refund_transaction_id")
     private UUID linkedRefundTransactionId;
 
+    @Column(name = "source_goods_receipt_id", updatable = false)
+    private UUID sourceGoodsReceiptId;
+
     @Column(name = "cash_account_id", nullable = false)
     private UUID cashAccountId;
 

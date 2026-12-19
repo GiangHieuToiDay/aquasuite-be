@@ -49,6 +49,8 @@ public class CreatePaymentVoucherRequest {
 
     UUID linkedRefundTransactionId;
 
+    UUID sourceGoodsReceiptId;
+
     @NotNull(message = "Tài khoản quỹ chi tiền là bắt buộc")
     UUID cashAccountId;
 

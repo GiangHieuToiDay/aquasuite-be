@@ -97,6 +97,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
     private final PaymentSettlementServiceImpl paymentSettlementService;
     private final IamQueryService iamQueryService;
     private final SupplierRepository supplierRepository;
+    private final com.aquasuite.ims.repository.inventory.GoodsReceiptRepository goodsReceiptRepository;
     private final CustomerRepository customerRepository;
     private final OrderRepository orderRepository;
 
@@ -567,6 +568,13 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
         return buildDetailResponse(voucher);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<PaymentVoucherListItemResponse> findByGoodsReceiptId(UUID receiptId) {
+        return paymentVoucherRepository.findActiveByGoodsReceiptIncludingLegacy(receiptId)
+                .map(v -> toListItemResponse(v, loadVoucherLookups(List.of(v))));
+    }
+
     // ── Payment Voucher Lifecycle Mutations ────────────────────────────────────
 
     @Override
@@ -575,7 +583,8 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
         Optional<PaymentVoucher> replay = paymentVoucherRepository.findByIdempotencyKey(request.getIdempotencyKey());
         if (replay.isPresent()) {
             PaymentVoucher existing = replay.get();
-            if (!Objects.equals(existing.getVoucherCategory(), request.getVoucherCategory())
+            if (!Objects.equals(existing.getSourceGoodsReceiptId(), request.getSourceGoodsReceiptId())
+                    || !Objects.equals(existing.getVoucherCategory(), request.getVoucherCategory())
                     || !Objects.equals(existing.getCashAccountId(), request.getCashAccountId())
                     || existing.getAmount() == null
                     || existing.getAmount().compareTo(request.getAmount()) != 0
@@ -584,6 +593,18 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 throw new AppException(PaymentVoucherErrorCode.IDEMPOTENCY_CONFLICT);
             }
             return buildDetailResponse(existing);
+        }
+
+        if (request.getSourceGoodsReceiptId() != null) {
+            if (request.getVoucherCategory() != PaymentVoucherCategory.SUPPLIER_PAYMENT) throw new AppException(PaymentVoucherErrorCode.INVALID_GOODS_RECEIPT);
+            paymentVoucherRepository.lockGoodsReceipt(request.getSourceGoodsReceiptId());
+            // Another request with the same idempotency key may have committed while this one waited.
+            if (paymentVoucherRepository.findByIdempotencyKey(request.getIdempotencyKey()).isPresent()) {
+                return createVoucher(request);
+            }
+            var receipt = goodsReceiptRepository.findById(request.getSourceGoodsReceiptId()).orElseThrow(() -> new AppException(PaymentVoucherErrorCode.INVALID_GOODS_RECEIPT));
+            if (!"CONFIRMED".equals(receipt.getStatus())) throw new AppException(PaymentVoucherErrorCode.INVALID_GOODS_RECEIPT);
+            if (paymentVoucherRepository.findActiveByGoodsReceiptIncludingLegacy(request.getSourceGoodsReceiptId()).isPresent()) throw new AppException(PaymentVoucherErrorCode.GOODS_RECEIPT_VOUCHER_EXISTS);
         }
 
         UUID actorId = iamQueryService.getCurrentUserId();
@@ -617,6 +638,7 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
                 .supplierId(ctx.supplierId())
                 .customerId(ctx.customerId())
                 .orderId(ctx.orderId())
+                .sourceGoodsReceiptId(request.getSourceGoodsReceiptId())
                 .linkedRefundTransactionId(request.getLinkedRefundTransactionId())
                 .cashAccountId(request.getCashAccountId())
                 .targetCashAccountId(ctx.targetCashAccountId())
@@ -657,6 +679,9 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
             throw new AppException(PaymentVoucherErrorCode.INVALID_VOUCHER_STATUS, voucher.getStatus().name());
         }
 
+        if (voucher.getSourceGoodsReceiptId() != null && request.getVoucherCategory() != PaymentVoucherCategory.SUPPLIER_PAYMENT) {
+            throw new AppException(PaymentVoucherErrorCode.INVALID_GOODS_RECEIPT);
+        }
         VoucherValidationContext ctx = validateAndResolveVoucherContext(
                 voucherId,
                 request.getVoucherCategory(),

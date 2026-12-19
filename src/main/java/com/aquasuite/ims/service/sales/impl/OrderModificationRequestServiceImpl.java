@@ -61,6 +61,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -153,9 +154,12 @@ public class OrderModificationRequestServiceImpl {
         boolean processing = OrderStatus.PROCESSING.name().equalsIgnoreCase(order.getOrderStatus());
         boolean dispatched = deliveries.lockByOrderId(order.getOrderId()).stream()
                 .map(delivery -> delivery.status() == null ? "" : delivery.status().toUpperCase())
-                .anyMatch(status -> List.of("DISPATCHED", "IN_TRANSIT", "DELIVERED").contains(status));
-        if ((!pendingConfirmation && !processing) || dispatched) {
-            throw new AppException(OrderModificationErrorCode.ORDER_NOT_ELIGIBLE);
+                .anyMatch(status -> List.of("DISPATCHED", "ASSIGNED", "IN_TRANSIT", "RESCHEDULED", "DELIVERED", "FAILED").contains(status));
+        if (dispatched) {
+            throw new AppException(OrderModificationErrorCode.ORDER_NOT_ELIGIBLE, "Đơn đã xác nhận xuất kho hoặc đang giao hàng nên không thể tạo yêu cầu đổi hoặc hủy.");
+        }
+        if (!pendingConfirmation && !processing) {
+            throw ineligibleOrderStatus(order);
         }
         if (pendingConfirmation && requestType == OrderModificationRequestType.ITEM_CHANGE
                 && (!PaymentMethod.CASH.name().equalsIgnoreCase(order.getPaymentMethod())
@@ -172,7 +176,7 @@ public class OrderModificationRequestServiceImpl {
         // Validate per request type
         if (requestType == OrderModificationRequestType.ADDRESS_CHANGE) {
             if ("IN_STORE_PICKUP".equalsIgnoreCase(order.getFulfillmentMethod())) {
-                throw new AppException(OrderModificationErrorCode.ORDER_NOT_ELIGIBLE);
+                throw new AppException(OrderModificationErrorCode.PICKUP_ADDRESS_CHANGE_NOT_ALLOWED);
             }
             if (body.getRequestedDeliveryAddress() == null || body.getRequestedDeliveryAddress().isBlank()) {
                 throw new AppException(OrderModificationErrorCode.ADDRESS_REQUIRED);
@@ -225,18 +229,18 @@ public class OrderModificationRequestServiceImpl {
                 if (action == OrderModificationItemAction.REDUCE) {
                     if (itemReq.getRequestedQuantity() == null || itemReq.getRequestedQuantity().signum() <= 0
                             || itemReq.getRequestedQuantity().compareTo(current.getQuantity()) >= 0) {
-                        throw new AppException(OrderModificationErrorCode.INVALID_REQUESTED_ITEM);
+                        throw new AppException(OrderModificationErrorCode.INVALID_REQUESTED_ITEM, "Số lượng mới phải lớn hơn 0 và nhỏ hơn số lượng hiện tại. Nếu muốn bỏ dòng, hãy chọn Bỏ dòng hàng.");
                     }
                 }
                 if (action == OrderModificationItemAction.REMOVE) {
                     if (itemReq.getRequestedQuantity() != null && itemReq.getRequestedQuantity().signum() != 0) {
-                        throw new AppException(OrderModificationErrorCode.INVALID_REQUESTED_ITEM);
+                        throw new AppException(OrderModificationErrorCode.INVALID_REQUESTED_ITEM, "Khi bỏ dòng hàng, số lượng còn lại phải bằng 0.");
                     }
                 }
                 if (action == OrderModificationItemAction.SWAP) {
                     if (itemReq.getRequestedVariantId() == null
                             || itemReq.getRequestedVariantId().equals(current.getVariantId())) {
-                        throw new AppException(OrderModificationErrorCode.INVALID_REQUESTED_ITEM);
+                        throw new AppException(OrderModificationErrorCode.INVALID_REQUESTED_ITEM, "Vui lòng chọn SKU thay thế khác SKU hiện tại.");
                     }
                     CatalogSkuSummaryDto sku = catalogApi.getSkuSummary(itemReq.getRequestedVariantId())
                             .filter(s -> s.status() == null || "ACTIVE".equalsIgnoreCase(s.status()))
@@ -270,6 +274,7 @@ public class OrderModificationRequestServiceImpl {
                 savedItems.add(requestItemRepository.save(item));
             }
 
+            validateRemainingItems(savedItems, currentItems);
             priceDifference = delta;
             request.setPriceDifference(priceDifference);
 
@@ -329,6 +334,10 @@ public class OrderModificationRequestServiceImpl {
         boolean onlyDraftInvoices = invoices.stream()
                 .filter(invoice -> !SalesInvoiceStatus.CANCELLED.name().equalsIgnoreCase(invoice.getStatus()))
                 .allMatch(invoice -> SalesInvoiceStatus.DRAFT.name().equalsIgnoreCase(invoice.getStatus()));
+        boolean activeTaxLinked = invoices.stream()
+                .filter(invoice -> !SalesInvoiceStatus.CANCELLED.name().equalsIgnoreCase(invoice.getStatus()))
+                .anyMatch(this::hasTaxInvoiceLink);
+        boolean internalIssued = !activeTaxLinked && hasIssuedInternalInvoice(invoices);
         OrderModificationRequestStatus previous = request.getRequestStatus();
 
         boolean pendingConfirmation = OrderStatus.PENDING_CONFIRMATION.name()
@@ -355,6 +364,21 @@ public class OrderModificationRequestServiceImpl {
             }
             applyPendingConfirmationItemChange(order, request);
             request.setRequestStatus(OrderModificationRequestStatus.APPROVED);
+        } else if (internalIssued && request.getRequestType() != OrderModificationRequestType.ADDRESS_CHANGE) {
+            validateInternalInvoiceOperation(order, invoices);
+            BigDecimal proposed = proposedTotal(request, order.getTotalAmount());
+            if (request.getRequestType() == OrderModificationRequestType.ITEM_CHANGE) {
+                enforceIncrementalCreditLimitIfIncreased(order, amount(order.getTotalAmount()), proposed, true);
+            }
+            request.setApprovedOrderTotal(proposed);
+            request.setPriceDifference(proposed.subtract(verifiedAmount));
+            if (verifiedAmount.signum() > 0) {
+                request.setRequestStatus(OrderModificationRequestStatus.PENDING_CANCEL);
+                createRefundWhenRequired(request, order, proposed, verifiedAmount, actorId);
+            } else {
+                completeInternalInvoiceChange(order, request, actorId, invoices);
+                request.setRequestStatus(OrderModificationRequestStatus.APPROVED);
+            }
         } else if (request.getRequestType() == OrderModificationRequestType.ITEM_CHANGE
                 && !taxLinked && verifiedAmount.signum() == 0) {
             if (invoices.isEmpty() || !onlyDraftInvoices) {
@@ -369,10 +393,11 @@ public class OrderModificationRequestServiceImpl {
                 enforceIncrementalCreditLimitIfIncreased(order, amount(order.getTotalAmount()), proposed);
             }
             request.setPriceDifference(proposed.subtract(verifiedAmount));
+            request.setApprovedOrderTotal(proposed);
             request.setRequestStatus(OrderModificationRequestStatus.PENDING_CANCEL);
             invoiceRepository.findElectronicallyIntegratedInvoicesByOrderId(order.getOrderId()).stream()
                     .findFirst().ifPresent(invoice -> request.setOriginalInvoiceId(invoice.getInvoiceId()));
-            createRefundWhenRequired(request, order, verifiedAmount, actorId);
+            createRefundWhenRequired(request, order, proposed, verifiedAmount, actorId);
         } else if (request.getRequestType() == OrderModificationRequestType.FULL_CANCELLATION) {
             if (!onlyDraftInvoices) {
                 throw new AppException(OrderModificationErrorCode.DRAFT_INVOICE_REQUIRED);
@@ -399,11 +424,76 @@ public class OrderModificationRequestServiceImpl {
             throw new AppException(OrderModificationErrorCode.INVALID_REQUEST_STATE);
         }
         requireEligible(request);
+        if (request.getRequestType() == OrderModificationRequestType.ITEM_CHANGE
+                && request.getApprovedOrderTotal() == null
+                && !requestItemRepository.findByModificationRequestIdOrderByCreatedAtAsc(request.getModificationRequestId()).isEmpty()) {
+            throw new AppException(OrderModificationErrorCode.APPROVED_SNAPSHOT_MISSING);
+        }
         SalesInvoice resultInvoice = invoiceRepository.findByInvoiceIdForUpdate(body.getResultingInvoiceId())
                 .orElseThrow(() -> new AppException(OrderModificationErrorCode.RESULT_INVOICE_NOT_FOUND));
         if (!request.getOrderId().equals(resultInvoice.getOrderId())
                 && (body.getReplacementOrderId() == null || !body.getReplacementOrderId().equals(resultInvoice.getOrderId()))) {
             throw new AppException(OrderModificationErrorCode.RESULT_INVOICE_MISMATCH);
+        }
+
+        if (!request.getOrderId().equals(resultInvoice.getOrderId())
+                && (!SalesInvoiceStatus.ISSUED.name().equalsIgnoreCase(resultInvoice.getStatus())
+                    || request.getCustomerId() == null
+                    || !request.getCustomerId().equals(resultInvoice.getCustomerId()))) {
+            throw new AppException(OrderModificationErrorCode.RESULT_INVOICE_MISMATCH);
+        }
+        if (request.getRequestType() == OrderModificationRequestType.ITEM_CHANGE
+                && request.getOrderId().equals(resultInvoice.getOrderId())
+                && request.getApprovedOrderTotal() != null) {
+            Order order = orderRepository.findByIdForUpdate(request.getOrderId())
+                    .orElseThrow(() -> new AppException(OrderModificationErrorCode.ORDER_NOT_ELIGIBLE));
+            BigDecimal delta;
+            if ("ADJUSTMENT".equalsIgnoreCase(resultInvoice.getInvoiceType())) {
+                delta = amount(resultInvoice.getTotalAmount());
+            } else if ("REPLACEMENT".equalsIgnoreCase(resultInvoice.getInvoiceType())
+                    && resultInvoice.getOriginalInvoiceId() != null) {
+                SalesInvoice original = invoiceRepository.findByInvoiceIdForUpdate(resultInvoice.getOriginalInvoiceId())
+                        .orElseThrow(() -> new AppException(OrderModificationErrorCode.RESULT_INVOICE_NOT_FOUND));
+                delta = amount(resultInvoice.getTotalAmount()).subtract(amount(original.getTotalAmount()));
+            } else {
+                throw new AppException(OrderModificationErrorCode.RESULT_INVOICE_MISMATCH);
+            }
+            if (amount(order.getTotalAmount()).add(delta).compareTo(request.getApprovedOrderTotal()) != 0) {
+                throw new AppException(OrderModificationErrorCode.RESULT_INVOICE_MISMATCH);
+            }
+        }
+        if (request.getRequestType() == OrderModificationRequestType.ITEM_CHANGE
+                && request.getApprovedOrderTotal() != null
+                && !request.getOrderId().equals(resultInvoice.getOrderId())) {
+            Order replacement = orderRepository.findByIdForUpdate(resultInvoice.getOrderId())
+                    .orElseThrow(() -> new AppException(OrderModificationErrorCode.RESULT_INVOICE_MISMATCH));
+            if (!request.getCustomerId().equals(replacement.getCustomerId())
+                    || OrderStatus.CANCELLED.name().equalsIgnoreCase(replacement.getOrderStatus())
+                    || amount(replacement.getTotalAmount()).compareTo(request.getApprovedOrderTotal()) != 0) {
+                throw new AppException(OrderModificationErrorCode.RESULT_INVOICE_MISMATCH);
+            }
+            var issued = invoiceRepository.findByOrderIdForUpdate(replacement.getOrderId()).stream()
+                    .filter(invoice -> SalesInvoiceStatus.ISSUED.name().equalsIgnoreCase(invoice.getStatus())).toList();
+            var replacedIds = issued.stream().filter(invoice -> "REPLACEMENT".equalsIgnoreCase(invoice.getInvoiceType()))
+                    .map(SalesInvoice::getOriginalInvoiceId).filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+            BigDecimal invoiceTotal = issued.stream().filter(invoice -> !replacedIds.contains(invoice.getInvoiceId()))
+                    .map(invoice -> amount(invoice.getTotalAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (issued.stream().noneMatch(invoice -> resultInvoice.getInvoiceId().equals(invoice.getInvoiceId()))
+                    || invoiceTotal.add(amount(replacement.getShippingFee())).compareTo(request.getApprovedOrderTotal()) != 0) {
+                throw new AppException(OrderModificationErrorCode.RESULT_INVOICE_MISMATCH);
+            }
+        }
+        if (SalesInvoiceStatus.CANCELLED.name().equalsIgnoreCase(resultInvoice.getStatus())) {
+            throw new AppException(OrderModificationErrorCode.RESULT_INVOICE_MISMATCH);
+        }
+        if (request.getOriginalInvoiceId() != null && request.getOrderId().equals(resultInvoice.getOrderId())) {
+            boolean adjustmentOrReplacement = "ADJUSTMENT".equalsIgnoreCase(resultInvoice.getInvoiceType())
+                    || "REPLACEMENT".equalsIgnoreCase(resultInvoice.getInvoiceType());
+            if (!SalesInvoiceStatus.ISSUED.name().equalsIgnoreCase(resultInvoice.getStatus())
+                    || !adjustmentOrReplacement
+                    || !request.getOriginalInvoiceId().equals(resultInvoice.getOriginalInvoiceId())) {
+                throw new AppException(OrderModificationErrorCode.RESULT_INVOICE_MISMATCH);
+            }
         }
 
         request.setTaxResultReference(body.getTaxResultReference().trim());
@@ -425,6 +515,9 @@ public class OrderModificationRequestServiceImpl {
         } else if (request.getRequestType() == OrderModificationRequestType.ITEM_CHANGE) {
             Order order = orderRepository.findByIdForUpdate(request.getOrderId())
                     .orElseThrow(() -> new AppException(OrderModificationErrorCode.ORDER_NOT_ELIGIBLE));
+            if (request.getApprovedOrderTotal() != null) {
+                applyApprovedOrderItems(order, request, actorId);
+            }
             synchronizeSameOrderInvoiceAdjustment(order, request, resultInvoice);
         }
         request.setRequestStatus(OrderModificationRequestStatus.APPROVED);
@@ -432,27 +525,132 @@ public class OrderModificationRequestServiceImpl {
         return toResponse(request);
     }
 
+    @Transactional
+    public OrderModificationRequestResponse completeRefundOnlyCancellation(UUID id, UUID actorId) {
+        OrderModificationRequest request = requestRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new AppException(OrderModificationErrorCode.REQUEST_NOT_FOUND));
+        boolean cancellation = request.getRequestType() == OrderModificationRequestType.FULL_CANCELLATION;
+        boolean itemChange = request.getRequestType() == OrderModificationRequestType.ITEM_CHANGE;
+        if (request.getRequestStatus() != OrderModificationRequestStatus.PENDING_CANCEL
+                || (!cancellation && !itemChange) || request.getOriginalInvoiceId() != null
+                || (cancellation && request.getRefundTransactionId() == null)) {
+            throw new AppException(OrderModificationErrorCode.INVALID_REQUEST_STATE);
+        }
+        if (itemChange && request.getApprovedOrderTotal() == null) {
+            throw new AppException(OrderModificationErrorCode.APPROVED_SNAPSHOT_MISSING);
+        }
+        Order order = requireEligible(request);
+        var invoices = invoiceRepository.findByOrderIdForUpdate(order.getOrderId());
+        boolean internalIssued = hasIssuedInternalInvoice(invoices);
+        if (internalIssued) validateInternalInvoiceOperation(order, invoices);
+        if (invoices.stream().filter(invoice -> !SalesInvoiceStatus.CANCELLED.name().equalsIgnoreCase(invoice.getStatus()))
+                    .anyMatch(this::hasTaxInvoiceLink)
+                || invoices.stream().anyMatch(invoice -> !SalesInvoiceStatus.DRAFT.name().equalsIgnoreCase(invoice.getStatus())
+                    && !SalesInvoiceStatus.CANCELLED.name().equalsIgnoreCase(invoice.getStatus())
+                    && !(internalIssued && SalesInvoiceStatus.ISSUED.name().equalsIgnoreCase(invoice.getStatus())))) {
+            throw new AppException(OrderModificationErrorCode.DRAFT_INVOICE_REQUIRED);
+        }
+        if (request.getRefundTransactionId() != null) {
+            var refund = payments.findCustomerRefund(request.getRefundTransactionId())
+                    .orElseThrow(() -> new AppException(OrderModificationErrorCode.REFUND_NOT_FOUND));
+            if (!order.getOrderId().equals(refund.orderId())) {
+                throw new AppException(OrderModificationErrorCode.REFUND_NOT_FOUND);
+            }
+            if (!"VERIFIED".equalsIgnoreCase(refund.status())) {
+                throw new AppException(OrderModificationErrorCode.REFUND_NOT_VERIFIED);
+            }
+        }
+        if (internalIssued) {
+            completeInternalInvoiceChange(order, request, actorId, invoices);
+        } else if (cancellation) {
+            cancelOrder(order, request, actorId);
+        } else {
+            applyStoreOnlyItemChange(order, request, actorId, invoices);
+            if (amount(order.getTotalAmount()).compareTo(request.getApprovedOrderTotal()) != 0) {
+                throw new AppException(OrderModificationErrorCode.INVALID_ITEM_CHANGE);
+            }
+            BigDecimal verified = amount(payments.getVerifiedPaymentSummary(order.getOrderId()).verifiedAmount());
+            order.setPaymentStatus(verified.signum() <= 0 ? PaymentStatus.UNPAID.name()
+                    : verified.compareTo(amount(order.getTotalAmount())) >= 0
+                        ? PaymentStatus.PAID.name() : PaymentStatus.PARTIALLY_PAID.name());
+            request.setPriceDifference(amount(order.getTotalAmount()).subtract(verified));
+        }
+        request.setRequestStatus(OrderModificationRequestStatus.APPROVED);
+        audit(actorId, request, "REFUND_COMPLETED", OrderModificationRequestStatus.PENDING_CANCEL,
+                request.getRequestStatus(), "Verified refund");
+        return toResponse(request);
+    }
+
+    private void applyApprovedOrderItems(Order order, OrderModificationRequest request, UUID actorId) {
+        var changes = requestItemRepository.findByModificationRequestIdOrderByCreatedAtAsc(request.getModificationRequestId());
+        if (changes.isEmpty()) throw new AppException(OrderModificationErrorCode.INVALID_ITEM_CHANGE);
+        var currentItems = orderItemRepository.findByOrderIdForUpdate(order.getOrderId()).stream()
+                .collect(Collectors.toMap(OrderItem::getOrderItemId, item -> item));
+        validateRequestedItems(changes, currentItems, order.getOrderId());
+        for (var change : changes) {
+            var current = currentItems.get(change.getOrderItemId());
+            if (amount(current.getUnitPrice()).compareTo(amount(change.getUnitPriceSnapshot())) != 0) {
+                throw new AppException(OrderModificationErrorCode.INVALID_ITEM_CHANGE);
+            }
+            if (change.getChangeAction() == OrderModificationItemAction.SWAP) {
+                if (change.getApprovedUnitPrice() == null || change.getApprovedSku() == null) {
+                    throw new AppException(OrderModificationErrorCode.INVALID_ITEM_CHANGE);
+                }
+                var oldReservations = reservations.findByOrder(order.getOrderId()).stream()
+                        .filter(reservation -> current.getOrderItemId().equals(reservation.orderItemId())).toList();
+                releaseAllHeldReservations(oldReservations, request, actorId);
+                BigDecimal quantity = current.getQuantity();
+                current.setQuantity(BigDecimal.ZERO);
+                current.setDiscountAmount(BigDecimal.ZERO);
+                current.setLineTotal(BigDecimal.ZERO);
+                var replacement = orderItemRepository.save(OrderItem.builder().orderItemId(UUID.randomUUID())
+                        .orderId(order.getOrderId()).variantId(change.getRequestedVariantId()).sku(change.getApprovedSku())
+                        .productName(change.getApprovedProductName()).variantName(change.getApprovedVariantName())
+                        .quantity(quantity).unitPrice(change.getApprovedUnitPrice()).discountAmount(BigDecimal.ZERO)
+                        .lineTotal(lineTotal(change.getApprovedUnitPrice(), quantity, BigDecimal.ZERO)).build());
+                reallocateReleasedReservations(oldReservations, replacement, request, actorId);
+            } else {
+                BigDecimal retained = change.getChangeAction() == OrderModificationItemAction.REMOVE
+                        ? BigDecimal.ZERO : change.getRequestedQuantity();
+                BigDecimal oldQuantity = current.getQuantity();
+                releaseHeldReservations(current.getOrderItemId(), oldQuantity.subtract(retained), request, actorId);
+                BigDecimal discount = proportionalDiscount(current.getDiscountAmount(), retained, oldQuantity);
+                current.setQuantity(retained);
+                current.setDiscountAmount(discount);
+                current.setLineTotal(lineTotal(current.getUnitPrice(), retained, discount));
+            }
+        }
+    }
+
     private void synchronizeSameOrderInvoiceAdjustment(
             Order order, OrderModificationRequest request, SalesInvoice resultInvoice) {
         BigDecimal delta = BigDecimal.ZERO;
+        BigDecimal subtotalDelta = BigDecimal.ZERO;
+        BigDecimal discountDelta = BigDecimal.ZERO;
         if ("ADJUSTMENT".equalsIgnoreCase(resultInvoice.getInvoiceType())) {
             delta = amount(resultInvoice.getTotalAmount());
+            subtotalDelta = amount(resultInvoice.getSubtotal());
+            discountDelta = amount(resultInvoice.getDiscountAmount());
         } else if ("REPLACEMENT".equalsIgnoreCase(resultInvoice.getInvoiceType())) {
             UUID origId = resultInvoice.getOriginalInvoiceId() != null
                     ? resultInvoice.getOriginalInvoiceId()
                     : request.getOriginalInvoiceId();
             if (origId != null && !origId.equals(resultInvoice.getInvoiceId())) {
-                BigDecimal originalTotal = invoiceRepository.findByInvoiceIdForUpdate(origId)
-                        .map(orig -> amount(orig.getTotalAmount()))
-                        .orElse(amount(resultInvoice.getTotalAmount()));
-                delta = amount(resultInvoice.getTotalAmount()).subtract(originalTotal);
+                SalesInvoice original = invoiceRepository.findByInvoiceIdForUpdate(origId)
+                        .orElseThrow(() -> new AppException(OrderModificationErrorCode.RESULT_INVOICE_NOT_FOUND));
+                delta = amount(resultInvoice.getTotalAmount()).subtract(amount(original.getTotalAmount()));
+                subtotalDelta = amount(resultInvoice.getSubtotal()).subtract(amount(original.getSubtotal()));
+                discountDelta = amount(resultInvoice.getDiscountAmount()).subtract(amount(original.getDiscountAmount()));
             }
         }
         BigDecimal previousTotal = amount(order.getTotalAmount());
         BigDecimal newTotal = previousTotal.add(delta).max(BigDecimal.ZERO);
         enforceIncrementalCreditLimitIfIncreased(order, previousTotal, newTotal);
         if (order.getSubtotal() != null) {
-            order.setSubtotal(amount(order.getSubtotal()).add(delta).max(BigDecimal.ZERO));
+            order.setSubtotal(amount(order.getSubtotal()).add(subtotalDelta).max(BigDecimal.ZERO));
+        }
+        if (order.getDiscountAmount() != null) {
+            order.setDiscountAmount(amount(order.getDiscountAmount()).add(discountDelta).max(BigDecimal.ZERO));
         }
         order.setTotalAmount(newTotal);
         if (order.getRemainingDebtAmount() != null || order.getDepositAmount() != null) {
@@ -531,6 +729,13 @@ public class OrderModificationRequestServiceImpl {
     private void applyStoreOnlyItemChange(
             Order order, OrderModificationRequest request, UUID actorId, List<SalesInvoice> invoices
     ) {
+        applyStoreOnlyItemChange(order, request, actorId, invoices, Map.of());
+    }
+
+    private void applyStoreOnlyItemChange(
+            Order order, OrderModificationRequest request, UUID actorId, List<SalesInvoice> invoices,
+            Map<UUID, UUID> originalInvoiceIds
+    ) {
         List<OrderModificationRequestItem> requestedItems = requestItemRepository
                 .findByModificationRequestIdOrderByCreatedAtAsc(request.getModificationRequestId());
         if (requestedItems.isEmpty()) {
@@ -551,15 +756,29 @@ public class OrderModificationRequestServiceImpl {
         Map<UUID, List<SalesInvoiceItem>> byOrderItem = invoiceItems.stream()
                 .collect(Collectors.groupingBy(SalesInvoiceItem::getOrderItemId));
         List<SalesInvoiceItem> toDelete = new ArrayList<>();
+        Set<UUID> changedInvoiceIds = new HashSet<>();
         for (OrderModificationRequestItem requested : requestedItems) {
             OrderItem current = currentItems.get(requested.getOrderItemId());
             List<SalesInvoiceItem> affectedInvoiceItems = byOrderItem.getOrDefault(current.getOrderItemId(), List.of());
             if (affectedInvoiceItems.isEmpty()) {
                 throw new AppException(OrderModificationErrorCode.INVALID_ITEM_CHANGE);
             }
+            if (requested.getChangeAction() == OrderModificationItemAction.SWAP) {
+                affectedInvoiceItems.forEach(item -> changedInvoiceIds.add(item.getInvoiceId()));
+            } else {
+                BigDecimal remaining = requested.getChangeAction() == OrderModificationItemAction.REMOVE
+                        ? current.getQuantity() : current.getQuantity().subtract(requested.getRequestedQuantity());
+                for (SalesInvoiceItem item : affectedInvoiceItems.stream().sorted(Comparator.comparing(
+                        (SalesInvoiceItem row) -> originalInvoiceIds.getOrDefault(row.getInvoiceId(), row.getInvoiceId()))
+                        .reversed()).toList()) {
+                    if (remaining.signum() <= 0) break;
+                    changedInvoiceIds.add(item.getInvoiceId());
+                    remaining = remaining.subtract(item.getQuantity()).max(BigDecimal.ZERO);
+                }
+            }
             switch (requested.getChangeAction()) {
                 case REMOVE, REDUCE -> reduceOrRemoveLine(
-                        current, requested, affectedInvoiceItems, toDelete, request, actorId);
+                        current, requested, affectedInvoiceItems, toDelete, request, actorId, originalInvoiceIds);
                 case SWAP -> swapLine(current, requested, affectedInvoiceItems, order, request, actorId);
             }
         }
@@ -567,7 +786,8 @@ public class OrderModificationRequestServiceImpl {
             invoiceItemRepository.deleteAll(toDelete);
             invoiceItemRepository.flush();
         }
-        recalculateDraftInvoicesAndOrder(order, invoices, invoiceIds);
+        recalculateDraftInvoicesAndOrder(order, invoices, invoiceIds,
+                originalInvoiceIds.isEmpty() ? null : changedInvoiceIds, actorId);
     }
 
     private void validateRequestedItems(
@@ -598,18 +818,31 @@ public class OrderModificationRequestServiceImpl {
                 throw new AppException(OrderModificationErrorCode.INVALID_ITEM_CHANGE);
             }
         }
+        validateRemainingItems(requestedItems, currentItems);
+    }
+
+    private void validateRemainingItems(List<OrderModificationRequestItem> changes, Map<UUID, OrderItem> currentItems) {
+        Set<UUID> removed = changes.stream()
+                .filter(item -> item.getChangeAction() == OrderModificationItemAction.REMOVE)
+                .map(OrderModificationRequestItem::getOrderItemId).collect(Collectors.toSet());
+        boolean hasRemaining = currentItems.values().stream()
+                .anyMatch(item -> item.getQuantity() != null && item.getQuantity().signum() > 0
+                        && !removed.contains(item.getOrderItemId()));
+        if (!hasRemaining) throw new AppException(OrderModificationErrorCode.EMPTY_ORDER_NOT_ALLOWED);
     }
 
     private void reduceOrRemoveLine(
             OrderItem current, OrderModificationRequestItem requested, List<SalesInvoiceItem> affectedInvoiceItems,
-            List<SalesInvoiceItem> toDelete, OrderModificationRequest request, UUID actorId
+            List<SalesInvoiceItem> toDelete, OrderModificationRequest request, UUID actorId,
+            Map<UUID, UUID> originalInvoiceIds
     ) {
         BigDecimal requestedQuantity = requested.getChangeAction() == OrderModificationItemAction.REMOVE
                 ? BigDecimal.ZERO : requested.getRequestedQuantity();
         BigDecimal decrease = current.getQuantity().subtract(requestedQuantity);
         BigDecimal pendingDecrease = decrease;
         for (SalesInvoiceItem invoiceItem : affectedInvoiceItems.stream()
-                .sorted(Comparator.comparing(SalesInvoiceItem::getInvoiceId).reversed()).toList()) {
+                .sorted(Comparator.comparing((SalesInvoiceItem item) ->
+                        originalInvoiceIds.getOrDefault(item.getInvoiceId(), item.getInvoiceId())).reversed()).toList()) {
             if (pendingDecrease.signum() == 0) {
                 break;
             }
@@ -639,9 +872,13 @@ public class OrderModificationRequestServiceImpl {
             OrderItem oldLine, OrderModificationRequestItem requested, List<SalesInvoiceItem> affectedInvoiceItems,
             Order order, OrderModificationRequest request, UUID actorId
     ) {
-        CatalogSkuSummaryDto replacement = catalogApi.getSkuSummary(requested.getRequestedVariantId())
-                .filter(sku -> sku.status() == null || "ACTIVE".equalsIgnoreCase(sku.status()))
-                .orElseThrow(() -> new AppException(OrderModificationErrorCode.REPLACEMENT_SKU_NOT_FOUND));
+        CatalogSkuSummaryDto replacement = requested.getApprovedUnitPrice() != null
+                ? CatalogSkuSummaryDto.builder().variantId(requested.getRequestedVariantId())
+                    .sku(requested.getApprovedSku()).productName(requested.getApprovedProductName())
+                    .variantName(requested.getApprovedVariantName()).sellingPrice(requested.getApprovedUnitPrice()).build()
+                : catalogApi.getSkuSummary(requested.getRequestedVariantId())
+                    .filter(sku -> sku.status() == null || "ACTIVE".equalsIgnoreCase(sku.status()))
+                    .orElseThrow(() -> new AppException(OrderModificationErrorCode.REPLACEMENT_SKU_NOT_FOUND));
         BigDecimal quantity = oldLine.getQuantity();
         List<StockReservationService.Reservation> oldReservations = reservations.findByOrder(order.getOrderId()).stream()
                 .filter(reservation -> oldLine.getOrderItemId().equals(reservation.orderItemId())).toList();
@@ -662,9 +899,10 @@ public class OrderModificationRequestServiceImpl {
             invoiceItem.setVariantId(replacement.variantId());
             invoiceItem.setDescription(description(replacementLine));
             invoiceItem.setUnitPrice(amount(replacement.sellingPrice()));
-            invoiceItem.setLineTotal(lineTotal(invoiceItem.getUnitPrice(), invoiceItem.getQuantity(), invoiceItem.getDiscountAmount()));
+            invoiceItem.setDiscountAmount(BigDecimal.ZERO);
+            invoiceItem.setLineTotal(lineTotal(invoiceItem.getUnitPrice(), invoiceItem.getQuantity(), BigDecimal.ZERO));
         }
-        reallocateReleasedReservations(oldReservations, replacementLine, quantity, request, actorId);
+        reallocateReleasedReservations(oldReservations, replacementLine, request, actorId);
     }
 
     private void releaseHeldReservations(
@@ -698,33 +936,48 @@ public class OrderModificationRequestServiceImpl {
     }
 
     private void reallocateReleasedReservations(
-            List<StockReservationService.Reservation> oldReservations, OrderItem replacementLine, BigDecimal requestedQuantity,
+            List<StockReservationService.Reservation> oldReservations, OrderItem replacementLine,
             OrderModificationRequest request, UUID actorId
     ) {
         for (StockReservationService.Reservation oldReservation : oldReservations) {
+            if (oldReservation.heldQty().signum() <= 0) continue;
             reservations.reserve(new StockReservationService.Reserve(
                     deterministicId(request, "swap-reserve", oldReservation.reservationId()), replacementLine.getOrderId(),
                     replacementLine.getOrderItemId(), replacementLine.getVariantId(), oldReservation.warehouseCode(),
-                    requestedQuantity, actorId));
+                    oldReservation.heldQty(), actorId));
         }
     }
 
-    private void recalculateDraftInvoicesAndOrder(Order order, List<SalesInvoice> invoices, List<UUID> invoiceIds) {
+    private void recalculateDraftInvoicesAndOrder(Order order, List<SalesInvoice> invoices, List<UUID> invoiceIds,
+            Set<UUID> changedInvoiceIds, UUID actorId) {
         Map<UUID, List<SalesInvoiceItem>> itemsByInvoice = invoiceItemRepository.findByInvoiceIdInForUpdate(invoiceIds).stream()
                 .collect(Collectors.groupingBy(SalesInvoiceItem::getInvoiceId));
         for (SalesInvoice invoice : invoices) {
             if (SalesInvoiceStatus.CANCELLED.name().equalsIgnoreCase(invoice.getStatus())) {
                 continue;
             }
+            if (changedInvoiceIds != null && !changedInvoiceIds.contains(invoice.getInvoiceId())) continue;
             List<SalesInvoiceItem> items = itemsByInvoice.getOrDefault(invoice.getInvoiceId(), List.of());
             if (items.isEmpty()) {
+                if (changedInvoiceIds != null && ("INTERNAL_REPLACEMENT".equalsIgnoreCase(invoice.getInvoiceType())
+                        || SalesInvoiceStatus.DRAFT.name().equalsIgnoreCase(invoice.getStatus()))) {
+                    invoice.setStatus(SalesInvoiceStatus.CANCELLED.name());
+                    invoice.setCancelledBy(actorId);
+                    invoice.setCancelledAt(OffsetDateTime.now());
+                    continue;
+                }
                 throw new AppException(OrderModificationErrorCode.INVALID_ITEM_CHANGE);
             }
             BigDecimal subtotal = items.stream().map(item -> amount(item.getLineTotal())).reduce(BigDecimal.ZERO, BigDecimal::add);
-            BigDecimal tax = items.stream().map(item -> amount(item.getLineTotal()).multiply(amount(item.getTaxRate()))
-                    .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP)).reduce(BigDecimal.ZERO, BigDecimal::add);
-            BigDecimal discount = amount(invoice.getDiscountAmount());
+            BigDecimal originalSubtotal = amount(invoice.getSubtotal());
+            BigDecimal originalDiscount = amount(invoice.getDiscountAmount());
+            BigDecimal discount = originalSubtotal.signum() > 0 && subtotal.compareTo(originalSubtotal) < 0
+                    ? proportionalDiscount(originalDiscount, subtotal, originalSubtotal)
+                    : originalDiscount;
+            discount = discount.min(subtotal).max(BigDecimal.ZERO);
+            BigDecimal tax = calculateInvoiceTax(items, subtotal, discount);
             invoice.setSubtotal(subtotal);
+            invoice.setDiscountAmount(discount);
             invoice.setTaxAmount(tax);
             invoice.setTotalAmount(subtotal.subtract(discount).max(BigDecimal.ZERO).add(tax));
         }
@@ -736,7 +989,7 @@ public class OrderModificationRequestServiceImpl {
         BigDecimal total = invoices.stream().filter(invoice -> !SalesInvoiceStatus.CANCELLED.name().equalsIgnoreCase(invoice.getStatus()))
                 .map(invoice -> amount(invoice.getTotalAmount())).reduce(BigDecimal.ZERO, BigDecimal::add)
                 .add(amount(order.getShippingFee()));
-        enforceIncrementalCreditLimitIfIncreased(order, previousTotal, total);
+        enforceIncrementalCreditLimitIfIncreased(order, previousTotal, total, changedInvoiceIds != null);
         order.setSubtotal(subtotal);
         order.setDiscountAmount(currentItems.stream().map(item -> amount(item.getDiscountAmount()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add).add(invoiceDiscount));
@@ -746,11 +999,34 @@ public class OrderModificationRequestServiceImpl {
         }
     }
 
+    private BigDecimal calculateInvoiceTax(List<SalesInvoiceItem> items, BigDecimal subtotal, BigDecimal discount) {
+        if (subtotal.signum() <= 0) return BigDecimal.ZERO;
+        BigDecimal remainingDiscount = discount;
+        BigDecimal remainingSubtotal = subtotal;
+        BigDecimal totalTax = BigDecimal.ZERO;
+        for (SalesInvoiceItem item : items) {
+            BigDecimal line = amount(item.getLineTotal()).max(BigDecimal.ZERO);
+            BigDecimal lineDiscount = remainingSubtotal.signum() == 0 ? BigDecimal.ZERO
+                    : remainingDiscount.multiply(line).divide(remainingSubtotal, 2, RoundingMode.HALF_UP)
+                            .min(line).min(remainingDiscount);
+            remainingDiscount = remainingDiscount.subtract(lineDiscount);
+            remainingSubtotal = remainingSubtotal.subtract(line);
+            totalTax = totalTax.add(line.subtract(lineDiscount).multiply(amount(item.getTaxRate()))
+                    .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP));
+        }
+        return totalTax;
+    }
+
     private void enforceIncrementalCreditLimitIfIncreased(
             Order order, BigDecimal previousTotal, BigDecimal newTotal
     ) {
-        if (creditControlApi == null
-                || !PaymentMethod.CREDIT.name().equalsIgnoreCase(order.getPaymentMethod())
+        enforceIncrementalCreditLimitIfIncreased(order, previousTotal, newTotal, false);
+    }
+
+    private void enforceIncrementalCreditLimitIfIncreased(
+            Order order, BigDecimal previousTotal, BigDecimal newTotal, boolean requireCreditCheck
+    ) {
+        if (!PaymentMethod.CREDIT.name().equalsIgnoreCase(order.getPaymentMethod())
                 || OrderStatus.DRAFT.name().equalsIgnoreCase(order.getOrderStatus())
                 || OrderStatus.CANCELLED.name().equalsIgnoreCase(order.getOrderStatus())) {
             return;
@@ -759,17 +1035,23 @@ public class OrderModificationRequestServiceImpl {
         if (delta.compareTo(BigDecimal.ZERO) <= 0) {
             return;
         }
+        if (creditControlApi == null) {
+            if (requireCreditCheck) throw new AppException(OrderModificationErrorCode.CREDIT_CHECK_UNAVAILABLE);
+            return;
+        }
         CreditAuthorizationDecision decision = creditControlApi.authorize(new CreditAuthorizationCommand(
                 order.getCustomerId(), order.getOrderId(), order.getOrderChannel(), delta));
+        if (decision == null && requireCreditCheck) {
+            throw new AppException(OrderModificationErrorCode.CREDIT_CHECK_UNAVAILABLE);
+        }
         if (decision != null && !decision.approved()) {
             throw new AppException(SalesErrorCode.CREDIT_LIMIT_EXCEEDED);
         }
     }
 
     private void createRefundWhenRequired(
-            OrderModificationRequest request, Order order, BigDecimal verifiedAmount, UUID actorId
+            OrderModificationRequest request, Order order, BigDecimal newTotal, BigDecimal verifiedAmount, UUID actorId
     ) {
-        BigDecimal newTotal = proposedTotal(request, order.getTotalAmount());
         if (newTotal.compareTo(verifiedAmount) < 0 && request.getRefundTransactionId() == null) {
             request.setRefundTransactionId(payments.createPendingCustomerRefund(new PendingCustomerRefundCommand(
                     request.getCustomerId(), order.getOrderId(), request.getOriginalInvoiceId(),
@@ -797,13 +1079,29 @@ public class OrderModificationRequestServiceImpl {
                 .orElseThrow(() -> new AppException(OrderModificationErrorCode.ORDER_NOT_ELIGIBLE));
         boolean dispatched = deliveries.lockByOrderId(order.getOrderId()).stream()
                 .map(delivery -> delivery.status() == null ? "" : delivery.status().toUpperCase())
-                .anyMatch(status -> List.of("DISPATCHED", "IN_TRANSIT", "DELIVERED").contains(status));
+                .anyMatch(status -> List.of("DISPATCHED", "ASSIGNED", "IN_TRANSIT", "RESCHEDULED", "DELIVERED", "FAILED").contains(status));
         boolean eligibleStatus = OrderStatus.PROCESSING.name().equalsIgnoreCase(order.getOrderStatus())
                 || OrderStatus.PENDING_CONFIRMATION.name().equalsIgnoreCase(order.getOrderStatus());
-        if (!eligibleStatus || dispatched) {
-            throw new AppException(OrderModificationErrorCode.ORDER_NOT_ELIGIBLE);
+        if (dispatched) {
+            throw new AppException(OrderModificationErrorCode.ORDER_NOT_ELIGIBLE, "Đơn đã xác nhận xuất kho hoặc đang giao hàng nên không thể duyệt yêu cầu đổi hoặc hủy.");
+        }
+        if (!eligibleStatus) {
+            throw ineligibleOrderStatus(order);
         }
         return order;
+    }
+
+    private AppException ineligibleOrderStatus(Order order) {
+        String status = order.getOrderStatus();
+        String label = status == null ? "không xác định" : switch (status.toUpperCase(java.util.Locale.ROOT)) {
+            case "DRAFT" -> "nháp";
+            case "COMPLETED" -> "đã hoàn tất";
+            case "CANCELLED" -> "đã hủy";
+            case "PENDING_CANCEL" -> "đang chờ hủy";
+            default -> status;
+        };
+        return new AppException(OrderModificationErrorCode.ORDER_NOT_ELIGIBLE,
+                "Đơn hàng đang ở trạng thái " + label + ", không thể tạo hoặc duyệt yêu cầu đổi/hủy. Chỉ áp dụng cho đơn chờ xác nhận hoặc đang xử lý, chưa xuất kho.");
     }
 
     public boolean hasActiveRequest(UUID orderId) {
@@ -898,20 +1196,123 @@ public class OrderModificationRequestServiceImpl {
         if (request.getRequestType() == OrderModificationRequestType.FULL_CANCELLATION) {
             return BigDecimal.ZERO;
         }
+        List<OrderModificationRequestItem> requestedItems = requestItemRepository
+                .findByModificationRequestIdOrderByCreatedAtAsc(request.getModificationRequestId());
+        Map<UUID, OrderItem> currentItems = orderItemRepository.findByOrderIdForUpdate(request.getOrderId()).stream()
+                .collect(Collectors.toMap(OrderItem::getOrderItemId, item -> item));
+        validateRequestedItems(requestedItems, currentItems, request.getOrderId());
         BigDecimal delta = BigDecimal.ZERO;
-        for (OrderModificationRequestItem item : requestItemRepository
-                .findByModificationRequestIdOrderByCreatedAtAsc(request.getModificationRequestId())) {
+        for (OrderModificationRequestItem item : requestedItems) {
+            OrderItem current = currentItems.get(item.getOrderItemId());
+            BigDecimal currentLineTotal = amount(current.getLineTotal());
             if (item.getChangeAction() == OrderModificationItemAction.REMOVE) {
-                delta = delta.subtract(item.getUnitPriceSnapshot().multiply(item.getOriginalQuantity()));
+                delta = delta.subtract(currentLineTotal);
             } else if (item.getChangeAction() == OrderModificationItemAction.REDUCE) {
-                delta = delta.subtract(item.getUnitPriceSnapshot()
-                        .multiply(item.getOriginalQuantity().subtract(item.getRequestedQuantity())));
+                BigDecimal discount = proportionalDiscount(current.getDiscountAmount(),
+                        item.getRequestedQuantity(), current.getQuantity());
+                delta = delta.add(lineTotal(current.getUnitPrice(), item.getRequestedQuantity(), discount)
+                        .subtract(currentLineTotal));
             } else if (item.getChangeAction() == OrderModificationItemAction.SWAP) {
                 CatalogSkuSummaryDto sku = catalogApi.getSkuSummary(item.getRequestedVariantId())
+                        .filter(s -> s.status() == null || "ACTIVE".equalsIgnoreCase(s.status()))
                         .orElseThrow(() -> new AppException(OrderModificationErrorCode.REPLACEMENT_SKU_NOT_FOUND));
-                delta = delta.add(amount(sku.sellingPrice()).subtract(item.getUnitPriceSnapshot())
-                        .multiply(item.getOriginalQuantity()));
+                if (sku.sellingPrice() == null || sku.sellingPrice().signum() < 0 || sku.sku() == null || sku.sku().isBlank()) {
+                    throw new AppException(OrderModificationErrorCode.REPLACEMENT_SKU_NOT_FOUND);
+                }
+                item.setApprovedUnitPrice(sku.sellingPrice());
+                item.setApprovedSku(sku.sku());
+                item.setApprovedProductName(sku.productName() != null ? sku.productName() : sku.variantName());
+                item.setApprovedVariantName(sku.variantName());
+                delta = delta.add(lineTotal(sku.sellingPrice(), current.getQuantity(), BigDecimal.ZERO)
+                        .subtract(currentLineTotal));
             }
+        }
+        return calculateProposedInvoiceTotal(request, currentTotal, requestedItems, delta);
+    }
+
+    private BigDecimal calculateProposedInvoiceTotal(OrderModificationRequest request, BigDecimal currentTotal,
+            List<OrderModificationRequestItem> changes, BigDecimal fallbackDelta) {
+        List<SalesInvoice> all = invoiceRepository.findByOrderIdForUpdate(request.getOrderId()).stream()
+                .filter(invoice -> !SalesInvoiceStatus.CANCELLED.name().equalsIgnoreCase(invoice.getStatus()))
+                .toList();
+        if (all.isEmpty()) {
+            Order order = orderRepository.findByIdForUpdate(request.getOrderId())
+                    .orElseThrow(() -> new AppException(OrderModificationErrorCode.ORDER_NOT_ELIGIBLE));
+            var lines = orderItemRepository.findByOrderIdForUpdate(order.getOrderId());
+            BigDecimal subtotal = lines.stream().map(line -> amount(line.getLineTotal())).reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal lineDiscount = lines.stream().map(line -> amount(line.getDiscountAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal headerDiscount = amount(order.getDiscountAmount()).subtract(lineDiscount).max(BigDecimal.ZERO).min(subtotal);
+            BigDecimal base = subtotal.subtract(headerDiscount).max(BigDecimal.ZERO);
+            BigDecimal rate = amount(order.getVatRate());
+            BigDecimal tax = base.multiply(rate).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+            BigDecimal shipping = amount(order.getShippingFee());
+            if (base.add(tax).add(shipping).compareTo(amount(currentTotal)) != 0) {
+                throw new AppException(OrderModificationErrorCode.INVALID_ITEM_CHANGE);
+            }
+            BigDecimal updatedSubtotal = subtotal.add(fallbackDelta).max(BigDecimal.ZERO);
+            BigDecimal updatedDiscount = subtotal.signum() > 0 && updatedSubtotal.compareTo(subtotal) < 0
+                    ? proportionalDiscount(headerDiscount, updatedSubtotal, subtotal) : headerDiscount;
+            BigDecimal updatedBase = updatedSubtotal.subtract(updatedDiscount).max(BigDecimal.ZERO);
+            BigDecimal updatedTax = updatedBase.multiply(rate).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+            return updatedBase.add(updatedTax).add(shipping);
+        }
+        if (all.stream().anyMatch(invoice -> "ADJUSTMENT".equalsIgnoreCase(invoice.getInvoiceType()))) {
+            throw new AppException(OrderModificationErrorCode.INVALID_ITEM_CHANGE, "Đơn đã có hóa đơn điều chỉnh còn hiệu lực. Chưa thể tính tự động thay đổi tiếp theo; vui lòng kiểm tra hóa đơn trước khi duyệt.");
+        }
+        var replaced = all.stream().filter(invoice -> "REPLACEMENT".equalsIgnoreCase(invoice.getInvoiceType()))
+                .map(SalesInvoice::getOriginalInvoiceId).filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        var invoices = all.stream().filter(invoice -> !replaced.contains(invoice.getInvoiceId())).toList();
+        var invoiceIds = invoices.stream().map(SalesInvoice::getInvoiceId).toList();
+        if (invoiceIds.isEmpty()) throw new AppException(OrderModificationErrorCode.INVALID_ITEM_CHANGE);
+        var persisted = invoiceItemRepository.findByInvoiceIdInForUpdate(invoiceIds);
+        if (persisted.isEmpty()) throw new AppException(OrderModificationErrorCode.INVALID_ITEM_CHANGE);
+        List<SalesInvoiceItem> copies = persisted.stream().map(item -> SalesInvoiceItem.builder()
+                .invoiceItemId(item.getInvoiceItemId()).invoiceId(item.getInvoiceId()).orderItemId(item.getOrderItemId())
+                .variantId(item.getVariantId()).quantity(item.getQuantity()).unitPrice(item.getUnitPrice())
+                .discountAmount(item.getDiscountAmount()).taxRate(item.getTaxRate()).lineTotal(item.getLineTotal()).build()).toList();
+        var changedInvoiceIds = new HashSet<UUID>();
+        for (var change : changes) {
+            var affected = copies.stream().filter(item -> change.getOrderItemId().equals(item.getOrderItemId()))
+                    .sorted(Comparator.comparing(SalesInvoiceItem::getInvoiceId).reversed()).toList();
+            if (affected.isEmpty() || affected.stream().map(item -> amount(item.getQuantity()))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(change.getOriginalQuantity()) != 0) {
+                throw new AppException(OrderModificationErrorCode.INVALID_ITEM_CHANGE);
+            }
+            BigDecimal remaining = change.getChangeAction() == OrderModificationItemAction.REMOVE
+                    ? change.getOriginalQuantity()
+                    : change.getChangeAction() == OrderModificationItemAction.REDUCE
+                        ? change.getOriginalQuantity().subtract(change.getRequestedQuantity()) : BigDecimal.ZERO;
+            for (var item : affected) {
+                if (change.getChangeAction() == OrderModificationItemAction.SWAP) {
+                    item.setUnitPrice(change.getApprovedUnitPrice());
+                    item.setDiscountAmount(BigDecimal.ZERO);
+                    item.setLineTotal(lineTotal(item.getUnitPrice(), item.getQuantity(), BigDecimal.ZERO));
+                    changedInvoiceIds.add(item.getInvoiceId());
+                } else if (remaining.signum() > 0) {
+                    BigDecimal removed = item.getQuantity().min(remaining);
+                    BigDecimal retained = item.getQuantity().subtract(removed);
+                    BigDecimal lineDiscount = proportionalDiscount(item.getDiscountAmount(), retained, item.getQuantity());
+                    item.setQuantity(retained);
+                    item.setDiscountAmount(lineDiscount);
+                    item.setLineTotal(lineTotal(item.getUnitPrice(), retained, lineDiscount));
+                    remaining = remaining.subtract(removed);
+                    changedInvoiceIds.add(item.getInvoiceId());
+                }
+            }
+            if (remaining.signum() != 0) throw new AppException(OrderModificationErrorCode.INVALID_ITEM_CHANGE);
+        }
+        BigDecimal delta = BigDecimal.ZERO;
+        for (var invoice : invoices) {
+            if (!changedInvoiceIds.contains(invoice.getInvoiceId())) continue;
+            var lines = copies.stream().filter(item -> invoice.getInvoiceId().equals(item.getInvoiceId())).toList();
+            BigDecimal subtotal = lines.stream().map(item -> amount(item.getLineTotal())).reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal originalSubtotal = amount(invoice.getSubtotal());
+            BigDecimal discount = originalSubtotal.signum() > 0 && subtotal.compareTo(originalSubtotal) < 0
+                    ? proportionalDiscount(invoice.getDiscountAmount(), subtotal, originalSubtotal)
+                    : amount(invoice.getDiscountAmount());
+            discount = discount.min(subtotal).max(BigDecimal.ZERO);
+            BigDecimal total = subtotal.subtract(discount).add(calculateInvoiceTax(lines, subtotal, discount));
+            delta = delta.add(total.subtract(amount(invoice.getTotalAmount())));
         }
         return amount(currentTotal).add(delta).max(BigDecimal.ZERO);
     }
@@ -923,6 +1324,104 @@ public class OrderModificationRequestServiceImpl {
     private boolean hasTaxInvoiceLink(SalesInvoice invoice) {
         return invoice.getProviderInvoiceId() != null && !invoice.getProviderInvoiceId().isBlank()
                 && invoice.getSignedAt() != null;
+    }
+
+    private boolean hasIssuedInternalInvoice(List<SalesInvoice> invoices) {
+        return invoices.stream().anyMatch(invoice -> SalesInvoiceStatus.ISSUED.name().equalsIgnoreCase(invoice.getStatus()));
+    }
+
+    private void validateInternalInvoiceOperation(Order order, List<SalesInvoice> invoices) {
+        boolean unsafe = invoices.stream()
+                .filter(invoice -> !SalesInvoiceStatus.CANCELLED.name().equalsIgnoreCase(invoice.getStatus()))
+                .anyMatch(invoice -> (invoice.getProviderInvoiceId() != null && !invoice.getProviderInvoiceId().isBlank())
+                        || (invoice.getProviderCode() != null && !invoice.getProviderCode().isBlank())
+                        || invoice.getSignedAt() != null
+                        || "ADJUSTMENT".equalsIgnoreCase(invoice.getInvoiceType())
+                        || "REPLACEMENT".equalsIgnoreCase(invoice.getInvoiceType())
+                        || (!SalesInvoiceStatus.ISSUED.name().equalsIgnoreCase(invoice.getStatus())
+                            && !SalesInvoiceStatus.DRAFT.name().equalsIgnoreCase(invoice.getStatus())));
+        if (unsafe) throw new AppException(OrderModificationErrorCode.INTERNAL_INVOICE_UNSAFE);
+        List<UUID> activeInvoiceIds = invoices.stream()
+                .filter(invoice -> !SalesInvoiceStatus.CANCELLED.name().equalsIgnoreCase(invoice.getStatus()))
+                .map(SalesInvoice::getInvoiceId).toList();
+        Set<UUID> invoicesWithLines = invoiceItemRepository.findByInvoiceIdInForUpdate(activeInvoiceIds).stream()
+                .map(SalesInvoiceItem::getInvoiceId).collect(Collectors.toSet());
+        if (!invoicesWithLines.containsAll(activeInvoiceIds)) {
+            throw new AppException(OrderModificationErrorCode.INTERNAL_INVOICE_UNSAFE,
+                    "Hóa đơn còn hiệu lực thiếu dòng hàng. Vui lòng kiểm tra dữ liệu trước khi duyệt.");
+        }
+        if (paymentAllocations.hasActiveAllocationsForInvoices(activeInvoiceIds)) {
+            throw new AppException(OrderModificationErrorCode.INTERNAL_INVOICE_UNSAFE,
+                    "Hóa đơn chưa liên kết HĐĐT có phân bổ tiền đang hiệu lực. Vui lòng đối soát dữ liệu trước khi duyệt.");
+        }
+        boolean draftDelivery = deliveries.lockByOrderId(order.getOrderId()).stream()
+                .anyMatch(delivery -> delivery.status() == null || !"CANCELLED".equalsIgnoreCase(delivery.status()));
+        if (draftDelivery) throw new AppException(OrderModificationErrorCode.DELIVERY_DRAFT_BLOCKS_INTERNAL_INVOICE);
+    }
+
+    private void completeInternalInvoiceChange(Order order, OrderModificationRequest request, UUID actorId,
+            List<SalesInvoice> invoices) {
+        validateInternalInvoiceOperation(order, invoices);
+        OffsetDateTime now = OffsetDateTime.now();
+        List<SalesInvoice> effective = new ArrayList<>(invoices);
+        Map<UUID, UUID> originalIds = new java.util.HashMap<>();
+        List<SalesInvoice> issued = invoices.stream()
+                .filter(invoice -> SalesInvoiceStatus.ISSUED.name().equalsIgnoreCase(invoice.getStatus())).toList();
+        if (request.getRequestType() == OrderModificationRequestType.FULL_CANCELLATION) {
+            for (SalesInvoice invoice : issued) markInternalInvoiceCancelled(invoice, request, actorId, now);
+            cancelOrder(order, request, actorId);
+            return;
+        }
+        List<UUID> sourceIds = issued.stream().map(SalesInvoice::getInvoiceId).toList();
+        Map<UUID, List<SalesInvoiceItem>> items = invoiceItemRepository.findByInvoiceIdInForUpdate(sourceIds).stream()
+                .collect(Collectors.groupingBy(SalesInvoiceItem::getInvoiceId));
+        for (SalesInvoice source : issued) {
+            List<SalesInvoiceItem> sourceItems = items.getOrDefault(source.getInvoiceId(), List.of());
+            if (sourceItems.isEmpty()) throw new AppException(OrderModificationErrorCode.INTERNAL_INVOICE_UNSAFE);
+            UUID newId = UUID.randomUUID();
+            SalesInvoice replacement = SalesInvoice.builder().invoiceId(newId)
+                    .invoiceCode("INT-" + newId.toString().toUpperCase(java.util.Locale.ROOT))
+                    .orderId(source.getOrderId()).customerId(source.getCustomerId())
+                    .invoiceType("INTERNAL_REPLACEMENT").originalInvoiceId(source.getInvoiceId())
+                    .issueDate(now).createdAt(now).createdBy(actorId).issuedAt(now).issuedBy(actorId)
+                    .batchNo(source.getBatchNo()).batchName(source.getBatchName())
+                    .scheduledDeliveryDate(source.getScheduledDeliveryDate())
+                    .creditTermDays(source.getCreditTermDays()).dueDate(source.getDueDate())
+                    .status(SalesInvoiceStatus.ISSUED.name()).subtotal(source.getSubtotal())
+                    .discountAmount(source.getDiscountAmount()).taxAmount(source.getTaxAmount())
+                    .totalAmount(source.getTotalAmount())
+                    .note("Thay thế nội bộ hóa đơn " + source.getInvoiceCode() + " theo yêu cầu " + request.getModificationRequestId())
+                    .build();
+            replacement = invoiceRepository.saveAndFlush(replacement);
+            for (SalesInvoiceItem item : sourceItems) {
+                invoiceItemRepository.save(SalesInvoiceItem.builder().invoiceItemId(UUID.randomUUID())
+                        .invoiceId(newId).orderItemId(item.getOrderItemId()).variantId(item.getVariantId())
+                        .description(item.getDescription()).quantity(item.getQuantity()).unitPrice(item.getUnitPrice())
+                        .discountAmount(item.getDiscountAmount()).taxRate(item.getTaxRate()).lineTotal(item.getLineTotal()).build());
+            }
+            markInternalInvoiceCancelled(source, request, actorId, now);
+            originalIds.put(newId, source.getInvoiceId());
+            effective.add(replacement);
+        }
+        invoiceItemRepository.flush();
+        applyStoreOnlyItemChange(order, request, actorId, effective, originalIds);
+        if (amount(order.getTotalAmount()).compareTo(amount(request.getApprovedOrderTotal())) != 0) {
+            throw new AppException(OrderModificationErrorCode.INVALID_ITEM_CHANGE);
+        }
+        BigDecimal verified = amount(payments.getVerifiedPaymentSummary(order.getOrderId()).verifiedAmount());
+        order.setPaymentStatus(verified.signum() <= 0 ? PaymentStatus.UNPAID.name()
+                : verified.compareTo(amount(order.getTotalAmount())) >= 0
+                    ? PaymentStatus.PAID.name() : PaymentStatus.PARTIALLY_PAID.name());
+        request.setPriceDifference(amount(order.getTotalAmount()).subtract(verified));
+    }
+
+    private void markInternalInvoiceCancelled(SalesInvoice invoice, OrderModificationRequest request, UUID actorId,
+            OffsetDateTime now) {
+        invoice.setStatus(SalesInvoiceStatus.CANCELLED.name());
+        invoice.setCancelledBy(actorId);
+        invoice.setCancelledAt(now);
+        String suffix = "UC-26 " + request.getModificationRequestId();
+        invoice.setNote(invoice.getNote() == null ? suffix : invoice.getNote() + "\n" + suffix);
     }
 
     private void cancelOrder(Order order, OrderModificationRequest request, UUID actorId) {

@@ -24,6 +24,9 @@ public interface PaymentAllocationService {
 
     List<PaymentAllocationLineResponse> getAllocations(UUID receiptId);
 
+    /** Detects legacy allocations before an unlinked invoice is retired by UC-26. */
+    boolean hasActiveAllocationsForInvoices(List<UUID> invoiceIds);
+
     PaymentAllocationBatchResponse allocate(UUID receiptId, CreatePaymentAllocationRequest request, UUID actorId);
 
     /** Reverses one active allocation with mandatory Accountant evidence; the receipt itself is unchanged. */

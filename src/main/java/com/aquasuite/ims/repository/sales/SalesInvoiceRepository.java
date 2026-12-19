@@ -69,6 +69,21 @@ public interface SalesInvoiceRepository extends JpaRepository<SalesInvoice, UUID
      */
     Optional<SalesInvoice> findByOrderIdAndInvoiceType(UUID orderId, String invoiceType);
 
+    @Query(value = """
+            with recursive store_chain as (
+              select invoice_id from public.sales_invoices
+                where order_id = :orderId and invoice_type = 'STORE'
+              union
+              select child.invoice_id from public.sales_invoices child
+                join store_chain parent on child.original_invoice_id = parent.invoice_id
+                where child.order_id = :orderId and child.invoice_type = 'INTERNAL_REPLACEMENT'
+            )
+            select si.* from public.sales_invoices si join store_chain chain on chain.invoice_id = si.invoice_id
+              where si.invoice_type = 'INTERNAL_REPLACEMENT' and upper(si.status) <> 'CANCELLED'
+              order by si.created_at desc, si.invoice_id desc limit 1
+            """, nativeQuery = true)
+    Optional<SalesInvoice> findActiveInternalReplacementForStore(@Param("orderId") UUID orderId);
+
     /** Read model for Finance UC-24/UC-63 after external electronic-invoice integration succeeds. */
     @Query("select invoice from SalesInvoice invoice where invoice.orderId = :orderId "
             + "and upper(invoice.status) in ('ISSUED', 'DISPATCHED') "
@@ -88,6 +103,9 @@ public interface SalesInvoiceRepository extends JpaRepository<SalesInvoice, UUID
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT si FROM SalesInvoice si WHERE si.invoiceId = :invoiceId")
     Optional<SalesInvoice> findByInvoiceIdForUpdate(@Param("invoiceId") UUID invoiceId);
+
+    @Query("select si.orderId from SalesInvoice si where si.invoiceId = :invoiceId")
+    Optional<UUID> findOrderIdByInvoiceId(@Param("invoiceId") UUID invoiceId);
 
     boolean existsByOrderIdAndStatus(UUID orderId, String status);
 

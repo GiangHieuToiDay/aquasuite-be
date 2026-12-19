@@ -28,5 +28,7 @@ public class OrderModificationRequestItemResponse {
     BigDecimal originalQuantity;
     BigDecimal requestedQuantity;
     BigDecimal unitPriceSnapshot;
+    BigDecimal approvedUnitPrice;
+    String approvedSku;
     OffsetDateTime createdAt;
 }

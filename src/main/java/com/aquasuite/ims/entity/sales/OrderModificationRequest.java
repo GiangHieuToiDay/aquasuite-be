@@ -86,6 +86,9 @@ public class OrderModificationRequest {
     @Column(name = "price_difference", precision = 15, scale = 2)
     private BigDecimal priceDifference;
 
+    @Column(name = "approved_order_total", precision = 15, scale = 2)
+    private BigDecimal approvedOrderTotal;
+
     @Column(name = "refund_transaction_id")
     private UUID refundTransactionId;
 

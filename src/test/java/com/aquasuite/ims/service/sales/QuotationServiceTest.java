@@ -163,8 +163,9 @@ class QuotationServiceTest {
         when(iamApi.getCurrentUserId()).thenReturn(currentUserId);
         when(iamApi.getCurrentUser()).thenReturn(UserSummaryDto.builder().id(currentUserId).username("staff").roles(List.of("SALES_STAFF")).build());
 
-        when(quotationRepository.findTopByQuotationCodeStartingWithOrderByQuotationCodeDesc(anyString()))
-                .thenReturn(Optional.empty());
+        String prefix = "QT-" + LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMM")) + "-";
+        when(quotationRepository.findCodesByPrefix(prefix))
+                .thenReturn(List.of(prefix + "006", prefix + "0007", prefix + "bad"));
 
         when(quotationRepository.save(any(Quotation.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -175,7 +176,7 @@ class QuotationServiceTest {
         assertNotNull(response);
         assertEquals(QuotationStatus.DRAFT, response.getStatus());
         assertEquals(1, response.getRevisionNo());
-        assertTrue(response.getQuotationCode().startsWith("QT-"));
+        assertEquals(prefix + "0008", response.getQuotationCode());
         assertEquals("Tập đoàn Bitexco", response.getCustomerName());
         assertEquals(1, response.getItems().size());
 
@@ -221,10 +222,27 @@ class QuotationServiceTest {
 
         assertNotNull(response);
         assertEquals(QuotationStatus.DRAFT, response.getStatus());
+        assertEquals("QT-" + LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMM")) + "-0001",
+                response.getQuotationCode());
         assertTrue(response.getItems().isEmpty());
         assertEquals(0, new BigDecimal("100000.00").compareTo(response.getSummary().getGrandTotal()));
 
         verify(quotationItemRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void createsQuotationAfterFiveDigitSequence() {
+        String prefix = "QT-" + LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMM")) + "-";
+        when(quotationRepository.findCodesByPrefix(prefix)).thenReturn(List.of(prefix + "9999", prefix + "10000"));
+        when(crmApi.getCustomerById(customerId)).thenReturn(Optional.of(CustomerSummaryDto.builder()
+                .customerId(customerId).customerName("Test customer").status("ACTIVE").build()));
+        when(iamApi.getCurrentUserId()).thenReturn(currentUserId);
+        when(quotationRepository.save(any(Quotation.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        QuotationResponse response = quotationService.createQuotation(QuotationUpsertRequest.builder()
+                .customerId(customerId).projectName("Test project").items(Collections.emptyList()).build());
+
+        assertEquals(prefix + "10001", response.getQuotationCode());
     }
 
     @Test

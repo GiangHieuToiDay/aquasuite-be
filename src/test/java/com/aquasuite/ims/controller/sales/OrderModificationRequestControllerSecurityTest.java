@@ -75,6 +75,25 @@ class OrderModificationRequestControllerSecurityTest {
 
     @Test
     @WithMockUser(roles = "ACCOUNTANT")
+    void accountantCanCompleteRefundOnlyCancellation() throws Exception {
+        UUID actorId = UUID.randomUUID();
+        when(iamApi.getCurrentUserId()).thenReturn(actorId);
+        when(service.completeRefundOnlyCancellation(REQUEST_ID, actorId))
+                .thenReturn(OrderModificationRequestResponse.builder().id(REQUEST_ID).build());
+        mockMvc.perform(post("/api/v1/sales/order-modification-requests/{requestId}/complete-refund-only", REQUEST_ID))
+                .andExpect(status().isOk());
+        verify(service).completeRefundOnlyCancellation(REQUEST_ID, actorId);
+    }
+
+    @Test
+    @WithMockUser(roles = "SHOP_OWNER")
+    void ownerCannotCompleteRefundOnlyCancellation() throws Exception {
+        mockMvc.perform(post("/api/v1/sales/order-modification-requests/{requestId}/complete-refund-only", REQUEST_ID))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(roles = "ACCOUNTANT")
     void accountantCannotRejectRequest() throws Exception {
         mockMvc.perform(post("/api/v1/sales/order-modification-requests/{requestId}/reject", REQUEST_ID)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"decisionNote\":\"Rejected\"}"))

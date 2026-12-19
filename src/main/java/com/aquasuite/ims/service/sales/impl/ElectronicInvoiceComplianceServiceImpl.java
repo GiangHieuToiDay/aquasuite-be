@@ -130,8 +130,13 @@ public class ElectronicInvoiceComplianceServiceImpl implements ElectronicInvoice
     @Override
     @Transactional(noRollbackFor = AppException.class)
     public SalesInvoiceResponse issueElectronicInvoice(UUID invoiceId, IssueElectronicInvoiceRequest request) {
+        UUID orderId = salesInvoiceRepository.findOrderIdByInvoiceId(invoiceId)
+                .orElseThrow(() -> new AppException(SalesErrorCode.INVOICE_NOT_FOUND, invoiceId));
+        orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new AppException(SalesErrorCode.ORDER_NOT_FOUND));
         SalesInvoice invoice = salesInvoiceRepository.findByInvoiceIdForUpdate(invoiceId)
                 .orElseThrow(() -> new AppException(SalesErrorCode.INVOICE_NOT_FOUND, invoiceId));
+        if (!orderId.equals(invoice.getOrderId())) throw new AppException(SalesErrorCode.ORDER_NOT_FOUND);
 
         if (!isOperationalIssued(invoice)) {
             throw new AppException(EInvoiceErrorCode.INVOICE_NOT_ISSUED_FOR_EINVOICE);
@@ -150,6 +155,18 @@ public class ElectronicInvoiceComplianceServiceImpl implements ElectronicInvoice
 
         if (hasSignedEInvoice(invoice)) {
             throw new AppException(EInvoiceErrorCode.EINVOICE_ALREADY_ISSUED);
+        }
+
+        if (!"ADJUSTMENT".equalsIgnoreCase(invoice.getInvoiceType())
+                && !"REPLACEMENT".equalsIgnoreCase(invoice.getInvoiceType())) {
+            if (orderModificationRequestRepository.existsByOrderIdAndRequestStatusInAndRequestTypeIn(
+                    invoice.getOrderId(),
+                    List.of(com.aquasuite.ims.enums.sales.OrderModificationRequestStatus.PENDING_REVIEW,
+                            com.aquasuite.ims.enums.sales.OrderModificationRequestStatus.PENDING_CANCEL),
+                    List.of(com.aquasuite.ims.enums.sales.OrderModificationRequestType.ITEM_CHANGE,
+                            com.aquasuite.ims.enums.sales.OrderModificationRequestType.FULL_CANCELLATION))) {
+                throw new AppException(SalesErrorCode.INVOICE_MODIFICATION_BLOCKED_BY_UC26);
+            }
         }
 
         List<SalesInvoiceItem> items = salesInvoiceItemRepository.findByInvoiceIdOrderByInvoiceItemIdAsc(invoiceId);
