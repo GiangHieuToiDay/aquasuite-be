@@ -84,6 +84,9 @@ public class CreatePaymentVoucherRequest {
     @Size(max = 60, message = "Số tài khoản người nhận tối đa 60 ký tự")
     String recipientBankAccount;
 
+    @Size(max = 100, message = "Số tham chiếu ngân hàng tối đa 100 ký tự")
+    String bankReferenceNo;
+
     @NotBlank(message = "Lý do chi tiền không được để trống")
     String reason;
 

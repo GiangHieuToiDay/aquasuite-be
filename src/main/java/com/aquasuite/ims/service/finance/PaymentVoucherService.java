@@ -56,6 +56,8 @@ public interface PaymentVoucherService {
 
     PaymentVoucherDetailResponse createVoucher(CreatePaymentVoucherRequest request);
 
+    PaymentVoucherDetailResponse createPaidGoodsReceiptVoucher(CreatePaymentVoucherRequest request);
+
     PaymentVoucherDetailResponse updateDraftVoucher(UUID voucherId, UpdatePaymentVoucherRequest request);
 
     PaymentVoucherDetailResponse submitVoucher(UUID voucherId);

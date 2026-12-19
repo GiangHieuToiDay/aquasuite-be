@@ -350,6 +350,8 @@ class AccountingErpCrossModuleQaTest {
                 iamQueryService,
                 supplierRepository,
                 goodsReceiptRepository,
+                null,
+                event -> {},
                 customerRepository,
                 orderRepository);
 

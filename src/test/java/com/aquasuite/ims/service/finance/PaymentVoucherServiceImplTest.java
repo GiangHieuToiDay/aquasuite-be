@@ -36,6 +36,10 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -67,6 +71,8 @@ class PaymentVoucherServiceImplTest {
     @Mock private IamQueryService iamQueryService;
     @Mock private SupplierRepository supplierRepository;
     @Mock private com.aquasuite.ims.repository.inventory.GoodsReceiptRepository goodsReceiptRepository;
+    @Mock private com.aquasuite.ims.service.purchasing.PurchaseOrderService purchaseOrderService;
+    @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
     @Mock private CustomerRepository customerRepository;
     @Mock private OrderRepository orderRepository;
 
@@ -83,6 +89,19 @@ class PaymentVoucherServiceImplTest {
     private UUID orderId;
     private CashAccount mainCash;
     private CashAccount mainBank;
+
+    @Test
+    void voucherDateSortUsesNewestCreationAndIdAsTieBreakers() {
+        when(paymentVoucherRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(Page.empty());
+
+        service.listVouchers(null, null, null, null, null, null, null, 0, 20, "voucherDate", "DESC");
+
+        ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
+        verify(paymentVoucherRepository).findAll(any(Specification.class), captor.capture());
+        assertThat(captor.getValue().getSort()).containsExactly(
+                Sort.Order.desc("voucherDate"), Sort.Order.desc("createdAt"), Sort.Order.desc("voucherId"));
+    }
 
     @Test
     void rejectsSecondActiveVoucherForSameGoodsReceipt() {
