@@ -912,6 +912,12 @@ public class SalesInvoiceServiceImpl implements SalesInvoiceService {
                 .build());
         salesInvoiceItemRepository.saveAllAndFlush(newBatchItems);
 
+        if (nextBatchNo > 1 && !order.isStagedDelivery()) {
+            order.setStagedDelivery(true);
+            order.setUpdatedAt(now);
+            orderRepository.saveAndFlush(order);
+        }
+
         return getInvoiceDetail(created.getInvoiceId());
     }
 
