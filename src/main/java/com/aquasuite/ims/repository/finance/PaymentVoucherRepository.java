@@ -32,6 +32,9 @@ public interface PaymentVoucherRepository
     @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(CAST(:receiptId AS text), 0))) locked", nativeQuery = true)
     int lockGoodsReceipt(@Param("receiptId") UUID receiptId);
 
+    @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(concat('voucher-request:', CAST(:requestId AS text)), 0))) locked", nativeQuery = true)
+    int lockPaymentRequest(@Param("requestId") UUID requestId);
+
     Optional<PaymentVoucher> findFirstBySourceGoodsReceiptIdAndStatusNotIn(UUID receiptId, Collection<PaymentVoucherStatus> statuses);
 
     @Query(value = """

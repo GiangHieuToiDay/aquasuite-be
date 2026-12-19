@@ -71,6 +71,8 @@ class PaymentVoucherServiceImplTest {
     @Mock private IamQueryService iamQueryService;
     @Mock private SupplierRepository supplierRepository;
     @Mock private com.aquasuite.ims.repository.inventory.GoodsReceiptRepository goodsReceiptRepository;
+    @Mock private com.aquasuite.ims.service.purchasing.PurchaseOrderService purchaseOrderService;
+    @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
     @Mock private CustomerRepository customerRepository;
     @Mock private OrderRepository orderRepository;
 

@@ -145,6 +145,14 @@ public class PaymentVoucherController {
                 "Tạo phiếu chi thành công");
     }
 
+    @PostMapping("/payment-vouchers/goods-receipt/confirm-paid")
+    @PreAuthorize("hasAnyRole('ACCOUNTANT','SHOP_OWNER')")
+    public ApiResponse<PaymentVoucherDetailResponse> createPaidGoodsReceiptVoucher(
+            @Valid @RequestBody CreatePaymentVoucherRequest request) {
+        return ApiResponse.ok(paymentVoucherService.createPaidGoodsReceiptVoucher(request),
+                "Đã tạo phiếu chi và xác nhận thực chi");
+    }
+
     @PutMapping("/payment-vouchers/{id}")
     @PreAuthorize("hasAnyRole('ACCOUNTANT','SHOP_OWNER')")
     public ApiResponse<PaymentVoucherDetailResponse> updateDraftVoucher(

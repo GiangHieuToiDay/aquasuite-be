@@ -98,6 +98,8 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
     private final IamQueryService iamQueryService;
     private final SupplierRepository supplierRepository;
     private final com.aquasuite.ims.repository.inventory.GoodsReceiptRepository goodsReceiptRepository;
+    private final com.aquasuite.ims.service.purchasing.PurchaseOrderService purchaseOrderService;
+    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final CustomerRepository customerRepository;
     private final OrderRepository orderRepository;
 
@@ -580,6 +582,94 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
     }
 
     // ── Payment Voucher Lifecycle Mutations ────────────────────────────────────
+
+    /** Records a confirmed goods receipt payment in the same transaction as the cash movement. */
+    @Override
+    @Transactional
+    public PaymentVoucherDetailResponse createPaidGoodsReceiptVoucher(CreatePaymentVoucherRequest request) {
+        UUID receiptId = request.getSourceGoodsReceiptId();
+        if (request.getVoucherDate() == null) throw new AppException(CommonErrorCode.VALIDATION_ERROR);
+        if (receiptId == null || request.getIdempotencyKey() == null) {
+            throw new AppException(PaymentVoucherErrorCode.INVALID_GOODS_RECEIPT);
+        }
+        paymentVoucherRepository.lockPaymentRequest(request.getIdempotencyKey());
+        var replay = paymentVoucherRepository.findByIdempotencyKey(request.getIdempotencyKey());
+        if (replay.isPresent()) {
+            PaymentVoucher prior = replay.get();
+            if (prior.getStatus() != PaymentVoucherStatus.PAID || !sameReceiptPayment(prior, request)) {
+                throw new AppException(PaymentVoucherErrorCode.IDEMPOTENCY_CONFLICT);
+            }
+            return buildDetailResponse(prior);
+        }
+        if (request.getVoucherCategory() != PaymentVoucherCategory.SUPPLIER_PAYMENT
+                || request.getPayeeType() != com.aquasuite.ims.enums.finance.PayeeType.SUPPLIER
+                || request.getCustomerId() != null || request.getOrderId() != null
+                || request.getLinkedRefundTransactionId() != null || request.getTargetCashAccountId() != null
+                || Boolean.TRUE.equals(request.getIsPnlCounted())
+                || nonNullZero(request.getPaymentDiscountAmount()).signum() != 0) {
+            throw new AppException(PaymentVoucherErrorCode.INVALID_GOODS_RECEIPT);
+        }
+        paymentVoucherRepository.lockGoodsReceipt(receiptId);
+        var receipt = goodsReceiptRepository.findById(receiptId)
+                .filter(row -> "CONFIRMED".equals(row.getStatus()))
+                .orElseThrow(() -> new AppException(PaymentVoucherErrorCode.INVALID_GOODS_RECEIPT));
+        var po = purchaseOrderService.getReceivablePurchaseOrder(receipt.getPurchaseOrderId())
+                .orElseThrow(() -> new AppException(PaymentVoucherErrorCode.INVALID_GOODS_RECEIPT));
+        if (!Objects.equals(po.supplierId(), request.getSupplierId()) || receipt.getTotalAmount() == null
+                || request.getAmount() == null || request.getAmount().signum() <= 0
+                || receipt.getTotalAmount().compareTo(request.getAmount()) != 0) {
+            throw new AppException(PaymentVoucherErrorCode.GOODS_RECEIPT_PAYMENT_MISMATCH);
+        }
+
+        CashAccount account = lockActiveCashAccount(request.getCashAccountId());
+        boolean methodMatches = (request.getPaymentMethod() == VoucherPaymentMethod.CASH
+                && account.getAccountType() == com.aquasuite.ims.enums.finance.CashAccountType.CASH)
+                || (request.getPaymentMethod() == VoucherPaymentMethod.BANK_TRANSFER
+                && account.getAccountType() == com.aquasuite.ims.enums.finance.CashAccountType.BANK);
+        if (!methodMatches) throw new AppException(PaymentVoucherErrorCode.GOODS_RECEIPT_PAYMENT_METHOD_MISMATCH);
+
+        // Existing creation and cash-settlement operations join this transaction. No approval API is invoked.
+        var created = createVoucher(request);
+        PaymentVoucher voucher = paymentVoucherRepository.findByIdForUpdate(created.getVoucherId())
+                .orElseThrow(() -> new AppException(PaymentVoucherErrorCode.VOUCHER_NOT_FOUND));
+        UUID actorId = Objects.requireNonNull(iamQueryService.getCurrentUserId(), "Authenticated actor required");
+        voucher.setStatus(PaymentVoucherStatus.APPROVED);
+        voucher.setApprovedBy(actorId);
+        voucher.setApprovedAt(OffsetDateTime.now());
+        voucher.setRequiresOwnerApproval(false);
+        PaymentVoucherDetailResponse paid = confirmPaid(voucher.getVoucherId(), ConfirmVoucherPaidRequest.builder()
+                .paidDate(request.getVoucherDate()).bankReferenceNo(request.getBankReferenceNo()).build());
+        eventPublisher.publishEvent(new com.aquasuite.ims.event.finance.CustomerDebtAuditEvent(
+                UUID.randomUUID(), actorId, voucher.getVoucherId(), "PAYMENT_VOUCHER",
+                "GOODS_RECEIPT_PAYMENT_CONFIRMED", Map.of(),
+                Map.of("goodsReceiptId", receiptId, "supplierId", po.supplierId(),
+                        "cashAccountId", request.getCashAccountId(), "amount", request.getAmount()),
+                "Xác nhận chi phiếu nhập", java.time.Instant.now()));
+        return paid;
+    }
+
+    private boolean sameReceiptPayment(PaymentVoucher v, CreatePaymentVoucherRequest r) {
+        return Objects.equals(v.getSourceGoodsReceiptId(), r.getSourceGoodsReceiptId())
+                && v.getVoucherCategory() == r.getVoucherCategory() && v.getPayeeType() == r.getPayeeType()
+                && Objects.equals(v.getSupplierId(), r.getSupplierId())
+                && r.getCustomerId() == null && r.getOrderId() == null
+                && r.getLinkedRefundTransactionId() == null && r.getTargetCashAccountId() == null
+                && !Boolean.TRUE.equals(r.getIsPnlCounted())
+                && nonNullZero(r.getPaymentDiscountAmount()).signum() == 0
+                && Objects.equals(v.getCashAccountId(), r.getCashAccountId())
+                && v.getPaymentMethod() == r.getPaymentMethod()
+                && v.getAmount().compareTo(r.getAmount()) == 0
+                && Objects.equals(v.getRecipientName(), r.getRecipientName().trim())
+                && Objects.equals(v.getReason(), r.getReason().trim())
+                && Objects.equals(v.getVoucherBook(), trimToNull(r.getVoucherBook()) == null ? DEFAULT_VOUCHER_BOOK : r.getVoucherBook().trim())
+                && Objects.equals(v.getVoucherDate(), r.getVoucherDate())
+                && Objects.equals(v.getRecipientAddress(), trimToNull(r.getRecipientAddress()))
+                && Objects.equals(v.getRecipientBankName(), trimToNull(r.getRecipientBankName()))
+                && Objects.equals(v.getRecipientBankAccount(), trimToNull(r.getRecipientBankAccount()))
+                && Objects.equals(v.getBankReferenceNo(), trimToNull(r.getBankReferenceNo()))
+                && Objects.equals(v.getAttachedDocCount(), r.getAttachedDocCount() == null ? 0 : r.getAttachedDocCount())
+                && Objects.equals(v.getAttachedDocRefs(), trimToNull(r.getAttachedDocRefs()));
+    }
 
     @Override
     @Transactional
