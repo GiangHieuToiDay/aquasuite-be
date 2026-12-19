@@ -390,6 +390,10 @@ public class PaymentVoucherServiceImpl implements PaymentVoucherService {
         PageableUtils.validateDateRange(from, to);
         Pageable pageable = PageableUtils.createPageable(
                 page, size, sortBy, direction, ALLOWED_SORT_FIELDS, "voucherDate", Sort.Direction.DESC);
+        if (pageable.getSort().getOrderFor("voucherDate") != null) {
+            pageable = PageableUtils.createPageable(page, size, pageable.getSort()
+                    .and(Sort.by(Sort.Direction.DESC, "createdAt", "voucherId")));
+        }
 
         Specification<PaymentVoucher> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
