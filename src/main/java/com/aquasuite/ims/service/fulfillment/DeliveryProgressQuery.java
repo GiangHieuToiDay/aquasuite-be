@@ -1,7 +1,9 @@
 package com.aquasuite.ims.service.fulfillment;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -15,4 +17,6 @@ public interface DeliveryProgressQuery {
      * @return số lượng đã giao theo mã dòng đơn
      */
     Map<UUID, BigDecimal> deliveredQuantities(UUID orderId);
+
+    Set<UUID> findOrderIdsWithFailedDelivery(Collection<UUID> orderIds);
 }

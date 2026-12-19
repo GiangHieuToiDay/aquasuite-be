@@ -21,6 +21,9 @@ public interface DeliveryRepository extends JpaRepository<Delivery, UUID>, JpaSp
     @Query("select d from Delivery d where d.orderId = :orderId order by d.createdAt asc")
     List<Delivery> lockByOrderId(@Param("orderId") UUID orderId);
 
+    @Query("select distinct d.orderId from Delivery d where d.orderId in :orderIds and d.deliveryStatus = 'FAILED'")
+    List<UUID> findOrderIdsWithFailedDelivery(@Param("orderIds") Collection<UUID> orderIds);
+
     List<Delivery> findByOrderIdInOrderByUpdatedAtDesc(Collection<UUID> orderIds);
 
     @Query(value = """

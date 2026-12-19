@@ -123,5 +123,8 @@ as "Chờ giao lại". This is a Delivery state; it does not cancel or change th
   Missing/false confirmation is rejected. This action is reserved for confirmed cancellation/refusal,
   including while RESCHEDULED; it records terminal FAILED, not automatic order cancellation/restock/refund.
   UC37 handles returned goods and UC64 handles money. Legacy FAILED records are not reclassified.
+- GET /api/v1/sales/orders returns hasFailedDelivery per order. It is true when any persisted
+  delivery batch is FAILED. The order list uses it to show Giao th?t b?i for delivery orders
+  in PROCESSING. The order and payment statuses remain unchanged.
 
 No new table or migration: delivery_status already uses VARCHAR and scheduled_date/note already exist.
