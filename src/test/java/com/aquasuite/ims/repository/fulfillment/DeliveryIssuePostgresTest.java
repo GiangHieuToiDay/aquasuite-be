@@ -38,6 +38,7 @@ import static org.mockito.Mockito.*;
 @DataJpaTest(showSql=false,properties="spring.datasource.hikari.maximum-pool-size=4")
 @AutoConfigureTestDatabase(replace=AutoConfigureTestDatabase.Replace.NONE)
 @Import({DeliveryIssueServiceImpl.class,com.aquasuite.ims.service.fulfillment.impl.DeliveryCodQueryServiceImpl.class,com.aquasuite.ims.service.fulfillment.impl.DeliveryServiceImpl.class,SalesQueryServiceImpl.class,SalesOrderServiceImpl.class,
+        com.aquasuite.ims.service.fulfillment.impl.DeliveryProgressQueryImpl.class,
         CodService.class,InventoryDispatchService.class,
         StockReservationServiceImpl.class,InventoryServiceImpl.class,DeliveryIssuePostgresTest.Json.class})
 @Transactional(propagation=Propagation.NOT_SUPPORTED)
@@ -67,6 +68,8 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
         StockReservationService reservations;
         @Autowired
         JdbcTemplate jdbc;
+        @Autowired
+        DeliveryRepository deliveries;
         @MockBean
         IamQueryService iam;
         @MockBean com.aquasuite.ims.service.finance.PaymentService mockPaymentService;
@@ -601,7 +604,9 @@ class DeliveryIssuePostgresTest extends PostgreSqlIntegrationTestSupport {
                 deliveryService.start(id);
                 var fail = new com.aquasuite.ims.dto.fulfillment.request.DeliveryRequests.Fail(
                                 "Khách từ chối nhận hàng", true);
+                assertThat(deliveries.findOrderIdsWithFailedDelivery(List.of(order))).isEmpty();
                 var failed = deliveryService.fail(id, fail);
+                assertThat(deliveries.findOrderIdsWithFailedDelivery(List.of(order))).containsExactly(order);
                 assertThat(failed.deliveryStatus()).isEqualTo("FAILED");
                 assertThat(failed.note()).contains("Khách từ chối nhận hàng");
                 assertThat(deliveryService.fail(id, fail).note()).isEqualTo(failed.note());
