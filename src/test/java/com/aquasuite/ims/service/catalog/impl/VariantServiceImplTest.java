@@ -213,6 +213,7 @@ class VariantServiceImplTest {
 
         assertThat(page.getContent()).singleElement().satisfies(result -> {
             assertThat(result.costPrice()).isNull();
+            assertThat(result.lastReceiptCost()).isNull();
             assertThat(result.sellingPrice()).isEqualByComparingTo("45000000");
         });
 
@@ -238,6 +239,8 @@ class VariantServiceImplTest {
                 .username("accountant")
                 .roles(List.of("ACCOUNTANT"))
                 .build());
+        when(inventoryApi.getLatestReceiptCosts(List.of(variantId)))
+                .thenReturn(Map.of(variantId, new BigDecimal("32000000")));
         when(variantRepository.searchByProfit(eq(productId), eq(null), eq(null), eq(false), eq("DESC"), any()))
                 .thenReturn(new PageImpl<>(List.of(variant), PageRequest.of(0, 10), 1));
 
@@ -245,6 +248,7 @@ class VariantServiceImplTest {
 
         assertThat(page.getContent()).singleElement().satisfies(result -> {
             assertThat(result.costPrice()).isEqualByComparingTo("30000000");
+            assertThat(result.lastReceiptCost()).isEqualByComparingTo("32000000");
             assertThat(result.sellingPrice()).isEqualByComparingTo("45000000");
         });
     }

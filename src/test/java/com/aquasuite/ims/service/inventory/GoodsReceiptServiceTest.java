@@ -21,6 +21,7 @@ import com.aquasuite.ims.repository.inventory.GoodsReceiptRepository;
 import com.aquasuite.ims.repository.inventory.InventoryRepository;
 import com.aquasuite.ims.repository.inventory.StockMovementRepository;
 import com.aquasuite.ims.repository.inventory.SupplierRepository;
+import com.aquasuite.ims.service.catalog.VariantCostService;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.service.inventory.impl.GoodsReceiptServiceImpl;
 import com.aquasuite.ims.service.purchasing.PurchaseOrderService;
@@ -65,6 +66,7 @@ class GoodsReceiptServiceTest {
     @Mock private SupplierRepository supplierRepository;
     @Mock private PurchaseOrderService purchasingApi;
     @Mock private IamQueryService iamApi;
+    @Mock private VariantCostService variantCostApi;
 
     private GoodsReceiptServiceImpl service;
 
@@ -87,7 +89,7 @@ class GoodsReceiptServiceTest {
     void setUp() {
         service = new GoodsReceiptServiceImpl(
                 goodsReceiptRepository, goodsReceiptItemRepository, inventoryRepository,
-                stockMovementRepository, supplierRepository, purchasingApi, iamApi);
+                stockMovementRepository, supplierRepository, purchasingApi, iamApi, variantCostApi);
         poStatus = "CONFIRMED";
         received = BigDecimal.ZERO;
         inventory = null;
@@ -124,6 +126,8 @@ class GoodsReceiptServiceTest {
         });
         when(inventoryRepository.findByVariantIdAndWarehouseCodeForUpdate(variantId, "WH_MAIN"))
                 .thenAnswer(inv -> Optional.ofNullable(inventory));
+        when(inventoryRepository.findAllByVariantId(variantId))
+                .thenAnswer(inv -> inventory == null ? List.of() : List.of(inventory));
         when(inventoryRepository.save(any(Inventory.class))).thenAnswer(inv -> inv.getArgument(0));
     }
 
@@ -226,6 +230,21 @@ class GoodsReceiptServiceTest {
         service.createAndConfirm(request("5"), actorId);
 
         assertEquals(0, inventory.getOnHandQty().compareTo(new BigDecimal("8")));
+    }
+
+    @Test
+    @DisplayName("Tính lại giá vốn bằng tồn TRƯỚC khi nhập và đơn giá PO, sau khi khóa SKU rồi mới khóa tồn")
+    void recalculatesCostWithStockBeforeReceipt() {
+        inventory = Inventory.builder().inventoryId(UUID.randomUUID()).variantId(variantId).warehouseCode("WH_MAIN")
+                .onHandQty(new BigDecimal("3")).reservedQty(BigDecimal.ZERO).minimumQty(BigDecimal.ZERO).build();
+
+        GoodsReceiptResponse res = service.createAndConfirm(request("5"), actorId);
+
+        var order = inOrder(variantCostApi, inventoryRepository);
+        order.verify(variantCostApi).lockForReceipt(List.of(variantId));
+        order.verify(inventoryRepository).findByVariantIdAndWarehouseCodeForUpdate(variantId, "WH_MAIN");
+        order.verify(variantCostApi).applyReceiptCost(variantId, new BigDecimal("3"), new BigDecimal("5"),
+                new BigDecimal("500000"), res.receiptCode(), actorId);
     }
 
     @Test

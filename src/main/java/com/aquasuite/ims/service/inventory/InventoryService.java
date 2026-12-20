@@ -128,6 +128,14 @@ public interface InventoryService {
     Map<UUID, StockSummaryDto> getStockSummaries(Collection<UUID> variantIds, String warehouseCode);
 
     /**
+     * Đơn giá nhập gần nhất của nhiều SKU, lấy từ phiếu nhập kho đã xác nhận.
+     *
+     * @param variantIds các mã biến thể
+     * @return map variantId → đơn giá; không có khóa nếu SKU chưa từng nhập kho có giá
+     */
+    Map<UUID, BigDecimal> getLatestReceiptCosts(Collection<UUID> variantIds);
+
+    /**
      * Kiểm tra SKU có đủ hàng khả dụng cho số lượng yêu cầu không.
      *
      * @param variantId   mã biến thể

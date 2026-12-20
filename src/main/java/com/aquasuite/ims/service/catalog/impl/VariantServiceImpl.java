@@ -89,8 +89,13 @@ public class VariantServiceImpl {
                 result.getContent().stream().map(ProductVariant::getVariantId).toList(), requestedWarehouse);
         Map<UUID, StockSummaryDto> stocks = rawStocks != null ? rawStocks : Collections.emptyMap();
 
-        return result
-                .map(variant -> response(variant, stocks.get(variant.getVariantId()), requestedWarehouse, canViewCost));
+        Map<UUID, BigDecimal> receiptCosts = canViewCost
+                ? inventoryApi.getLatestReceiptCosts(
+                        result.getContent().stream().map(ProductVariant::getVariantId).toList())
+                : Map.of();
+
+        return result.map(variant -> response(variant, stocks.get(variant.getVariantId()), requestedWarehouse,
+                canViewCost, receiptCosts.get(variant.getVariantId())));
     }
     @Transactional(readOnly = true)
     public VariantStatsResponse stats(UUID productId) {
@@ -317,11 +322,12 @@ public class VariantServiceImpl {
 
     private VariantResponse response(ProductVariant value) {
         Optional<StockSummaryDto> stock = inventoryApi.getStockSummary(value.getVariantId());
-        return response(value, stock == null ? null : stock.orElse(null), null, true);
+        return response(value, stock == null ? null : stock.orElse(null), null, true,
+                inventoryApi.getLatestReceiptCosts(List.of(value.getVariantId())).get(value.getVariantId()));
     }
 
     private VariantResponse response(ProductVariant value, StockSummaryDto stock, String requestedWarehouse,
-            boolean includeCostPrice) {
+            boolean includeCostPrice, BigDecimal lastReceiptCost) {
         boolean warehouseMatched = stock != null
                 && (requestedWarehouse == null || requestedWarehouse.equalsIgnoreCase(stock.warehouseCode()));
         return new VariantResponse(
@@ -336,7 +342,8 @@ public class VariantServiceImpl {
                 warehouseMatched ? stock.reservedQty() : BigDecimal.ZERO,
                 warehouseMatched ? stock.availableQty() : BigDecimal.ZERO,
                 warehouseMatched ? stock.minimumQty() : BigDecimal.ZERO,
-                warehouseMatched && stock.isLowStock());
+                warehouseMatched && stock.isLowStock(),
+                includeCostPrice ? lastReceiptCost : null);
     }
 
     private void assertPhysicalVariantAllowed(Product product) {

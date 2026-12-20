@@ -8,6 +8,7 @@ import com.aquasuite.ims.exception.BaseErrorCode;
 import com.aquasuite.ims.exception.inventory.InventoryErrorCode;
 import com.aquasuite.ims.exception.purchasing.PurchasingErrorCode;
 import com.aquasuite.ims.service.catalog.CatalogLookupService;
+import com.aquasuite.ims.service.catalog.impl.VariantCostServiceImpl;
 import com.aquasuite.ims.service.iam.IamQueryService;
 import com.aquasuite.ims.service.inventory.GoodsReceiptService;
 import com.aquasuite.ims.service.inventory.InventoryService;
@@ -61,7 +62,7 @@ import static org.mockito.Mockito.reset;
 @DataJpaTest(showSql = false, properties = "spring.datasource.hikari.maximum-pool-size=6")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({GoodsReceiptServiceImpl.class, PurchaseOrderServiceImpl.class, PoCodeGenerator.class,
-        PurchaseOrderCalculator.class})
+        PurchaseOrderCalculator.class, VariantCostServiceImpl.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class GoodsReceiptPostgresTest extends PostgreSqlIntegrationTestSupport {
 
@@ -69,6 +70,7 @@ class GoodsReceiptPostgresTest extends PostgreSqlIntegrationTestSupport {
     @SpyBean PurchaseOrderService purchasing;
     @SpyBean StockMovementRepository movements;
     @Autowired JdbcTemplate jdbc;
+    @Autowired GoodsReceiptRepository receipts;
     @Autowired PlatformTransactionManager txManager;
     @MockBean IamQueryService iam;
     @MockBean CatalogLookupService catalog;
@@ -171,6 +173,21 @@ class GoodsReceiptPostgresTest extends PostgreSqlIntegrationTestSupport {
         assertThat(onHand()).isEqualByComparingTo("0");
         assertThat(receivedQty()).isEqualByComparingTo("0");
         assertThat(poStatus()).isEqualTo("CONFIRMED");
+        assertThat(costPrice()).isEqualByComparingTo("0");
+    }
+
+    private BigDecimal costPrice() {
+        return jdbc.queryForObject("select cost_price from product_variants where variant_id=?", BigDecimal.class, variant);
+    }
+
+    private void poUnitCost(String unitCost) {
+        jdbc.update("update purchase_order_items set unit_cost=? where purchase_order_item_id=?",
+                new BigDecimal(unitCost), poItem);
+    }
+
+    private List<BigDecimal> latestReceiptCost() {
+        return receipts.findLatestReceiptCosts(List.of(variant)).stream()
+                .map(GoodsReceiptRepository.LatestReceiptCost::getUnitCost).toList();
     }
 
     private static BaseErrorCode codeOf(Throwable t) {
@@ -199,6 +216,41 @@ class GoodsReceiptPostgresTest extends PostgreSqlIntegrationTestSupport {
     }
 
     @Test
+    @DisplayName("Giá vốn SKU theo bình quân gia quyền qua từng phiếu; giá nhập gần nhất là giá phiếu cuối")
+    void receiptsUpdateWeightedAverageCost() {
+        assertThat(latestReceiptCost()).isEmpty();
+        receive("4");
+        assertThat(costPrice()).isEqualByComparingTo("1000");
+
+        poUnitCost("2000");
+        receive("2");
+        assertThat(costPrice()).isEqualByComparingTo("1333.33");
+        assertThat(latestReceiptCost()).singleElement()
+                .satisfies(cost -> assertThat(cost).isEqualByComparingTo("2000"));
+
+        poUnitCost("0");
+        receive("1");
+        assertThat(costPrice()).isEqualByComparingTo("1333.33");
+        assertThat(latestReceiptCost()).singleElement()
+                .satisfies(cost -> assertThat(cost).isEqualByComparingTo("2000"));
+    }
+
+    @Test
+    @DisplayName("Hai phiếu đồng thời cùng SKU: giá vốn tính tuần tự trên tồn mới nhất")
+    void concurrentReceiptsKeepCostConsistent() throws Exception {
+        jdbc.update("update product_variants set cost_price=500 where variant_id=?", variant);
+        jdbc.update("insert into inventories(inventory_id,variant_id,warehouse_code,on_hand_qty,updated_at) values(?,?,'WH_MAIN',10,now())",
+                UUID.randomUUID(), variant);
+
+        for (Future<GoodsReceiptResponse> f : runConcurrently(() -> receive("5"), () -> receive("5"))) {
+            f.get(30, TimeUnit.SECONDS);
+        }
+        assertThat(onHand()).isEqualByComparingTo("20");
+        // (10 × 500 + 10 × 1000) ÷ 20; cho phép lệch làm tròn giữa hai lần tính
+        assertThat(costPrice()).isBetween(new BigDecimal("749.99"), new BigDecimal("750.01"));
+    }
+
+    @Test
     @DisplayName("Retry cùng key + payload: một phiếu, cộng tồn một lần; key reuse khác payload → INV_019")
     void idempotentRetry() {
         UUID key = UUID.randomUUID();
@@ -209,6 +261,7 @@ class GoodsReceiptPostgresTest extends PostgreSqlIntegrationTestSupport {
         assertThat(retry.items()).hasSize(1);
         assertThat(receiptCount()).isEqualTo(1);
         assertThat(onHand()).isEqualByComparingTo("4");
+        assertThat(costPrice()).isEqualByComparingTo("1000");
         assertThat(receivedQty()).isEqualByComparingTo("4");
 
         assertThatThrownBy(() -> service.createAndConfirm(request(key, "5"), actor))

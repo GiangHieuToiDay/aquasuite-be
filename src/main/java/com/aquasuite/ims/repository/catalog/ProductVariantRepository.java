@@ -34,6 +34,10 @@ public interface ProductVariantRepository extends JpaRepository<ProductVariant, 
             @Param("productId") UUID productId,
             @Param("variantId") UUID variantId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT variant FROM ProductVariant variant WHERE variant.variantId = :variantId")
+    Optional<ProductVariant> findByVariantIdForUpdate(@Param("variantId") UUID variantId);
+
     List<ProductVariant> findBySkuIn(Collection<String> skus);
 
     List<ProductVariant> findByProductId(UUID productId);

@@ -13,5 +13,7 @@ public record VariantResponse(UUID id, UUID productId, String sku, String varian
                               BigDecimal reservedQty,
                               BigDecimal availableQty,
                               BigDecimal minimumQty,
-                              boolean lowStock) {
+                              boolean lowStock,
+                              /* Đơn giá lần nhập kho gần nhất; null nếu chưa nhập hoặc không có quyền xem giá vốn. */
+                              BigDecimal lastReceiptCost) {
 }
