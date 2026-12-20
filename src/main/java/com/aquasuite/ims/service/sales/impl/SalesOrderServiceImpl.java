@@ -53,6 +53,7 @@ import com.aquasuite.ims.dto.sales.response.SalesOrderDetailResponse;
 import com.aquasuite.ims.dto.sales.response.SalesOrderItemResponse;
 import com.aquasuite.ims.dto.sales.response.SalesOrderMilestoneResponse;
 import com.aquasuite.ims.dto.sales.response.SalesOrderSummaryResponse;
+import com.aquasuite.ims.service.fulfillment.DeliveryProgressQuery;
 import com.aquasuite.ims.repository.sales.OnlinePayosPaymentRepository;
 import com.aquasuite.ims.repository.sales.OrderItemRepository;
 import com.aquasuite.ims.repository.sales.OrderPaymentMilestoneRepository;
@@ -121,6 +122,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private final OrderModificationRequestServiceImpl modificationService;
     private final OnlinePayosPaymentRepository onlinePayosPaymentRepository;
     private final PayosClient payosClient;
+    private final DeliveryProgressQuery deliveryProgressQuery;
 
     @org.springframework.beans.factory.annotation.Autowired
     public SalesOrderServiceImpl(
@@ -144,7 +146,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             org.springframework.context.ApplicationEventPublisher eventPublisher,
             @org.springframework.beans.factory.annotation.Autowired(required = false) OrderModificationRequestServiceImpl modificationService,
             @org.springframework.beans.factory.annotation.Autowired(required = false) OnlinePayosPaymentRepository onlinePayosPaymentRepository,
-            @org.springframework.beans.factory.annotation.Autowired(required = false) PayosClient payosClient) {
+            @org.springframework.beans.factory.annotation.Autowired(required = false) PayosClient payosClient,
+            DeliveryProgressQuery deliveryProgressQuery) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.salesInvoiceRepository = salesInvoiceRepository;
@@ -166,6 +169,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         this.modificationService = modificationService;
         this.onlinePayosPaymentRepository = onlinePayosPaymentRepository;
         this.payosClient = payosClient;
+        this.deliveryProgressQuery = deliveryProgressQuery;
     }
 
     public SalesOrderServiceImpl(
@@ -192,7 +196,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 creditControlApi, catalogApi, inventoryApi, crmApi, iamApi, salesOrderMapper,
                 orderCodeGenerator, quotationRepository, quotationItemRepository,
                 quotationPaymentMilestoneRepository, orderPaymentMilestoneRepository,
-                orderStockReservationService, orderReceivableApi, eventPublisher, modificationService, null, null);
+                orderStockReservationService, orderReceivableApi, eventPublisher, modificationService, null, null, null);
     }
 
     public SalesOrderServiceImpl(OrderRepository orderRepository,
@@ -217,7 +221,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 creditControlApi, catalogApi, inventoryApi, crmApi, iamApi, salesOrderMapper,
                 orderCodeGenerator, quotationRepository, quotationItemRepository,
                 quotationPaymentMilestoneRepository, orderPaymentMilestoneRepository,
-                orderStockReservationService, orderReceivableApi, eventPublisher, null, null, null);
+                orderStockReservationService, orderReceivableApi, eventPublisher, null, null, null, null);
     }
 
     public SalesOrderServiceImpl(OrderRepository orderRepository,
@@ -226,7 +230,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             OrderPaymentMilestoneRepository orderPaymentMilestoneRepository,
             org.springframework.context.ApplicationEventPublisher eventPublisher) {
         this(orderRepository, orderItemRepository, salesInvoiceRepository, null, null, null, null, null, null, null,
-                null, null, null, null, orderPaymentMilestoneRepository, null, null, eventPublisher, null, null, null);
+                null, null, null, null, orderPaymentMilestoneRepository, null, null, eventPublisher, null, null, null, null);
     }
 
     /**
@@ -977,10 +981,16 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         Page<Order> orderPage = orderRepository.findAll(spec, safePageable);
         Map<UUID, CustomerSummaryDto> customerMap = loadCustomerSummaries(orderPage.getContent());
 
+        var failedOrderIds = deliveryProgressQuery == null
+                ? java.util.Set.<UUID>of()
+                : deliveryProgressQuery.findOrderIdsWithFailedDelivery(orderPage.map(Order::getOrderId).getContent());
+
         return orderPage.map(order -> {
             int itemCount = orderItemRepository.findByOrderId(order.getOrderId()).size();
             CustomerSummaryDto customer = resolveCustomerSummary(customerMap, order.getCustomerId());
-            return buildSummaryResponse(order, itemCount, customer, payments.get(order.getOrderId()));
+            var response = buildSummaryResponse(order, itemCount, customer, payments.get(order.getOrderId()));
+            response.setHasFailedDelivery(failedOrderIds.contains(order.getOrderId()));
+            return response;
         });
     }
 

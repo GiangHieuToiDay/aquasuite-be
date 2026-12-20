@@ -37,6 +37,7 @@ import static com.aquasuite.ims.exception.sales.ProjectDepositErrorCode.*;
 @DataJpaTest(showSql=false, properties="spring.datasource.hikari.maximum-pool-size=3")
 @AutoConfigureTestDatabase(replace=AutoConfigureTestDatabase.Replace.NONE)
 @Import({OrderReservationServiceImpl.class,com.aquasuite.ims.service.sales.impl.SalesQueryServiceImpl.class,OrderReceivableServiceImpl.class,com.aquasuite.ims.service.finance.impl.PaymentServiceImpl.class,SalesOrderServiceImpl.class,
+        com.aquasuite.ims.service.fulfillment.impl.DeliveryProgressQueryImpl.class,
         StockReservationServiceImpl.class,InventoryServiceImpl.class,
         com.aquasuite.ims.service.sales.helper.ReservationActorNames.class,
 

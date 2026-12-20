@@ -40,6 +40,7 @@ public class SalesOrderSummaryResponse {
     private String orderChannel;
     private String fulfillmentMethod;
     private String orderStatus;
+    private Boolean hasFailedDelivery;
     private String paymentStatus;
     private OffsetDateTime orderDate;
     private LocalDate dueDate;
