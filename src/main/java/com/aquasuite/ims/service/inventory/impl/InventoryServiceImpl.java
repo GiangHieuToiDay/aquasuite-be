@@ -109,6 +109,15 @@ public class InventoryServiceImpl implements InventoryService {
 
     @Override
     @Transactional(readOnly = true)
+    public Map<UUID, BigDecimal> getLatestReceiptCosts(Collection<UUID> variantIds) {
+        if (variantIds == null || variantIds.isEmpty()) return Collections.emptyMap();
+        return goodsReceiptRepository.findLatestReceiptCosts(variantIds).stream()
+                .collect(Collectors.toMap(GoodsReceiptRepository.LatestReceiptCost::getVariantId,
+                        GoodsReceiptRepository.LatestReceiptCost::getUnitCost));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public boolean checkAvailability(UUID variantId, BigDecimal requiredQty) {
         if (requiredQty == null || requiredQty.compareTo(BigDecimal.ZERO) <= 0) return true;
         return inventoryRepository.findByVariantId(variantId)

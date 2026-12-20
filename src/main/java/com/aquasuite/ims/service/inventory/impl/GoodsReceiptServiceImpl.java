@@ -18,6 +18,7 @@ import com.aquasuite.ims.repository.inventory.GoodsReceiptRepository;
 import com.aquasuite.ims.repository.inventory.InventoryRepository;
 import com.aquasuite.ims.repository.inventory.StockMovementRepository;
 import com.aquasuite.ims.repository.inventory.SupplierRepository;
+import com.aquasuite.ims.service.catalog.VariantCostService;
 import com.aquasuite.ims.service.inventory.GoodsReceiptService;
 import com.aquasuite.ims.service.purchasing.PurchaseOrderService;
 import com.aquasuite.ims.dto.purchasing.response.ReceivableItemView;
@@ -73,6 +74,7 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
     private final SupplierRepository supplierRepository;
     private final PurchaseOrderService purchasingApi;
     private final IamQueryService iamApi;
+    private final VariantCostService variantCostApi;
 
     private static final String RECEIPT_STATUS_CONFIRMED = "CONFIRMED";
     private static final String REFERENCE_TYPE_GOODS_RECEIPT = "GOODS_RECEIPT";
@@ -82,11 +84,13 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
      * Lập và xác nhận phiếu nhập kho trong một hành động atomic (Hướng B).
      *
      * <p>Thứ tự khóa cố định (tránh deadlock): khóa advisory theo idempotency key → dòng PO
-     * (FOR UPDATE, qua public contract Purchasing) → các dòng tồn theo thứ tự variantId.</p>
+     * (FOR UPDATE, qua public contract Purchasing) → các SKU (qua {@link VariantCostService}) → các dòng
+     * tồn theo thứ tự variantId.</p>
      *
      * <p>Trình tự: (0) khóa key, nếu key đã có phiếu thì trả lại phiếu cũ (cùng payload) hoặc từ chối
      * {@code INV_019} (khác payload); (1) khóa PO và đọc số còn lại mới nhất; (2) duyệt dòng theo
-     * {@link #validateLines}; (3) ghi phiếu CONFIRMED; (4) cộng tồn + ghi thẻ kho; (5) cập nhật tiến độ
+     * {@link #validateLines}; (3) ghi phiếu CONFIRMED; (4) cộng tồn, ghi thẻ kho và tính lại giá vốn
+     * bình quân của SKU; (5) cập nhật tiến độ
      * PO qua {@link PurchaseOrderService#applyGoodsReceipt}. Mọi lỗi ở bất kỳ bước nào cuộn ngược toàn bộ.</p>
      */
     @Override
@@ -124,6 +128,8 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
         // 2. Duyệt hợp lệ các dòng; trả về map dòng PO để tra cứu đơn giá/đơn vị/variant.
         Map<UUID, ReceivableItemView> poItemById = indexByPurchaseOrderItemId(po);
         List<CreateGoodsReceiptItemRequest> lines = validateLines(request.items(), poItemById);
+        variantCostApi.lockForReceipt(lines.stream()
+                .map(line -> poItemById.get(line.purchaseOrderItemId()).variantId()).toList());
 
         // 3. Ghi phiếu nhập ở trạng thái CONFIRMED (Hướng B: tạo = xác nhận).
         OffsetDateTime now = OffsetDateTime.now();
@@ -168,7 +174,10 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
                     .build();
             item = goodsReceiptItemRepository.save(item);
 
-            applyStockIncrease(poItem.variantId(), po.warehouseCode(), qty, receipt.getReceiptCode(), actorId);
+            BigDecimal onHandBefore = applyStockIncrease(
+                    poItem.variantId(), po.warehouseCode(), qty, receipt.getReceiptCode(), actorId);
+            variantCostApi.applyReceiptCost(
+                    poItem.variantId(), onHandBefore, qty, unitCost, receipt.getReceiptCode(), actorId);
             receivedByPoItem.put(poItem.purchaseOrderItemId(), qty);
 
             itemResponses.add(GoodsReceiptItemResponse.builder()
@@ -287,14 +296,21 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
      * Cộng tồn thực tế cho (variant, kho) dưới khóa bi quan và ghi một thẻ kho bất biến
      * kiểu {@link MovementType#GOODS_RECEIPT}. Nếu chưa có dòng tồn thì tạo mới an toàn
      * (unique index (variant_id, warehouse_code) chống tạo trùng).
+     *
+     * @return tổng tồn thực tế của SKU ở mọi kho ngay trước khi cộng (giá vốn tính chung theo SKU)
      */
-    private void applyStockIncrease(UUID variantId, String warehouseCode, BigDecimal qty,
-                                    String receiptCode, UUID actorId) {
+    private BigDecimal applyStockIncrease(UUID variantId, String warehouseCode, BigDecimal qty,
+                                          String receiptCode, UUID actorId) {
         // Tạo dòng tồn rỗng nếu chưa có (ON CONFLICT DO NOTHING) rồi khóa: hai phiếu khác PO cùng
         // nhập lần đầu một SKU không tạo trùng và không làm mất cập nhật của nhau.
         inventoryRepository.insertEmptyIfAbsent(UUID.randomUUID(), variantId, warehouseCode);
         Inventory inv = inventoryRepository.findByVariantIdAndWarehouseCodeForUpdate(variantId, warehouseCode)
                 .orElseThrow(() -> new AppException(InventoryErrorCode.INVENTORY_NOT_FOUND, variantId));
+
+        BigDecimal totalBefore = inventoryRepository.findAllByVariantId(variantId).stream()
+                .map(Inventory::getOnHandQty)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         BigDecimal newOnHand = (inv.getOnHandQty() != null ? inv.getOnHandQty() : BigDecimal.ZERO).add(qty);
         inv.setOnHandQty(newOnHand);
@@ -313,6 +329,7 @@ public class GoodsReceiptServiceImpl implements GoodsReceiptService {
                 .createdBy(actorId)
                 .build();
         stockMovementRepository.save(movement);
+        return totalBefore;
     }
 
     /** Xây dựng response chi tiết đầy đủ cho một phiếu nhập (kèm PO, NCC, người lập/xác nhận và dòng hàng). */
